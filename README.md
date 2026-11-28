@@ -98,6 +98,10 @@ python3 -m http.server 8000
 
 There is no build step. The in-app FAQ explains every feature in detail.
 
+## Specification
+
+What a Geosonify link means is specified in [`spec/`](spec/README.md): Geosonify specification v1.0 (November 2026), with a compatibility policy (a link that decodes today decodes to the same place forever; frozen formats never change; the link grammar only grows), a reference implementation for every format, and test vectors. Small dependency-free decoders for the core profile are in `packages/` (npm and PyPI, `geosonify-decode`).
+
 ## Project status and contributing
 
 Geosonify is an open framework with public rules and free tools. Researchers, artists, educators, emergency responders, surveyors, geocachers, and developers are welcome to build new vocabularies and find new uses for it. Issues and pull requests are welcome. The most interesting use of Geosonify may be something nobody has thought of yet.

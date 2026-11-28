@@ -16,6 +16,11 @@ Three kinds of vector:
              input; Geosonify accepts and merges them, tested separately.)
   ops        union, intersection and difference of two MOCs, as MOCPy writes
              them.
+  fits       MOCPy's FITS files for each round-trip MOC, base64: MOC 2.0 as
+             MOCPy writes it by default (ORDERING = 'RANGE') and the
+             v1-compatible form (ORDERING = 'NUNIQ'). Geosonify must read both
+             to the same MOC, and write the RANGE file byte for byte, apart
+             from the MOCTOOL card that names the writer.
   polygons   MOCPy's from_polygon at a given max_depth. Geosonify's polygon
              coverage is computed independently, so it is compared, not
              required to be identical: every cell where the two differ must be
@@ -25,7 +30,7 @@ Three kinds of vector:
              as when a side runs along HEALPix cell corners at RA 0 or Dec 0)
              and where MOCPy keeps a cell just clear of the edge.
 """
-import json, sys
+import base64, json, os, sys, tempfile, warnings
 import astropy.units as u
 from astropy.coordinates import Angle
 import mocpy
@@ -59,6 +64,23 @@ for name, s in [
 ]:
     m = MOC.from_string(s, format="ascii")
     roundtrip.append(rt(name, m, s if ascii_of(m) != s else None))
+
+def fits_b64(m, v1):
+    fd, path = tempfile.mkstemp(suffix=".fits"); os.close(fd)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        if v1:
+            m.save(path, format="fits", overwrite=True, v1_compatible=True)
+        else:
+            m.save(path, format="fits", overwrite=True)
+    b = open(path, "rb").read(); os.remove(path)
+    return base64.b64encode(b).decode("ascii")
+
+
+fits = [{"name": t["name"], "ascii": t["ascii"],
+         "range": fits_b64(MOC.from_string(t["ascii"], format="ascii"), False),
+         "nuniq": fits_b64(MOC.from_string(t["ascii"], format="ascii"), True)}
+        for t in roundtrip]
 
 ops = []
 pairs = [
@@ -106,6 +128,6 @@ json.dump({
     "generator": "spec/moc-vectors-generate.py",
     "mocpy": mocpy.__version__,
     "note": "Reference vectors for js/lib/geosonify-moc.js. Regenerate only on purpose.",
-    "roundtrip": roundtrip, "ops": ops, "polygons": polygons,
+    "roundtrip": roundtrip, "ops": ops, "fits": fits, "polygons": polygons,
 }, sys.stdout, indent=1)
 sys.stdout.write("\n")

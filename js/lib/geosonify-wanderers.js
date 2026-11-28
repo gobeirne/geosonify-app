@@ -1,5 +1,5 @@
 /*
-  geosonify-wanderers.js  v0.1  — the Sun, Moon and planets as paths
+  geosonify-wanderers.js  v0.2  — the Sun, Moon and planets as paths
 
   WHAT IT DOES
   ------------
@@ -74,7 +74,13 @@
 
   A token this version does not understand is an error with a readable
   message, never ignored: a request that silently drops "zenith" would draw
-  the other mapping. Limits: 2000 samples; dates in 1900-2100.
+  the other mapping. Limits: 2000 samples; dates in 1600-2500 for pin, 1900-2100
+  for zenith (v0.2, 29 Nov 2026; until then 1900-2100 for both). A pin is an
+  ICRS position: Astronomy Engine's planetary theory holds for millennia, and
+  the one time-dependent unknown, Delta T, is about a minute in 1610, in which
+  Jupiter moves a few arcseconds. A zenith path depends on the Earth's rotation
+  itself, so it keeps the narrower range. Results inside 1900-2100 are
+  unchanged. Dates are proleptic Gregorian (Galileo's own calendar in 1610).
 
   Name check: `wander` is not a HEALPix scheme prefix (checkParamName in
   geosonify-sky-url.js), not an exact GIS or HEALPix scheme key, and starts
@@ -90,7 +96,7 @@
 (function (global) {
   'use strict';
 
-  var VERSION = 'v0.1';
+  var VERSION = 'v0.2';
   var CALC = 'wander-v1';
   var ENGINE_VERSION = '2.1.19';
   var ENGINE_SRC = 'js/lib/vendor/astronomy-engine-2.1.19.browser.min.js';
@@ -115,7 +121,8 @@
   };
   var MAX_SAMPLES = 2000;
   var MAX_LABELS = 32;
-  var MIN_MS = Date.UTC(1900, 0, 1), MAX_MS = Date.UTC(2101, 0, 1);
+  var MIN_MS = Date.UTC(1900, 0, 1), MAX_MS = Date.UTC(2101, 0, 1);            // zenith
+  var PIN_MIN_MS = Date.UTC(1600, 0, 1), PIN_MAX_MS = Date.UTC(2501, 0, 1);    // pin (v0.2)
   var UNIT_MS = { m: 60000, h: 3600000, d: 86400000 };
 
   var DEG = 180 / Math.PI, RAD = Math.PI / 180;
@@ -244,7 +251,9 @@
     var toMs = kv.to !== undefined ? parseDate(kv.to, offsetMin, 'to:')
              : fromMs + (kv['for'] !== undefined ? parseDuration(kv['for'], 'for:') : DEFAULTS[mode].spanMs);
     if (!(toMs > fromMs)) fail('the end must come after the start');
-    if (fromMs < MIN_MS || toMs >= MAX_MS) fail('dates must lie between 1900 and 2100');
+    if (mode === 'pin') {
+      if (fromMs < PIN_MIN_MS || toMs >= PIN_MAX_MS) fail('dates must lie between 1600 and 2500');
+    } else if (fromMs < MIN_MS || toMs >= MAX_MS) fail('a zenith path\'s dates must lie between 1900 and 2100');
     var n = Math.floor((toMs - fromMs) / stepMs + 1e-9) + 1;
     if (n < 2) fail('step: is longer than the whole span, so there is only one point');
     if (n > MAX_SAMPLES) fail(n + ' samples is too many (the limit is ' + MAX_SAMPLES + '); use a longer step: or a shorter span');

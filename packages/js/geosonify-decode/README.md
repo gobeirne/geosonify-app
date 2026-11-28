@@ -1,6 +1,6 @@
 # geosonify-decode (JavaScript)
 
-Decode [Geosonify](https://geosonify.org) links to coordinates, with no dependencies. It implements the [core profile v1](https://github.com/gobeirne/geosonify-app/blob/main/spec/CORE-PROFILE-V1.md): Base64-grid and HEALPix (`hphex`, `hp64`) points and paths in every payload form, `~~~` groups, circle, rectangle and graticule suffixes, and `lbl=`/`sty=` annotations. Obfuscated, passphrase-protected and encrypted links are outside the core profile and throw.
+Decode [Geosonify](https://geosonify.org) links to coordinates, with no dependencies. It implements the [core profile v1](https://github.com/gobeirne/geosonify-app/blob/main/spec/CORE-PROFILE-V1.md): Base64-grid and HEALPix (`hphex`, `hp64`) points and paths in every payload form, `~~~` groups, circle, rectangle and graticule suffixes, and `lbl=`/`sty=` annotations, in either link form (`?…` or the private `#?…`). Obfuscated, passphrase-protected and encrypted links are outside the core profile and throw.
 
 ```js
 const { decodeLink, parseAnnotations } = require('geosonify-decode');

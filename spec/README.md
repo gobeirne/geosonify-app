@@ -1,0 +1,53 @@
+# Geosonify specification v1.0
+
+Published 28 November 2026. This folder is the specification of what a Geosonify link means: every format a link can carry, each with a reference implementation or oracle that loads no app code, and test vectors that any other implementation must reproduce. The app at geosonify.org is one implementation; the decoders in `packages/` are two more.
+
+## Documents
+
+| Document | What it specifies | Status | Check |
+|---|---|---|---|
+| [CORE-PROFILE-V1.md](CORE-PROFILE-V1.md) | The core profile, v1.2: Base64-grid and HEALPix points and paths, segment modes, `~~~` groups, holes, circle, rectangle and graticule suffixes, `lbl=`/`sty=` annotations, and the two link forms (`?…` and `#?…`) | Stable | `node spec/core-profile-v1-reference.js --selftest` (30 vectors); `spec/core-profile-v1-vectors.json` |
+| [FROZEN-AES-URL-V1.md](FROZEN-AES-URL-V1.md) | The `?enc=` carrier: AES-256 encryption of a whole link | Frozen | `node spec/aes-url-v1-reference.js --selftest` |
+| [FROZEN-FORMAT-SPEC.md](FROZEN-FORMAT-SPEC.md) | The grid passphrase (keyed grid shuffle), v1 | Frozen | `node spec/grid-passphrase-v1-reference.js --selftest` |
+| [FROZEN-GEOCODEC-OBFUSCATION.md](FROZEN-GEOCODEC-OBFUSCATION.md) | GeoCodec obfuscation (the `o` flag on grid codes) | Frozen | `node spec/geocodec-obfuscation-reference.js --selftest` |
+| [FROZEN-HEALPIX-PASS-V1.md](FROZEN-HEALPIX-PASS-V1.md) | healpix-pass-v1: passphrase-keyed HEALPix codes | Frozen | `node spec/healpix-pass-v1-reference.js --selftest` |
+| [HEALPIX-OBF-V2.md](HEALPIX-OBF-V2.md) | healpix-obf-v2 and healpix-bip39-obf-v1: HEALPix obfuscation | Frozen | `node spec/healpix-obf-v2-reference.js --selftest` |
+| [HEALPIX-BIP39-V1-SPEC.md](HEALPIX-BIP39-V1-SPEC.md) | healpix-bip39-v1: HEALPix addresses as BIP39 words | Frozen (sections 2–7 and 9; each section is marked) | the vectors in the document |
+
+Outside the formats, the sky area MOCs Geosonify reads and writes follow IVOA MOC 2.0 (space, ICRS) in canonical form, as ASCII, JSON and FITS (written as MOCPy writes it, `ORDERING = 'RANGE'`; read in RANGE or NUNIQ ordering); `js/lib/geosonify-moc.js --selftest` checks them against `spec/moc-vectors.json`, generated once with MOCPy by `spec/moc-vectors-generate.py`, including MOCPy's own FITS files.
+
+Statuses: **Frozen** means byte for byte final: no change of any kind, ever, because a change would not fail loudly but would silently decode old links to plausible wrong places. **Stable** means links that decode today keep decoding to the same result; new behaviour is added only as new parameters, flags or forms (below), with a new minor version of the document. A **draft** would be marked as such; there are none in v1.0.
+
+## Compatibility policy
+
+1. **A link that decodes today decodes to the same place forever.** No change to the app, the decoders or this specification may move a vertex of an existing link.
+2. **Frozen formats never change.** New behaviour is a new, versioned format beside the old one (healpix-obf-v2 beside the original obfuscation, for example), and the old decode path is kept forever.
+3. **The link grammar only grows.** Parameters, flags and payload forms are added; none is ever repurposed or given a second meaning. A decoder ignores parameters it does not know, and refuses (rather than guesses at) payloads it does not support, such as an obfuscated code in a core-profile decoder.
+4. **Both link forms are permanent.** The query may follow `?` or `#?` (core profile §1.1); a link in either form means the same.
+5. **Corrections are rare, documented and conservative.** A correction is allowed only where the decoder disagreed with what the encoder had always written, and it must recover the encoder's meaning, not choose a new one. There have been two, both recorded in the core profile §6: B13 (which segments of a mixed path are rhumb lines; no vertex moved) and B14 (shape suffixes that were refused or misread). Where a reading had to be decided rather than recovered, the existing reading was kept (decision D7).
+6. **Vectors are the arbiter.** Each document's vectors are generated from its reference implementation and checked in CI; an implementation conforms when it reproduces them exactly. Vectors are only ever added; a published vector is never edited or removed.
+
+## Versions
+
+The specification as a whole is versioned (this is v1.0); each document also carries its own version. A new parameter or form raises the minor version of the document it belongs to and is listed here; a new frozen format is a new document. Changes since v1.0:
+
+- 29 November 2026, an added link parameter outside the core profile: `smoc=` carries an area of sky as a MOC 2.0 space MOC in its ASCII form (spaces as `+` or `%20`), parsed and checked like any MOC (`js/lib/geosonify-moc.js`); it implies the sky (ICRS) and opens on the area's centre with the area drawn. The single-cell `moc=` is unchanged.
+
+## Implementations
+
+- `spec/core-profile-v1-reference.js`: the reference decoder for the core profile; `packages/js/geosonify-decode/index.js` is the same file, byte for byte (npm package `geosonify-decode`, version 1.2.0).
+- `packages/python/geosonify-decode`: a dependency-free Python port (PyPI package `geosonify-decode`, version 1.2.0), passing the same vectors.
+- `tests/packages.test.js` fails if the npm copy, any copy of the vectors, or the vectors file itself drifts from the reference; `node tools/make-core-vectors.js` regenerates the vectors file.
+
+## Running every check
+
+    node spec/core-profile-v1-reference.js --selftest
+    node spec/aes-url-v1-reference.js --selftest
+    node spec/grid-passphrase-v1-reference.js --selftest
+    node spec/geocodec-obfuscation-reference.js --selftest
+    node spec/healpix-pass-v1-reference.js --selftest
+    node spec/healpix-obf-v2-reference.js --selftest
+    node js/lib/geosonify-moc.js --selftest
+    node tests/run-all.js          (everything, including the packages)
+
+The specification, its reference implementations and its vectors are released under the Mozilla Public License 2.0, like the rest of the repository (see `LICENSE` and `COPYRIGHT`).

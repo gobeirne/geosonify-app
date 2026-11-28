@@ -16,7 +16,7 @@ import math
 import re
 from urllib.parse import unquote
 
-__all__ = ['decode_link', 'decode_code', 'decode_path', 'decode_shape', 'decode_healpix',
+__all__ = ['decode_link', 'query_of', 'decode_code', 'decode_path', 'decode_shape', 'decode_healpix',
            'healpix_centre', 'parse_annotations']
 __version__ = '1.1.0'
 
@@ -249,10 +249,22 @@ def _uri_decode(s):
     return unquote(s, errors='strict')
 
 
+def query_of(link):
+    """The query of a link (section 1.1): what follows "#?" if the link has one
+    (the fragment carrier, which wins), else what follows the first "?", else
+    the whole text (it is already a query)."""
+    s = str(link)
+    h = s.find('#?')
+    if h >= 0:
+        return s[h + 2:]
+    i = s.find('?')
+    return s[i + 1:] if i >= 0 else s
+
+
 def parse_annotations(query):
     """lbl= and sty= parameters (section 8)."""
     labels, styles = {}, []
-    for kv in re.sub(r'^\?', '', query).split('&'):
+    for kv in query_of(query).split('&'):
         eq = kv.find('=')
         if eq < 0:
             continue
@@ -323,7 +335,7 @@ def _groups_of(value, decode_one):
 
 def decode_link(query):
     """A Geosonify link (or just its query) to a point, groups of paths, or a shape (section 1)."""
-    q = query.split('?', 1)[1] if '?' in query else query
+    q = query_of(query)
     eq = q.find('=')
     name = q[:eq]; value = _uri_decode(q[eq + 1:].split('&')[0])
     hp = re.match(r'^(hphex|hp64)([odrcj]*)$', name)

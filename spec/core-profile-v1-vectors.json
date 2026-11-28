@@ -1039,6 +1039,132 @@
    }
   },
   {
+   "link": "https://geosonify.org/#?b64=v-dzcFN-",
+   "want": {
+    "point": [
+     -43.522505164,
+     172.581106424
+    ]
+   },
+   "decoded": {
+    "point": [
+     -43.52250516414642,
+     172.58110642433167
+    ]
+   },
+   "annotations": {
+    "labels": {},
+    "styles": []
+   }
+  },
+  {
+   "link": "https://geosonify.org/#?b64d=v-dzcFN-~4=dA8rdpn8lcKRl3Ot",
+   "want": {
+    "n": 5,
+    "last": [
+     -43.532096744,
+     172.594989538
+    ]
+   },
+   "decoded": {
+    "groups": [
+     {
+      "pts": [
+       [
+        -43.52250516414642,
+        172.58110642433167
+       ],
+       [
+        -43.522998690605164,
+        172.58499026298523
+       ],
+       [
+        -43.526195883750916,
+        172.58689999580383
+       ],
+       [
+        -43.53000462055206,
+        172.59009718894958
+       ],
+       [
+        -43.53209674358368,
+        172.59498953819275
+       ]
+      ],
+      "modes": [
+       "G",
+       "G",
+       "G",
+       "G",
+       "G"
+      ],
+      "hole": false
+     }
+    ]
+   },
+   "annotations": {
+    "labels": {},
+    "styles": []
+   }
+  },
+  {
+   "link": "https://geosonify.org/?b64=MqSvSsWo#?b64=v-dzcFN-",
+   "want": {
+    "point": [
+     -43.522505164,
+     172.581106424
+    ]
+   },
+   "decoded": {
+    "point": [
+     -43.52250516414642,
+     172.58110642433167
+    ]
+   },
+   "annotations": {
+    "labels": {},
+    "styles": []
+   }
+  },
+  {
+   "link": "https://geosonify.org/#?b64d=v-dzcFN-~4=dA8r&lbl=0:Start",
+   "want": {
+    "ann": {
+     "labels": {
+      "0": "Start"
+     },
+     "styles": 0
+    }
+   },
+   "decoded": {
+    "groups": [
+     {
+      "pts": [
+       [
+        -43.52250516414642,
+        172.58110642433167
+       ],
+       [
+        -43.522998690605164,
+        172.58499026298523
+       ]
+      ],
+      "modes": [
+       "G",
+       "G"
+      ],
+      "hole": false
+     }
+    ]
+   },
+   "annotations": {
+    "labels": {
+     "0": "Start"
+    },
+    "styles": []
+   }
+  },
+  {
    "link": "b64d=v-dzcFN-~4=dA8r&lbl=0:Start&lbl=1:%E2%80%AEEnd&sty=s0:y,w3,dash&sty=p0-1:ff0000&sty=s0:q",
    "want": {
     "ann": {

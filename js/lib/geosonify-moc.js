@@ -1,5 +1,5 @@
 /*
-  geosonify-moc.js  v1.0  — sky areas as MOCs (IVOA MOC 2.0, space only)
+  geosonify-moc.js  v1.1  — sky areas as MOCs (IVOA MOC 2.0, space only)
 
   A MOC ("Multi-Order Coverage map") says which part of the sky an area covers
   as a set of NESTED HEALPix cells of mixed sizes: big cells where the area is
@@ -14,6 +14,9 @@
                                      they enclose (holes subtract)
     union / intersection / difference
     toASCII(moc) / toJSON(moc)       MOC 2.0 serialisations, canonical form
+    toFITS(moc) / parseFITS(bytes)   MOC 2.0 FITS (v1.1): written as MOCPy writes
+                                     it (ORDERING = 'RANGE'); read in RANGE or
+                                     NUNIQ ordering, 32- or 64-bit, MOC 1.x too
     parse(text)                      ASCII or JSON → MOC (either form accepted)
     cells(moc)                       the canonical cells, coarsest first
     areaDeg2(moc), cellCount(moc)
@@ -58,7 +61,7 @@
 (function (global) {
   'use strict';
 
-  var VERSION = 'v1.0';
+  var VERSION = 'v1.1';
   var MAX_ORDER = 29;              // the standard's limit
   var POLY_MAX_ORDER = 24;         // exact Number index arithmetic in the engine
   var D2R = Math.PI / 180;
@@ -267,6 +270,118 @@
     return parseASCII(s);
   }
 
+  // ── MOC 2.0 FITS (v1.1) ─────────────────────────────────────────────────
+  /*
+    A FITS MOC is an empty primary header, then a binary table with one
+    column. MOC 2.0 (what MOCPy writes by default): ORDERING = 'RANGE', rows
+    alternating start and end (half-open) of each range of order-29 indices,
+    TFORM1 = '1K' (big-endian signed 64-bit), MOCORD_S the maximum order.
+    Older files: ORDERING = 'NUNIQ', one row per cell, uniq = 4 * 4^order +
+    ipix, '1J' (32-bit) allowed when every uniq fits, MOCORDER the maximum
+    order. Headers are 80-character cards in 2880-byte blocks, padded with
+    spaces; data is padded with zero bytes to a whole block.
+  */
+  var FITS_BLOCK = 2880;
+  function fitsCard(key, value, isString) {
+    var k = (key + '        ').slice(0, 8);
+    if (value === undefined) return (k + new Array(73).join(' ')).slice(0, 80);
+    var v = isString ? "'" + value + "'" : (new Array(21).join(' ') + value).slice(-20);
+    return (k + '= ' + v + new Array(81).join(' ')).slice(0, 80);
+  }
+  function fitsHeader(cards) {
+    var text = cards.concat([fitsCard('END')]).join('');
+    var n = Math.ceil(text.length / FITS_BLOCK) * FITS_BLOCK;
+    while (text.length < n) text += ' ';
+    return text;
+  }
+  function toFITS(moc) {
+    var rows = [];
+    moc.ranges.forEach(function (x) { rows.push(x[0], x[1]); });
+    var primary = fitsHeader([fitsCard('SIMPLE', 'T'), fitsCard('BITPIX', 8), fitsCard('NAXIS', 0), fitsCard('EXTEND', 'T')]);
+    var ext = fitsHeader([
+      fitsCard('XTENSION', 'BINTABLE', true), fitsCard('BITPIX', 8), fitsCard('NAXIS', 2),
+      fitsCard('NAXIS1', 8), fitsCard('NAXIS2', rows.length), fitsCard('PCOUNT', 0), fitsCard('GCOUNT', 1),
+      fitsCard('TFIELDS', 1), fitsCard('MOCVERS', '2.0', true), fitsCard('MOCDIM', 'SPACE', true),
+      fitsCard('ORDERING', 'RANGE', true), fitsCard('COORDSYS', 'C', true),
+      fitsCard('MOCTOOL', 'Geosonify geosonify-moc.js', true),
+      // Free format, left-aligned, as MOCPy (the CDS Rust library) writes it.
+      ('MOCORD_S= ' + moc.maxOrder + new Array(81).join(' ')).slice(0, 80),
+      fitsCard('TFORM1', '1K', true), fitsCard('TTYPE1', 'RANGE', true)
+    ]);
+    var dataLen = rows.length * 8, dataPad = Math.ceil(dataLen / FITS_BLOCK) * FITS_BLOCK;
+    var out = new Uint8Array(primary.length + ext.length + dataPad);
+    var i;
+    for (i = 0; i < primary.length; i++) out[i] = primary.charCodeAt(i);
+    for (i = 0; i < ext.length; i++) out[primary.length + i] = ext.charCodeAt(i);
+    var dv = new DataView(out.buffer, primary.length + ext.length, dataLen);
+    rows.forEach(function (v, j) { dv.setBigInt64(j * 8, v, false); });
+    return out;
+  }
+  // Read one header from byte offset `at`; returns { cards: {KEY: value}, next }.
+  function fitsReadHeader(b, at) {
+    var cards = {}, off = at;
+    for (;;) {
+      if (off + 80 > b.length) throw new Error('MOC: FITS header runs past the end of the file');
+      var c = '';
+      for (var i = 0; i < 80; i++) c += String.fromCharCode(b[off + i]);
+      off += 80;
+      var key = c.slice(0, 8).trim();
+      if (key === 'END') break;
+      if (c.slice(8, 10) !== '= ') continue;
+      var raw = c.slice(10), v;
+      var q = /^\s*'((?:[^']|'')*)'/.exec(raw);
+      if (q) v = q[1].replace(/''/g, "'").replace(/\s+$/, '');
+      else {
+        v = raw.split('/')[0].trim();
+        if (/^[+-]?\d+$/.test(v)) v = parseInt(v, 10);
+        else if (v === 'T' || v === 'F') v = (v === 'T');
+      }
+      cards[key] = v;
+    }
+    return { cards: cards, next: Math.ceil((off - at) / FITS_BLOCK) * FITS_BLOCK + at };
+  }
+  function parseFITS(bytes) {
+    var b = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+    var head = String.fromCharCode.apply(null, Array.prototype.slice.call(b, 0, 9));
+    if (head !== 'SIMPLE  =') throw new Error('MOC: not a FITS file');
+    var p = fitsReadHeader(b, 0);
+    var pBytes = 0;
+    if (p.cards.NAXIS > 0) {                       // a primary data array: skip it
+      pBytes = Math.abs(p.cards.BITPIX) / 8;
+      for (var a = 1; a <= p.cards.NAXIS; a++) pBytes *= p.cards['NAXIS' + a];
+      pBytes = Math.ceil(pBytes / FITS_BLOCK) * FITS_BLOCK;
+    }
+    var x = fitsReadHeader(b, p.next + pBytes), h = x.cards;
+    if (h.XTENSION !== 'BINTABLE') throw new Error('MOC: no binary table in the FITS file');
+    if (h.MOCDIM && h.MOCDIM !== 'SPACE') throw new Error('MOC: a ' + String(h.MOCDIM).toLowerCase() + ' MOC is not a sky area');
+    if (h.COORDSYS && h.COORDSYS !== 'C') throw new Error('MOC: coordinate system ' + h.COORDSYS + ' is not ICRS (C)');
+    if (h.TFIELDS !== 1) throw new Error('MOC: expected one column in the FITS table');
+    var form = String(h.TFORM1 || '').replace(/^1/, '');
+    var width = form === 'K' ? 8 : (form === 'J' ? 4 : 0);
+    if (!width || h.NAXIS1 !== width) throw new Error('MOC: unsupported FITS column ' + h.TFORM1);
+    var nrows = h.NAXIS2 || 0, top = h.MOCORD_S !== undefined ? h.MOCORD_S : h.MOCORDER;
+    var ordering = String(h.ORDERING || 'NUNIQ').toUpperCase();
+    if (!Number.isInteger(top)) throw new Error('MOC: the FITS header gives no maximum order');
+    checkOrder(top);
+    if (x.next + nrows * width > b.length) throw new Error('MOC: the FITS table runs past the end of the file');
+    var dv = new DataView(b.buffer, b.byteOffset + x.next, nrows * width);
+    var val = function (j) { return width === 8 ? dv.getBigInt64(j * 8, false) : BigInt(dv.getInt32(j * 4, false)); };
+    var r = [], j;
+    if (ordering === 'RANGE') {
+      if (nrows % 2) throw new Error('MOC: a RANGE table needs an even number of rows');
+      for (j = 0; j < nrows; j += 2) r.push([val(j), val(j + 1)]);
+    } else if (ordering === 'NUNIQ') {
+      for (j = 0; j < nrows; j++) {
+        var u = val(j);
+        if (u < 4n) throw new Error('MOC: bad NUNIQ value ' + u);
+        var o = 0;
+        while ((4n << BigInt(2 * (o + 1))) <= u) o++;
+        r.push(cellRange(o, u - (4n << BigInt(2 * o))));
+      }
+    } else throw new Error('MOC: unknown ORDERING ' + ordering);
+    return make(r, top);
+  }
+
   // ── geometry on the unit sphere ─────────────────────────────────────────
   function vec(dec, ra) {
     var d = dec * D2R, a = ra * D2R, c = Math.cos(d);
@@ -436,6 +551,30 @@
   function cover(hp, R, maxOrder) { return walk(hp, R, maxOrder, true); }
   function interior(hp, R, maxOrder) { return walk(hp, R, maxOrder, false); }
 
+  // The area-weighted centre of a MOC and the radius (degrees) that contains
+  // it, worked out at order 8 at most (v1.1; for opening a view on it).
+  function centre(moc) {
+    var hp = HP();
+    if (!hp || !hp._core) throw new Error('MOC: HEALPix engine needed');
+    var d = moc.maxOrder > 8 ? degrade(moc, 8) : moc, cs = cells(d);
+    if (!cs.length) return null;
+    var sx = 0, sy = 0, sz = 0, V = [];
+    cs.forEach(function (c) {
+      var v = hp._core.pixcoord2vec_nest(Math.pow(2, c.order), Number(c.ipix), 0.5, 0.5);
+      var w = Math.pow(4, -c.order);
+      sx += v[0] * w; sy += v[1] * w; sz += v[2] * w; V.push([v, c.order]);
+    });
+    var n = Math.sqrt(sx * sx + sy * sy + sz * sz);
+    if (!n) return null;
+    var C = [sx / n, sy / n, sz / n], r = 0;
+    V.forEach(function (p) {
+      var a = Math.acos(Math.max(-1, Math.min(1, dot(p[0], C)))) + 0.75 * 1.0233267079464885 / Math.pow(2, p[1]);
+      if (a > r) r = a;
+    });
+    var ra = Math.atan2(C[1], C[0]) / D2R;
+    return { dec: Math.asin(C[2]) / D2R, ra: ra < 0 ? ra + 360 : ra, radiusDeg: r / D2R };
+  }
+
   // Does the MOC contain this direction?
   function contains(moc, dec, ra) {
     var hp = HP();
@@ -455,6 +594,7 @@
     union: union, intersection: intersection, difference: difference, degrade: degrade,
     cells: cells, cellCount: cellCount, areaDeg2: areaDeg2, contains: contains,
     toASCII: toASCII, toJSON: toJSON, parse: parse, parseASCII: parseASCII, parseJSON: parseJSON,
+    toFITS: toFITS, parseFITS: parseFITS, centre: centre,
     empty: empty
   };
   global.GeosonifyMOC = API;
@@ -527,10 +667,24 @@
       moc.ranges.forEach(function (x) { c += (x[1] - x[0]) >> shift(order); });
       return Number(c);
     }
+    // 3b. FITS against MOCPy's own files: read both orderings; write the RANGE
+    //     file byte for byte apart from the MOCTOOL card.
+    (V.fits || []).forEach(function (t) {
+      var rng = Buffer.from(t.range, 'base64'), nun = Buffer.from(t.nuniq, 'base64');
+      ok(t.name + ': FITS (RANGE) → MOC', toASCII(parseFITS(new Uint8Array(rng))) === t.ascii, toASCII(parseFITS(new Uint8Array(rng))));
+      ok(t.name + ': FITS (NUNIQ, MOC 1.x style) → MOC', toASCII(parseFITS(new Uint8Array(nun))) === t.ascii, toASCII(parseFITS(new Uint8Array(nun))));
+      var mine = Buffer.from(toFITS(parse(t.ascii)));
+      var tool = /MOCTOOL = '[^']*' */;
+      var norm = function (buf) { return buf.toString('latin1').replace(/MOCTOOL = '[^']*'[ ]*/, function (m) { return 'MOCTOOL'.padEnd(m.length, '.'); }); };
+      ok(t.name + ': MOC → FITS, same bytes as MOCPy apart from MOCTOOL', mine.length === rng.length && norm(mine) === norm(rng));
+      void tool;
+    });
     // 4. Things MOCPy can't tell us: order 29 indices past 2^53 survive.
     var deep = '29/' + (12n * (1n << 58n) - 1n);
     ok('order-29 last cell survives ASCII', toASCII(parse(deep)) === deep);
     ok('order-29 last cell survives JSON', toASCII(parse(toJSON(parse(deep)))) === deep);
+    ok('order-29 last cell survives FITS', toASCII(parseFITS(toFITS(parse(deep)))) === deep);
+    ok('empty MOC survives FITS', toASCII(parseFITS(toFITS(parse('7/')))) === '7/');
     console.log((fails ? 'self-test: FAIL' : 'self-test: PASS') + ' (' + (n - fails) + ' of ' + n + ' checks)');
     process.exitCode = fails ? 1 : 0;
   }

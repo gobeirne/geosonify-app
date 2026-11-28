@@ -123,9 +123,19 @@ function decodeHealpix(code, scheme, order) {
 // §8 annotations: lbl=<i>:<text>, sty=p|s<i>[-j]:<colour>[,w<n>][,dash]
 const PALETTE = { r: 'ef4444', o: 'f97316', y: 'facc15', g: '22c55e', c: '06b6d4', b: '3b82f6', v: '8b5cf6', m: 'd946ef', p: 'f9a8d4', n: '9ca3af', k: '111827', w: 'f9fafb' };
 const STRIP = /[\u0000-\u001F\u007F-\u009F\u061C\u200B-\u200F\u202A-\u202E\u2060-\u2069\uFEFF]/g;
+// §1.1 The query of a link: what follows "#?" if the link has one (the
+// fragment carrier, which wins), else what follows the first "?", else the
+// whole text (it is already a query).
+function queryOf(link) {
+  const s = String(link), h = s.indexOf('#?');
+  if (h >= 0) return s.slice(h + 2);
+  const i = s.indexOf('?');
+  return i >= 0 ? s.slice(i + 1) : s;
+}
+
 function parseAnnotations(query) {
   const labels = {}, styles = [];
-  for (const kv of query.replace(/^\?/, '').split('&')) {
+  for (const kv of queryOf(query).split('&')) {
     const eq = kv.indexOf('='); if (eq < 0) continue;
     const key = kv.slice(0, eq); let val; try { val = decodeURIComponent(kv.slice(eq + 1)); } catch (e) { continue; }
     const c = val.indexOf(':'); if (c < 0) continue;
@@ -168,7 +178,7 @@ function groupsOf(value, decodeOne) {
 }
 
 function decodeLink(query) {                      // §1
-  const q = query.replace(/^[^?]*\?/, ''), eq = q.indexOf('=');   // a whole link or just its query
+  const q = queryOf(query), eq = q.indexOf('=');   // a whole link (either form) or just its query
   const name = q.slice(0, eq), value = decodeURIComponent(q.slice(eq + 1).split('&')[0]);
   const hp = name.match(/^(hphex|hp64)([odrcj]*)$/);
   if (hp) {
@@ -214,6 +224,11 @@ const VECTORS = [
   ['hp64=3X1ddfS@18', { point: [51.4778150918667, -0.0014871257400272953] }],
   ['hphexd=956250A557F7~d69AAFB9~d4D71667F565925D30~d5B009F9CAEB~d38DBC22656~d5C0B23C09FAC09CD67B1E72895~d3B47BD3EDD~d43806391F5AC459D6~d695FFDFC0AC07C0B131C12A80C07DE3C10D196B6FB0~d46BD73FEC2F3722BA~d58FD578F2F68A284~d63DF5FA6888AE~d5833AF8454E2CDF326950261CF24DD43012F19BC816958028CB~d64A885F4884B41D554417F0FC~d4C0B7C123',
     { n: 55, first: [-43.555686896047234, 172.65106555881766], last: [-43.5775082453695, 172.70808127581552] }],
+  // §1.1 the fragment carrier: the same query after "#?"; it wins over "?".
+  ['https://geosonify.org/#?b64=v-dzcFN-', { point: [-43.522505164, 172.581106424] }],
+  ['https://geosonify.org/#?b64d=v-dzcFN-~4=dA8rdpn8lcKRl3Ot', { n: 5, last: [-43.532096744, 172.594989538] }],
+  ['https://geosonify.org/?b64=MqSvSsWo#?b64=v-dzcFN-', { point: [-43.522505164, 172.581106424] }],
+  ['https://geosonify.org/#?b64d=v-dzcFN-~4=dA8r&lbl=0:Start', { ann: { labels: { 0: 'Start' }, styles: 0 } }],
   ['b64d=v-dzcFN-~4=dA8r&lbl=0:Start&lbl=1:%E2%80%AEEnd&sty=s0:y,w3,dash&sty=p0-1:ff0000&sty=s0:q', { ann: { labels: { 0: 'Start', 1: 'End' }, styles: 2 } }],
 ];
 if (process.argv.includes('--selftest')) {
@@ -233,4 +248,4 @@ if (process.argv.includes('--selftest')) {
   console.log(bad ? `self-test: FAIL (${bad})` : `self-test: PASS (${VECTORS.length} vectors)`);
   process.exit(bad ? 1 : 0);
 }
-module.exports = { decodeCode, decodePath, decodeShape, decodeLink, decodeHealpix, healpixCentre, parseAnnotations, VECTORS };
+module.exports = { decodeCode, decodePath, decodeShape, decodeLink, decodeHealpix, healpixCentre, parseAnnotations, queryOf, VECTORS };

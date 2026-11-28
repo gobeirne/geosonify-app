@@ -28,6 +28,11 @@
   Earth with the same animation as the Earth button, with the chosen imagery
   already loading underneath, so the ground arrives in it.
 
+  v1.22: EXAMPLES IN TWO HALVES. The Examples pane has its own Earth / Sky
+  tabs (Earth first; the choice is remembered; #examples-sky opens the Sky
+  half). An example category with sky: true goes under Sky; any category may
+  carry an intro (one line, HTML) shown above its links.
+
   v1.21: HISTORICAL MAPS UNDER STANDARD. Catalogue layers marked g: 'map'
   (old maps and plans: the Black Maps, Dufour, Cassini, the OS five-foot plan
   …) leave the Aerial date list, which keeps only photographs, and are listed
@@ -147,7 +152,7 @@
 (function(global) {
   'use strict';
 
-  const __FAQ_UI_VER__ = 'v1.21';
+  const __FAQ_UI_VER__ = 'v1.22';
   try { console.log('[geosonify] faq-ui ' + __FAQ_UI_VER__ + ' loaded'); } catch(e) {}
 
   const SUBTAB_KEY = 'geosonify_faq_subtab';
@@ -202,6 +207,12 @@
     box-shadow: 0 1px 3px rgba(0,0,0,0.12);
   }
   .faq-subtab:focus-visible { outline: 2px solid var(--kereru-teal, #325756); outline-offset: 1px; }
+  /* v1.22: Earth / Sky inside Examples, a quieter second row */
+  .ex-spheres { display:flex; gap:6px; margin: 2px 0 10px; }
+  .ex-sphere { flex:1; padding:7px 10px; border-radius:9px; border:1px solid var(--ios-separator, #c6c6c8);
+    background:transparent; font:600 14px system-ui, -apple-system, sans-serif; color:var(--kereru-teal, #325756); cursor:pointer; }
+  .ex-sphere[aria-selected="true"] { background:var(--kereru-teal, #325756); color:#fff; border-color:transparent; }
+  .ex-intro { margin: 0 0 10px; font-size: 13.5px; line-height: 1.45; color: var(--ios-secondary-label, #5f6368); }
   .faq-pane[hidden] { display: none; }
 
   /* ── Section headings ── */
@@ -484,8 +495,9 @@
   // ── Sub-tabs ───────────────────────────────────────────────────────────────
 
   function readSubtab() {
-    // A link to a question always means the FAQ.
+    // A link to a question always means the FAQ; #examples-sky the Examples.
     try { if (/^#faq-/.test(global.location.hash || '')) return 'faq'; } catch (e) {}
+    try { if ((global.location.hash || '') === '#examples-sky') return 'examples'; } catch (e) {}
     try { return localStorage.getItem(SUBTAB_KEY) === 'examples' ? 'examples' : 'faq'; } catch (e) { return 'faq'; }
   }
 
@@ -500,7 +512,40 @@
     try { localStorage.setItem(SUBTAB_KEY, which); } catch (e) {}
   }
 
+  // v1.22: Earth / Sky inside Examples.
+  const SPHERE_KEY = 'gsExamplesSphere';
+  // The FAQ is built when its tab first opens, so an #examples-sky address
+  // (at load, or tapped later) opens that tab, and the build shows Sky.
+  (function () {
+    const open = () => { try { if (typeof switchToTab === 'function') switchToTab('examples'); } catch (e) {} };
+    try {
+      if ((global.location.hash || '') === '#examples-sky') {
+        if (document.readyState === 'complete') setTimeout(open, 300);
+        else global.addEventListener('load', () => setTimeout(open, 300));
+      }
+      global.addEventListener('hashchange', () => { if ((global.location.hash || '') === '#examples-sky') open(); });
+    } catch (e) {}
+  })();
+  function showSphere(rootEl, which) {
+    which = which === 'sky' ? 'sky' : 'earth';
+    rootEl.querySelectorAll('.ex-sphere').forEach(b => b.setAttribute('aria-selected', String(b.dataset.sphere === which)));
+    rootEl.querySelectorAll('.examples-section[data-sphere]').forEach(sec => { sec.hidden = sec.dataset.sphere !== which; });
+    try { localStorage.setItem(SPHERE_KEY, which); } catch (e) {}
+  }
+  function readSphere() {
+    try { if ((global.location.hash || '') === '#examples-sky') return 'sky'; } catch (e) {}
+    try { return localStorage.getItem(SPHERE_KEY) === 'sky' ? 'sky' : 'earth'; } catch (e) { return 'earth'; }
+  }
   function wireSubtabs(rootEl) {
+    rootEl.querySelectorAll('.ex-sphere').forEach(b => b.addEventListener('click', () => showSphere(rootEl, b.dataset.sphere)));
+    if (rootEl.querySelector('.ex-sphere')) showSphere(rootEl, readSphere());
+    // #examples-sky (in a link, or tapped inside the app) opens the Sky examples.
+    const goSky = () => {
+      try { if (typeof switchToTab === 'function') switchToTab('examples'); } catch (e) {}
+      showSubtab(rootEl, 'examples'); showSphere(rootEl, 'sky');
+    };
+    try { if ((global.location.hash || '') === '#examples-sky') setTimeout(goSky, 0); } catch (e) {}
+    global.addEventListener('hashchange', () => { if ((global.location.hash || '') === '#examples-sky') goSky(); });
     const tabs = Array.from(rootEl.querySelectorAll('.faq-subtab'));
     tabs.forEach((b, i) => {
       b.addEventListener('click', () => showSubtab(rootEl, b.dataset.subtab));
@@ -664,21 +709,32 @@
     // geosonify-styles.css fire correctly (count resets inside the wrapper).
     if (hasExamples) {
       parts.push(`<div class="faq-pane" data-pane="examples" id="faq-pane-examples" role="tabpanel" aria-labelledby="faq-subtab-examples" hidden>`);
-      parts.push(`<div class="examples-section">`);
-      for (const cat of data.examples) {
-        parts.push(`
-<div class="card">
-  <div class="card-header">${esc(cat.category)}</div>
-  <div class="card-body">
-    <div class="examples-grid">`);
-        for (const ex of cat.items) {
-          parts.push(`      <a class="example-link" href="${esc(ex.href)}">${esc(ex.label)}<code>${esc(ex.code)}</code></a>`);
-        }
-        parts.push(`    </div>
-  </div>
+      const hasSky = data.examples.some(c => c.sky);
+      if (hasSky) {
+        parts.push(`<div class="ex-spheres" role="tablist" aria-label="Earth or sky examples">
+  <button class="ex-sphere" role="tab" data-sphere="earth" aria-selected="true">Earth</button>
+  <button class="ex-sphere" role="tab" data-sphere="sky" aria-selected="false">Sky</button>
 </div>`);
       }
-      parts.push(`</div>`);
+      // One wrapper per half, so the .card:nth-child() colours count within it.
+      for (const sphere of (hasSky ? ['earth', 'sky'] : ['earth'])) {
+        parts.push(`<div class="examples-section" data-sphere="${sphere}"${sphere === 'sky' ? ' hidden' : ''}>`);
+        for (const cat of data.examples) {
+          if (!!cat.sky !== (sphere === 'sky')) continue;
+          parts.push(`
+<div class="card">
+  <div class="card-header">${esc(cat.category)}</div>
+  <div class="card-body">${cat.intro ? `\n    <p class="ex-intro">${cat.intro}</p>` : ''}
+    <div class="examples-grid">`);
+          for (const ex of cat.items) {
+            parts.push(`      <a class="example-link" href="${esc(ex.href)}">${esc(ex.label)}<code>${esc(ex.code)}</code></a>`);
+          }
+          parts.push(`    </div>
+  </div>
+</div>`);
+        }
+        parts.push(`</div>`);
+      }
       parts.push(`</div>`);   // end Examples pane
     }
 

@@ -1,5 +1,5 @@
 /*
-  geosonify-sky-export.js  v0.2  — a sky shape in astronomers' formats
+  geosonify-sky-export.js  v0.3  — a sky shape in astronomers' formats
 
   What a Geosonify sky link names -- a list of directions, perhaps tonight's
   targets -- written out for the tools astronomers already use:
@@ -11,6 +11,7 @@
             at the HEALPix card's order (MOC stops at order 29)
       amoc      the AREA the shape's closed rings enclose, as an ASCII MOC
       amocjson  the same as MOC 2.0 JSON (v0.2, js/lib/geosonify-moc.js)
+      amocfits  the same as MOC 2.0 FITS, as MOCPy writes it (v0.3)
 
   v0.2 (2026-11-27): area MOCs; both MOC exports written in MOC 2.0
   canonical form by GeosonifyMOC (four sibling cells become their parent, and
@@ -33,7 +34,7 @@
 (function (global) {
   'use strict';
 
-  var VERSION = 'v0.2';
+  var VERSION = 'v0.3';
   var D2R = Math.PI / 180;
   var MOC_MAX_ORDER = 29;
 
@@ -161,7 +162,8 @@
   /*
     The area the closed rings enclose, as a MOC (holes, role 'hole',
     subtract). groups/closed as in measure(); roles[i] 'hole' or 'outer'.
-    opts.json for MOC 2.0 JSON; opts.maxOrder caps the order (the default is
+    opts.json for MOC 2.0 JSON, opts.fits for MOC 2.0 FITS (then `text` is
+    a Uint8Array); opts.maxOrder caps the order (the default is
     the deepest whose edge stays within about 3000 cells, at most 24).
     Returns { text, order, cells, areaDeg2 }.
   */
@@ -179,7 +181,7 @@
     if (opts.maxOrder !== undefined && opts.maxOrder < k) k = Math.max(0, opts.maxOrder);
     var moc = M.fromPolygon(outer, { maxOrder: k, holes: holes });
     return {
-      text: (opts.json ? M.toJSON(moc) : M.toASCII(moc)) + '\n',
+      text: opts.fits ? M.toFITS(moc) : (opts.json ? M.toJSON(moc) : M.toASCII(moc)) + '\n',
       order: k, cells: M.cellCount(moc), areaDeg2: M.areaDeg2(moc)
     };
   }
@@ -280,7 +282,9 @@
     moc: { label: 'Target-cell MOC', mime: 'text/plain', ext: 'moc.txt', file: 'geosonify-sky-target-cells.moc.txt' },
     // v0.2: the area enclosed (closed rings only), ASCII and JSON.
     amoc: { label: 'Area MOC', mime: 'text/plain', ext: 'moc.txt', file: 'geosonify-sky-area.moc.txt', area: true },
-    amocjson: { label: 'Area MOC (JSON)', mime: 'application/json', ext: 'moc.json', file: 'geosonify-sky-area.moc.json', area: true }
+    amocjson: { label: 'Area MOC (JSON)', mime: 'application/json', ext: 'moc.json', file: 'geosonify-sky-area.moc.json', area: true },
+    // v0.3: MOC 2.0 FITS, the form archives and Aladin trade in.
+    amocfits: { label: 'Area MOC (FITS)', mime: 'application/fits', ext: 'fits', file: 'geosonify-sky-area.moc.fits', area: true }
   };
 
   var API = {

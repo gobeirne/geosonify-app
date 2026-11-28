@@ -1,5 +1,11 @@
 /*
-  geosonify-sky-view.js  v0.12  — the in-app sky view
+  geosonify-sky-view.js  v0.13  — the in-app sky view
+
+  v0.13 (2026-11-29): ♪ HEAR THIS POINT. A small button after the cell's digits
+  plays Starpin's culmination run for them: an ascending arpeggio whose steps
+  are the cell's HEALPix digits, landing on a chord (geosonify-starpin-
+  feedback.js, loaded on the first tap; no tracking, nothing sent). Hidden
+  while privacy mode redacts the position.
 
   v0.12 (2026-11-27): A MOC ON THE SKY. setMoc(moc, opts) draws a MOC (from
   js/lib/geosonify-moc.js: one read from a file or pasted, or the area MOC of
@@ -486,19 +492,24 @@
     var mono = 'font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:12.5px;';
     var posTxt = el('span', mono);
     var quadTxt = el('span', mono + ' color:' + ACCENT + '; word-break:break-all;');
+    var hearBtn = el('button', 'font-size:12px; line-height:1; padding:3px 8px; border-radius:6px; ' +
+                     'border:1px solid #334155; background:#111827; color:#e5e7eb; cursor:pointer;');
+    hearBtn.type = 'button'; hearBtn.textContent = '\u266a Hear it';
+    hearBtn.title = 'Play this point of the sky: an arpeggio on its HEALPix digits, ending in a chord';
+    hearBtn.addEventListener('click', function (ev) { ev.stopPropagation(); hearCell(); });
     var mocTxt = el('span', mono + ' color:#94a3b8;');
     var sizeTxt = el('span', 'font-size:11.5px; color:#94a3b8;');
     var legTxt = el('span', 'font-size:11.5px; color:#94a3b8; flex-basis:100%;');
     var cardTxt = el('span', 'font-size:11.5px; color:' + CARD_ACCENT + '; flex-basis:100%;');
     var provTxt = el('span', 'font-size:11.5px; flex-basis:100%;');
-    [posTxt, quadTxt, mocTxt, sizeTxt, legTxt, cardTxt, provTxt].forEach(function (n) { foot.appendChild(n); });
+    [posTxt, quadTxt, hearBtn, mocTxt, sizeTxt, legTxt, cardTxt, provTxt].forEach(function (n) { foot.appendChild(n); });
     host.appendChild(foot);
 
     if (!host.parentNode) document.body.appendChild(host);
 
     els = {
       host: host, canvasWrap: canvasWrap, frameTag: frameTag, orderTxt: orderTxt,
-      posTxt: posTxt, quadTxt: quadTxt, mocTxt: mocTxt, sizeTxt: sizeTxt, legTxt: legTxt,
+      posTxt: posTxt, quadTxt: quadTxt, hearBtn: hearBtn, mocTxt: mocTxt, sizeTxt: sizeTxt, legTxt: legTxt,
       cardTxt: cardTxt,
       provTxt: provTxt, attrib: attrib,
       minus: minus, plus: plus, close: close, zIn: zIn, zOut: zOut,
@@ -809,6 +820,37 @@
   }
 
   function clearShapes() { shapes = []; draw(); }
+
+  // ── ♪ hear this point (v0.13) ───────────────────────────────────────────
+  var FEEDBACK_SRC = 'js/lib/geosonify-starpin-feedback.js?v=20261112';
+  var _fbLoading = null;
+  function _feedback() {
+    if (global.GeosonifyStarpinFeedback) return Promise.resolve(global.GeosonifyStarpinFeedback);
+    if (_fbLoading) return _fbLoading;
+    _fbLoading = new Promise(function (res, rej) {
+      var s = document.createElement('script');
+      s.src = FEEDBACK_SRC; s.async = true;
+      s.onload = function () { global.GeosonifyStarpinFeedback ? res(global.GeosonifyStarpinFeedback) : rej(new Error('not loaded')); };
+      s.onerror = function () { _fbLoading = null; rej(new Error('could not load')); };
+      document.head.appendChild(s);
+    });
+    return _fbLoading;
+  }
+  function hearCell() {
+    var q = els && els.quadTxt ? String(els.quadTxt.textContent || '') : '';
+    var digits = q.replace(/^f\d+\.?/, '').replace(/[^0-3]/g, '');
+    if (!digits) return;
+    // unlock() must run inside the tap, before any await, for iOS.
+    var fb = global.GeosonifyStarpinFeedback;
+    if (fb && fb.unlock) { try { fb.unlock(); } catch (e) {} }
+    _feedback().then(function (F) {
+      try { if (F.unlock) F.unlock(); } catch (e) {}
+      // The audio context resumes asynchronously: give it a moment.
+      setTimeout(function () { F.replay({ kind: 'run', quaternary: digits, scaleId: 'dorian' }); }, 120);
+    }, function () {
+      try { if (typeof global.showToast === 'function') global.showToast('Sound could not be loaded', 'error'); } catch (e) {}
+    });
+  }
 
   // ── a MOC layer (v0.12) ─────────────────────────────────────────────────
   var MOC_MAX_DRAW = 3000;
@@ -1326,6 +1368,7 @@
     if (redact) {
       els.posTxt.textContent = REDACT;
       els.quadTxt.textContent = REDACT;
+      if (els.hearBtn) els.hearBtn.style.display = 'none';
       els.mocTxt.textContent = 'Hidden while privacy mode is active';
       els.legTxt.textContent = '';
       return;
@@ -1334,6 +1377,7 @@
     els.posTxt.textContent = Sky.formatRA(mark.ra, { decimals: dp.ra }) + '  ' +
                              Sky.formatDec(mark.dec, { decimals: dp.dec, unicode: true });
     els.quadTxt.textContent = cell.quaternary;
+    if (els.hearBtn) els.hearBtn.style.display = '';
     els.mocTxt.textContent = moc.moc + (moc.standard ? '' : '  ← past order 29');
     els.legTxt.textContent = Overlay.legibility(picked, order, {
       maxResolvableOrder: renderer.capabilities().maxResolvableOrder
@@ -1602,6 +1646,9 @@
   }
 
   function openView(o) {
+    // ♪ Hear it: have the sound ready by the first tap (iOS wants the audio
+    // unlocked inside the tap, before anything is awaited).
+    setTimeout(function () { try { _feedback().catch(function () {}); } catch (e) {} }, 3000);
     opts = o || {};
     if (!isAvailable()) {
       if (global.showToast) global.showToast('Sky modules not loaded', 'error');

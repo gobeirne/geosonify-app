@@ -1,6 +1,6 @@
-# Geosonify core profile v1.1 — points, paths, holes, shapes and annotations
+# Geosonify core profile v1.2 — points, paths, holes, shapes and annotations
 
-Status: draft, 15 November 2026. Describes the live code with the B13 (segment modes) and B14 (shape suffixes) fixes. Reference decoder: `spec/core-profile-v1-reference.js` (`node spec/core-profile-v1-reference.js --selftest`), which loads no app code. Everything in this document is covered by the reference decoder's vectors.
+Status: stable, part of Geosonify specification v1.0 (28 November 2026; see `spec/README.md`). First drafted 15 November 2026; v1.1 added holes (22 November), v1.2 the fragment carrier (§1.1, 28 November). Describes the live code with the B13 (segment modes) and B14 (shape suffixes) fixes. Reference decoder: `spec/core-profile-v1-reference.js` (`node spec/core-profile-v1-reference.js --selftest`), which loads no app code. Everything in this document is covered by the reference decoder's vectors.
 
 The `?enc=` carrier is already specified, byte for byte, in FROZEN-AES-URL-V1.md; the core profile adopts it unchanged. Obfuscation, grid passphrases, BIP39 words and the other grids are outside the core profile.
 
@@ -16,6 +16,21 @@ A point or path is carried in one query parameter whose name is the grid code `b
 | `c` | sonification only; never affects decoding |
 
 Examples: `b64=`, `b64d=`, `b64dr=`. Parameters are only ever added to the grammar, never repurposed; a decoder ignores parameters it does not know.
+
+### 1.1 Link forms (v1.2, 28 November 2026)
+
+The query may follow `?` or `#?`:
+
+    https://geosonify.org/?b64=v-dzcFN-
+    https://geosonify.org/#?b64=v-dzcFN-
+
+Both mean the same; what follows `#?` is the same query, byte for byte. Browsers never send a fragment to a server, so the second form keeps the place from the site's host and any network in between, and has no server limit on its length (Geosonify writes it on request, and by itself for links over 8,000 characters). The query of a link is:
+
+1. what follows the first `#?`, if the link contains `#?` (the fragment wins over any `?` query);
+2. otherwise what follows the first `?`;
+3. otherwise the whole text, which is then a bare query.
+
+A fragment that does not begin with `?` (such as `#faq-offline`) is not a carrier. Decoders apply this to every parameter, the annotations of §8 included. Vectors: the four `https://geosonify.org/…` links.
 
 ## 2. The Base64 grid
 

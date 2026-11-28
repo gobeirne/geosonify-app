@@ -146,7 +146,10 @@ ok('to: and for:', throwsWith(function () { P('jupiter,from:2026-10-24,to:2026-1
 ok('end before start', throwsWith(function () { P('jupiter,from:2026-10-24,to:2026-10-20'); }, /after the start/));
 ok('too many samples', throwsWith(function () { P('moon,for:100d,step:1h'); }, /too many/));
 ok('one point only', throwsWith(function () { P('moon,for:1d,step:2d'); }, /only one point/));
-ok('out of range', throwsWith(function () { P('moon,from:1850-01-01'); }, /1900 and 2100/));
+// v0.2: a pin reaches 1600-2500; a zenith path keeps 1900-2100.
+ok('out of range (pin, before 1600)', throwsWith(function () { P('moon,from:1500-01-01'); }, /1600 and 2500/));
+ok('out of range (zenith, before 1900)', throwsWith(function () { P('moon,zenith,from:1850-01-01'); }, /1900 and 2100/));
+ok('in range (pin, 1610)', !throwsWith(function () { P('jupiter,from:1610-01-07'); }, /./));
 ok('empty item', throwsWith(function () { P('moon,,zenith'); }, /empty item/));
 ok('empty value', throwsWith(function () { P(''); }, /name a body/));
 ok('bad offset', throwsWith(function () { P('moon,utc:15'); }, /out of range/));
