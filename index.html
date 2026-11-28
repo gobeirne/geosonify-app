@@ -154,8 +154,12 @@
     /* In a Sky display link the tag sits top right, clear of the sky's own
        zoom buttons (top left) and readouts (bottom). */
     .geosonify-viewer-tag.geosonify-viewer-tag--sky {
-      top: 56px; bottom: auto; left: auto; right: 8px; align-items: flex-end;
-      background: rgba(11,15,25,0.86); color: #e5e7eb;
+      top: calc(env(safe-area-inset-top, 0px) + 56px); bottom: auto; left: auto; right: 8px; align-items: flex-end;
+      background: rgba(11,15,25,0.92); color: #e5e7eb;
+      /* Above the full-screen sky view (z-index 9999 in a display link), which
+         otherwise sat over the tag and left its downloads faint and blurred
+         (29 Nov 2026). */
+      z-index: 10000;
     }
     .geosonify-viewer-tag--sky .geosonify-viewer-area { color: #e5e7eb; }
     .geosonify-viewer-tag--sky a, .geosonify-viewer-tag--sky .geosonify-viewer-export { color: #93c5fd; }
@@ -1272,7 +1276,7 @@ window.GeosonifyGeoHack = (function () {
 -->
 <script>
 (function () {
-  var PACK = ["js/lib/geosonify-sky-panel.js?v=20260730", "js/lib/geosonify-sky-renderer.js?v=20260731", "js/lib/geosonify-sky-shapes.js?v=20260731", "js/lib/geosonify-sky-aladin.js?v=20261115f", "js/lib/geosonify-sky-zoom.js?v=20260801", "js/lib/geosonify-sky-view.js?v=20261129b", "js/lib/geosonify-sky-lookup.js?v=20261115a", "js/lib/geosonify-sky-track.js?v=20260801"];
+  var PACK = ["js/lib/geosonify-sky-panel.js?v=20260730", "js/lib/geosonify-sky-renderer.js?v=20260731", "js/lib/geosonify-sky-shapes.js?v=20260731", "js/lib/geosonify-sky-aladin.js?v=20261115f", "js/lib/geosonify-sky-zoom.js?v=20260801", "js/lib/geosonify-sky-view.js?v=20261129c", "js/lib/geosonify-sky-lookup.js?v=20261115a", "js/lib/geosonify-sky-track.js?v=20260801"];
   var real = null, loading = null, queue = [];
   function load() {
     if (loading) return loading;
@@ -4625,7 +4629,9 @@ var randominitiallocation = randominitiallocations[Math.floor((randominitialloca
         try { syncAndRenderAnnotations(true); } catch (e) {}
         // The Area MOC downloads save this area as it came (see downloadSkyExport).
         window.__gsLinkMoc = areaMoc;
-        openSkyAt({ sphere: 'sky' }, mid.dec, mid.ra, null);
+        // Open with the area's own field (radius from GeosonifyMOC.centre), so
+        // nothing matches the zoom to the Earth map's cell instead.
+        openSkyAt({ sphere: 'sky' }, mid.dec, mid.ra, null, Math.max(0.01, Math.min(180, mid.radiusDeg * 2.4)));
         // Draw the area once the sky view is open (it loads on demand).
         (function drawArea(tries) {
           try {
@@ -6066,13 +6072,14 @@ var randominitiallocation = randominitiallocations[Math.floor((randominitialloca
       settled first; does nothing on Earth or if the sky modules are missing.
       openView() is idempotent (an already-open view is left as it is).
     */
-    function openSkyAt(frame, dec, ra, order) {
+    function openSkyAt(frame, dec, ra, order, fovDeg) {
       if (!frame || frame.sphere !== 'sky' || !isFinite(dec) || !isFinite(ra)) return;
       setTimeout(() => {
         try {
           if (typeof GeosonifySkyView === 'undefined' || !GeosonifySkyView.isAvailable()) return;
           const o = { dec: dec, ra: ((ra % 360) + 360) % 360 };
           if (order) o.order = order;
+          if (fovDeg) o.fovDeg = fovDeg;     // an explicit field wins over cell matching
           /*
             A sky link opened on a phone starts with a tall sky view (about 78%
             of the screen), so the picture is not squeezed between the sky's

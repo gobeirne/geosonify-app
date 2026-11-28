@@ -1,6 +1,10 @@
 /*
   geosonify-sky-view.js  v0.13  — the in-app sky view
 
+  v0.14 (2026-11-29): A VIEW FRAMED ON A MOC STAYS FRAMED. setMoc(…, {frame})
+  now counts as framing on a shape, so Aladin's arrival no longer re-matches
+  the zoom to the Earth map's cell (which zoomed far in or far out).
+
   v0.13 (2026-11-29): ♪ HEAR THIS POINT. Only on a link that carries &hear (the
   FAQ's "Say it, hear it" examples): a small button after the cell's digits
   plays Starpin's culmination run for them: an ascending arpeggio whose steps
@@ -894,6 +898,11 @@
     if (ra < 0) ra += 360;
     renderer.setCenter(ra, dec);
     renderer.setFovDeg(Math.max(1e-6, Math.min(180, rad * 180 / Math.PI * 2 * 1.4)));
+    // A view framed on a MOC is chosen on purpose, like one framed on a shape:
+    // no later re-match to the Earth map's cell (which zoomed a gravitational-
+    // wave region into a 3-arcsecond cell, or the Wow! strips out to the whole
+    // sky, once Aladin took over; 29 Nov 2026).
+    framedOnShape = true;
   }
   function _cellCentre(core, c) {
     return core.pixcoord2vec_nest(Math.pow(2, c.order), Number(c.ipix), 0.5, 0.5);
