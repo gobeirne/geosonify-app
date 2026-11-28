@@ -505,7 +505,7 @@
                      'border:1px solid #334155; background:#111827; color:#e5e7eb; cursor:pointer; ' +
                      'vertical-align:baseline;' + (hearOn ? '' : ' display:none;'));
     hearBtn.type = 'button'; hearBtn.textContent = '\u266a Hear it';
-    hearBtn.title = 'Play this point of the sky: an arpeggio on its HEALPix digits, ending in a chord';
+    hearBtn.title = 'Play this point of the sky: a short tune on its HEALPix digits, ending in a chord';
     hearBtn.addEventListener('click', function (ev) { ev.stopPropagation(); hearCell(); });
     var mocTxt = el('span', mono + ' color:#94a3b8;');
     var sizeTxt = el('span', 'font-size:11.5px; color:#94a3b8;');
@@ -832,7 +832,7 @@
   function clearShapes() { shapes = []; draw(); }
 
   // ── ♪ hear this point (v0.13) ───────────────────────────────────────────
-  var FEEDBACK_SRC = 'js/lib/geosonify-starpin-feedback.js?v=20261112';
+  var FEEDBACK_SRC = 'js/lib/geosonify-starpin-feedback.js?v=20261129a';
   var _fbLoading = null;
   function _feedback() {
     if (global.GeosonifyStarpinFeedback) return Promise.resolve(global.GeosonifyStarpinFeedback);

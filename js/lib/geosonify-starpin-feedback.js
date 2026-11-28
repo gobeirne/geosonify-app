@@ -1,5 +1,5 @@
 /*
-  geosonify-starpin-feedback.js v0.1 — arrival, and the reward
+  geosonify-starpin-feedback.js v0.2 — arrival, and the reward
 
   Two jobs, and they are the same job: make being there FEEL like being there.
 
@@ -543,36 +543,50 @@ var GeosonifyStarpinFeedback = (function () {
   // Returns [{ t, cents }] with t in SECONDS RELATIVE TO CULMINATION, negative
   // before it. Separated from the audio so it can be tested without a
   // browser -- the timing is the part that has to be right.
+  /*
+    v0.2 (29 Nov 2026): LIGHTER AND SHORTER. About 7 s in all (it was about
+    16.5): a 5.2 s skipping run in a major key, plucked like a music box, then
+    a quick strummed chord and two twinkles. Still the place's own tune: the
+    same twelve digits choose the steps, so the same place always sounds the
+    same and different places differ. Callers that ask for Dorian (all of them
+    did) get the major scale, which is the point of the change; another
+    scale named explicitly is still honoured.
+  */
+  var RUN_SECONDS = 5.2;
+  var MAJOR = [0, 200, 400, 500, 700, 900, 1100];
   function composeCulminationRun(quaternary, scaleId, runSeconds) {
     var digits = String(quaternary || '0123').replace(/[^0-3]/g, '');
     if (!digits) digits = '0123';
-    // Twelve digits, stepping 1..3 scale degrees each, so the run rises about
-    // three octaves and lands in a range a phone speaker can actually produce.
-    // An earlier version stepped 1..4 over sixteen digits and topped out near
-    // 22 kHz -- inaudible, and the climax was silence.
+    // Twelve digits, each one or two scale degrees up (0/1 → one, 2/3 → two),
+    // from about middle C: the run rises one and a half to three and a half
+    // octaves and stays well inside what a phone speaker can play.
     digits = digits.slice(-12);
-    var run = runSeconds || 12;
+    var run = runSeconds || RUN_SECONDS;
 
     var sc = null;
-    try { sc = G.GeoScales && G.GeoScales.get(scaleId || 'dorian'); } catch (e) {}
-    var cents = (sc && sc.cents) || [0, 200, 300, 500, 700, 900, 1000];   // Dorian
+    if (scaleId && scaleId !== 'dorian') {
+      try { sc = G.GeoScales && G.GeoScales.get(scaleId); } catch (e) {}
+    }
+    var cents = (sc && sc.cents) || MAJOR;
     var tonicPc = (sc && sc.tonicPc) || 0;
 
-    var notes = [], idx = 0, n = cents.length;
-    for (var i = 0; i < digits.length; i++) {
-      idx += Math.max(1, Number(digits.charAt(i)));
-      var deg = ((idx % n) + n) % n, oct = 3 + Math.floor(idx / n);
-      // Accelerate into the instant: the gaps shrink geometrically, so the
-      // last notes tumble over each other and the chord lands on zero.
-      var frac = (i + 1) / digits.length;
-      notes.push({ t: -run * Math.pow(1 - frac, 1.7),
-                   cents: tonicPc * 100 + cents[deg] + 1200 * oct });
+    var notes = [], idx = 0, n = cents.length, m = digits.length;
+    for (var i = 0; i < m; i++) {
+      idx += Number(digits.charAt(i)) >= 2 ? 2 : 1;
+      var deg = ((idx % n) + n) % n, oct = 5 + Math.floor(idx / n);     // from about middle C
+      // Swung, skipping eighths that quicken a little towards the instant;
+      // the last note lands exactly on it, with the chord.
+      var frac = (i + 1) / m;
+      var t = -run * Math.pow(1 - frac, 1.15);
+      if (i < m - 1 && i % 2 === 1) t += 0.16 * run / m;      // the lilt
+      notes.push({ t: t, cents: tonicPc * 100 + cents[deg] + 1200 * oct });
     }
-    // The grand chord: tonic, fifth, octave and the tenth above the run.
+    // A bright major chord under the last note, and two twinkles after it.
     var top = notes[notes.length - 1].cents;
-    var base = tonicPc * 100 + 1200 * 3;
-    var chord = [base, base + 700, base + 1200, base + 1900, top + 1200];
-    return { notes: notes, chord: chord, runSeconds: run };
+    var base = tonicPc * 100 + 1200 * 5;
+    var chord = [base, base + 400, base + 700, base + 1200, top];
+    var twinkles = [{ t: 0.30, cents: top + 400 }, { t: 0.46, cents: top + 700 }];
+    return { notes: notes, chord: chord, twinkles: twinkles, runSeconds: run };
   }
 
   // Schedules the run so the chord sounds AT culmination. msUntil is measured
@@ -584,43 +598,45 @@ var GeosonifyStarpinFeedback = (function () {
     var zero = ctx.currentTime + Math.max(0.05, msUntil / 1000);
 
     var out = ctx.createGain(); out.gain.value = 0.9; out.connect(sink());
-    var eighth = 60 / BPM / 2;
-    var delay = ctx.createDelay(2.0); delay.delayTime.value = eighth * 1.5;
-    var fb = ctx.createGain(); fb.gain.value = 0.38;
-    var wet = ctx.createGain(); wet.gain.value = 0.34;
-    var damp = ctx.createBiquadFilter(); damp.type = 'lowpass'; damp.frequency.value = 2600;
+    // A short slapback, for sparkle rather than drama.
+    var delay = ctx.createDelay(1.0); delay.delayTime.value = 0.09;
+    var fb = ctx.createGain(); fb.gain.value = 0.18;
+    var wet = ctx.createGain(); wet.gain.value = 0.22;
+    var damp = ctx.createBiquadFilter(); damp.type = 'lowpass'; damp.frequency.value = 6000;
     delay.connect(damp); damp.connect(fb); fb.connect(delay); damp.connect(wet); wet.connect(out);
-    var bus = ctx.createGain(); bus.gain.value = 0.26;
+    var bus = ctx.createGain(); bus.gain.value = 0.34;
     bus.connect(out); bus.connect(delay);
 
+    // A plucked music-box voice: a sine with soft overtones at 2x and 3x, a
+    // tiny downward "bloop" into the pitch, and a quick decay.
     function voice(hz, when, len, gain) {
-      var amp = ctx.createGain(), flt = ctx.createBiquadFilter();
-      flt.type = 'lowpass'; flt.Q.value = 6;
-      flt.frequency.setValueAtTime(Math.min(9000, hz * 9), when);
-      flt.frequency.exponentialRampToValueAtTime(Math.max(320, hz * 2.4), when + len * 0.7);
+      var amp = ctx.createGain();
       amp.gain.setValueAtTime(0.0001, when);
-      amp.gain.exponentialRampToValueAtTime(gain, when + 0.012);
-      amp.gain.exponentialRampToValueAtTime(gain * 0.4, when + len * 0.45);
+      amp.gain.exponentialRampToValueAtTime(gain, when + 0.004);
       amp.gain.exponentialRampToValueAtTime(0.0001, when + len);
-      [[0, 'sawtooth', 1], [7, 'sawtooth', 0.85], [-1200, 'square', 0.28]].forEach(function (v) {
+      [[1, 'sine', 1], [2, 'triangle', 0.22], [3, 'sine', 0.08]].forEach(function (v) {
         var o = ctx.createOscillator(), g = ctx.createGain();
-        o.type = v[1]; o.frequency.value = hz; o.detune.value = v[0]; g.gain.value = v[2];
-        o.connect(g); g.connect(flt);
-        o.start(when); o.stop(when + len + 0.12);
+        var f = hz * v[0];
+        o.type = v[1];
+        o.frequency.setValueAtTime(f * 1.03, when);
+        o.frequency.exponentialRampToValueAtTime(f, when + 0.03);
+        g.gain.value = v[2];
+        o.connect(g); g.connect(amp);
+        o.start(when); o.stop(when + len + 0.05);
       });
-      flt.connect(amp); amp.connect(bus);
+      amp.connect(bus);
     }
 
     var hzOf = (G.GeoScales && G.GeoScales.centsToHz) ||
                function (c) { return 440 * Math.pow(2, (c - 6900) / 1200); };
 
-    plan.notes.forEach(function (nt, i) {
+    plan.notes.forEach(function (nt) {
       var when = zero + nt.t;
       if (when <= ctx.currentTime) return;                 // late arrival: skip, never rush
-      var next = plan.notes[i + 1] ? zero + plan.notes[i + 1].t : zero;
-      voice(hzOf(nt.cents), when, Math.max(0.12, (next - when) * 1.6), 0.5);
+      voice(hzOf(nt.cents), when, 0.45, 0.5);
     });
-    plan.chord.forEach(function (c) { voice(hzOf(c), zero, 4.5, 0.42); });
+    plan.chord.forEach(function (c, k) { voice(hzOf(c), zero + k * 0.03, 1.8, 0.3); });   // strummed
+    plan.twinkles.forEach(function (tw) { voice(hzOf(tw.cents), zero + tw.t, 0.5, 0.22); });
     return zero;
   }
 
@@ -1294,8 +1310,8 @@ var GeosonifyStarpinFeedback = (function () {
     if (!spec) return null;
     if (spec.kind === 'starpin' || spec.kind === 'cornerstone') spec = soundOf(spec);
     if (spec.kind === 'run') {
-      spec = Object.assign({ scaleId: 'dorian', leadMs: 12400 }, spec);
-      spec.seconds = spec.leadMs / 1000 + 4.5; spec.tail = 2;
+      spec = Object.assign({ scaleId: 'dorian', leadMs: RUN_SECONDS * 1000 + 200 }, spec);
+      spec.seconds = spec.leadMs / 1000 + 2.2; spec.tail = 1;
     }
     if (!unlock() || !ctx) return null;
     stopReplay();
