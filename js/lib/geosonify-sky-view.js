@@ -1,7 +1,8 @@
 /*
   geosonify-sky-view.js  v0.13  — the in-app sky view
 
-  v0.13 (2026-11-29): ♪ HEAR THIS POINT. A small button after the cell's digits
+  v0.13 (2026-11-29): ♪ HEAR THIS POINT. Only on a link that carries &hear (the
+  FAQ's "Say it, hear it" examples): a small button after the cell's digits
   plays Starpin's culmination run for them: an ascending arpeggio whose steps
   are the cell's HEALPix digits, landing on a chord (geosonify-starpin-
   feedback.js, loaded on the first tap; no tracking, nothing sent). Hidden
@@ -492,8 +493,13 @@
     var mono = 'font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:12.5px;';
     var posTxt = el('span', mono);
     var quadTxt = el('span', mono + ' color:' + ACCENT + '; word-break:break-all;');
-    var hearBtn = el('button', 'font-size:12px; line-height:1; padding:3px 8px; border-radius:6px; ' +
-                     'border:1px solid #334155; background:#111827; color:#e5e7eb; cursor:pointer;');
+    // Only for a link that asks (&hear), and set before the first draw: a
+    // control appearing later would change the footer's height and shift the
+    // sky canvas under the overlay. No taller than a line of the readout.
+    var hearOn = !!global.__gsHearIt;
+    var hearBtn = el('button', 'font-size:12px; line-height:16px; height:18px; padding:0 7px; border-radius:6px; ' +
+                     'border:1px solid #334155; background:#111827; color:#e5e7eb; cursor:pointer; ' +
+                     'vertical-align:baseline;' + (hearOn ? '' : ' display:none;'));
     hearBtn.type = 'button'; hearBtn.textContent = '\u266a Hear it';
     hearBtn.title = 'Play this point of the sky: an arpeggio on its HEALPix digits, ending in a chord';
     hearBtn.addEventListener('click', function (ev) { ev.stopPropagation(); hearCell(); });
@@ -1377,7 +1383,7 @@
     els.posTxt.textContent = Sky.formatRA(mark.ra, { decimals: dp.ra }) + '  ' +
                              Sky.formatDec(mark.dec, { decimals: dp.dec, unicode: true });
     els.quadTxt.textContent = cell.quaternary;
-    if (els.hearBtn) els.hearBtn.style.display = '';
+    if (els.hearBtn) els.hearBtn.style.display = global.__gsHearIt ? '' : 'none';
     els.mocTxt.textContent = moc.moc + (moc.standard ? '' : '  ← past order 29');
     els.legTxt.textContent = Overlay.legibility(picked, order, {
       maxResolvableOrder: renderer.capabilities().maxResolvableOrder
@@ -1646,9 +1652,9 @@
   }
 
   function openView(o) {
-    // ♪ Hear it: have the sound ready by the first tap (iOS wants the audio
-    // unlocked inside the tap, before anything is awaited).
-    setTimeout(function () { try { _feedback().catch(function () {}); } catch (e) {} }, 3000);
+    // ♪ Hear it (links with &hear only): have the sound ready by the first tap
+    // (iOS wants the audio unlocked inside the tap, before anything is awaited).
+    if (global.__gsHearIt) setTimeout(function () { try { _feedback().catch(function () {}); } catch (e) {} }, 1500);
     opts = o || {};
     if (!isAvailable()) {
       if (global.showToast) global.showToast('Sky modules not loaded', 'error');

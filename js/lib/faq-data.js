@@ -1425,12 +1425,12 @@ AES URL encryption → standard authenticated encryption, recommended for sensit
       {
         category: "Say it, hear it",
         sky: true,
-        intro: "A point of the sky as four words you can say aloud, or as a short tune: under the sky, tap ♪ Hear it to play the point's own HEALPix digits as a rising arpeggio that lands on a chord.",
+        intro: "A point of the sky as four words you can say aloud, or as a short tune: these links add ♪ Hear it under the sky, which plays the point's own HEALPix digits as a rising arpeggio that lands on a chord (any sky link can ask for it with &amp;hear).",
         items: [
           { label: "M87* in four words", href: "?hpwen=hockey-question-magnet-tail.271&frame=icrs&epoch=J2000", code: "hockey-question-magnet-tail.271" },
-          { label: "Sirius, to hear", href: "?moc=12/85770460&frame=icrs&epoch=J2000", code: "♪ Hear it" },
-          { label: "Betelgeuse, to hear", href: "?moc=12/96710937&frame=icrs&epoch=J2000", code: "♪ Hear it" },
-          { label: "Sagittarius A*, the black hole at the Galaxy's centre", href: "?moc=12/118088263&frame=icrs&epoch=J2000", code: "♪ Hear it" },
+          { label: "Sirius, to hear", href: "?moc=12/85770460&frame=icrs&epoch=J2000&hear", code: "♪ Hear it" },
+          { label: "Betelgeuse, to hear", href: "?moc=12/96710937&frame=icrs&epoch=J2000&hear", code: "♪ Hear it" },
+          { label: "Sagittarius A*, the black hole at the Galaxy's centre", href: "?moc=12/118088263&frame=icrs&epoch=J2000&hear", code: "♪ Hear it" },
         ]
       },
     ],

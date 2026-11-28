@@ -364,6 +364,9 @@
      Overrides the unscoped .card:nth-child(n) rules in geosonify-styles.css
      so FAQ accordion items don't interfere with the colour cycle. ── */
   .examples-section { display: contents; }
+  /* v1.22: the Earth / Sky halves hide with [hidden]; display:contents would
+     otherwise override it and leave both halves on screen. */
+  .examples-section[hidden] { display: none !important; }
   .examples-section .card:nth-child(1) .example-link { background: linear-gradient(135deg, var(--kereru-pink) 0%, var(--kereru-lavender) 100%); }
   .examples-section .card:nth-child(2) .example-link { background: linear-gradient(135deg, var(--kereru-green) 0%, var(--kereru-teal) 100%); }
   .examples-section .card:nth-child(3) .example-link { background: linear-gradient(135deg, var(--kereru-blue) 0%, var(--kereru-purple) 100%); }

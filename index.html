@@ -201,6 +201,9 @@
     var h = location.hash || '';
     if (h.length > 2 && h.charAt(1) === '?') window.__gsFragment = { query: h.slice(1) };
   } catch (e) {}
+  // &hear (29 Nov 2026, add-only): show the sky view's ♪ Hear it button. Read
+  // once here, before the sky view is built, so the button never appears later.
+  try { if (/(?:^|[?&])hear(?:[=&]|$)/.test((window.__gsFragment ? window.__gsFragment.query : location.search) || '')) window.__gsHearIt = true; } catch (e) {}
   window.geosonifyAppQuery = function () {
     if (window.__gsDecrypted) return window.__gsDecrypted.query;
     if (window.__gsFragment) return window.__gsFragment.query;
@@ -1269,7 +1272,7 @@ window.GeosonifyGeoHack = (function () {
 -->
 <script>
 (function () {
-  var PACK = ["js/lib/geosonify-sky-panel.js?v=20260730", "js/lib/geosonify-sky-renderer.js?v=20260731", "js/lib/geosonify-sky-shapes.js?v=20260731", "js/lib/geosonify-sky-aladin.js?v=20261115f", "js/lib/geosonify-sky-zoom.js?v=20260801", "js/lib/geosonify-sky-view.js?v=20261129a", "js/lib/geosonify-sky-lookup.js?v=20261115a", "js/lib/geosonify-sky-track.js?v=20260801"];
+  var PACK = ["js/lib/geosonify-sky-panel.js?v=20260730", "js/lib/geosonify-sky-renderer.js?v=20260731", "js/lib/geosonify-sky-shapes.js?v=20260731", "js/lib/geosonify-sky-aladin.js?v=20261115f", "js/lib/geosonify-sky-zoom.js?v=20260801", "js/lib/geosonify-sky-view.js?v=20261129b", "js/lib/geosonify-sky-lookup.js?v=20261115a", "js/lib/geosonify-sky-track.js?v=20260801"];
   var real = null, loading = null, queue = [];
   function load() {
     if (loading) return loading;
@@ -1393,8 +1396,8 @@ window.GeosonifyGeoHack = (function () {
 <script src="js/lib/geosonify-bip39-entry.js?v=20261115a"></script>
 <script src="js/lib/geosonify-hpwords-entry.js?v=20261115a"></script>
 <!-- The FAQ and Examples text (70 KB) loads when its tab first opens (WP1.3). -->
-<script>window.GEOSONIFY_FAQ_SRC = 'js/lib/faq-data.js?v=20261129b';</script>
-<script src="js/ui/faq-ui.js?v=20261129a"></script>
+<script>window.GEOSONIFY_FAQ_SRC = 'js/lib/faq-data.js?v=20261129c';</script>
+<script src="js/ui/faq-ui.js?v=20261129b"></script>
 <script src="js/ui/tour.js?v=20261128a"></script>
   <script>
     // ============== GeoMath Module Compatibility ==============
