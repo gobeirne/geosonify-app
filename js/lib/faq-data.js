@@ -1425,7 +1425,7 @@ AES URL encryption → standard authenticated encryption, recommended for sensit
       {
         category: "Say it, hear it",
         sky: true,
-        intro: "A point of the sky as four words you can say aloud, or as a short tune: these links add ♪ Hear it under the sky, which plays every note of your music card once, rising, starting on the note the point's HEALPix digits choose and with their lilt (any sky link can ask for it with &amp;hear).",
+        intro: "A point of the sky as four words you can say aloud, or as a short tune: these links add ♪ Hear it under the sky, which plays the point's own music code on your music card (Sirius on the Music card is EF, DB, CA, CEA, DEA, DA, CEG, DGB), each group in its own octave, just as a place on Earth sounds (any sky link can ask for it with &amp;hear).",
         items: [
           { label: "M87* in four words", href: "?hpwen=hockey-question-magnet-tail.271&frame=icrs&epoch=J2000", code: "hockey-question-magnet-tail.271" },
           { label: "Sirius, to hear", href: "?moc=12/85770460&frame=icrs&epoch=J2000&skyimg=ps1&hear", code: "♪ Hear it" },

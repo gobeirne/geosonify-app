@@ -1,5 +1,5 @@
 /*
-  geosonify-starpin-feedback.js v0.3 — arrival, and the reward
+  geosonify-starpin-feedback.js v0.6 — arrival, and the reward
 
   Two jobs, and they are the same job: make being there FEEL like being there.
 
@@ -637,6 +637,44 @@ var GeosonifyStarpinFeedback = (function () {
     return zero;
   }
 
+  /*
+    v0.5 (30 Nov 2026): A PLACE'S CODE ON A MUSIC CARD, PLAYED AS ON EARTH.
+    `code` is the place's music code as the card shows it ("EF,DB,CA,…");
+    each comma-separated group is ONE OCTAVE, as the Earth engine voices it
+    (audio-service.js setMusicalCode: group i in octave i, through its octave
+    compression and transpose; opts.octaveOf overrides). Played with the
+    signature's voice, echo and hall (composePlaceSteps / playPlan): the sky's
+    ♪ Hear it uses this, so a star's location sounds as a place on Earth does.
+  */
+  function composePlaceCode(code, scaleId, opts) {
+    opts = opts || {};
+    var GS = G.GeoScales, sid = scaleId || 'cmajor';
+    if (!GS || !GS.get(sid)) return { code: [], notes: [], seconds: 0 };
+    var groups = String(code || '').split(',').map(function (g) { return g.trim(); }).filter(Boolean);
+    var steps = groups.map(function (g) { return { token: g, symbols: GS.tokenize(sid, g) || [] }; });
+    var octaveOf = opts.octaveOf || function (i) { return i; };
+    return composePlaceSteps(steps, { cents: function (sym, oct) { return GS.centsFor(sid, sym, oct); } },
+                             opts.seed || String(code), octaveOf);
+  }
+  function playPlaceCode(code, scaleId, opts) {
+    if (!ctx || ctx.state !== 'running') return 0;
+    return playPlan(composePlaceCode(code, scaleId, opts), ctx.currentTime + 0.06);
+  }
+  /*
+    Starpin's culmination (v0.5): the signature of where you stand, scheduled
+    so its last note sounds AT culmination (msUntil from now). Notes already
+    past when it is armed late are skipped.
+  */
+  function playCulminationSignature(lat, lon, msUntil, seed) {
+    if (!ctx || ctx.state !== 'running') return 0;
+    var plan = composeSignature(lat, lon, seed || 'culmination', 'grand');
+    if (!plan.notes.length) return 0;
+    var lastT = plan.notes[plan.notes.length - 1].t;
+    var t0 = ctx.currentTime + Math.max(0.05, msUntil / 1000) - lastT;
+    playPlan(plan, t0);
+    return t0 + lastT;
+  }
+
   function blip(good) {                                   // arrival, not logging
     if (!ctx || ctx.state !== 'running') return;
     var t = ctx.currentTime + 0.01;
@@ -1129,23 +1167,55 @@ var GeosonifyStarpinFeedback = (function () {
                      3: [[0, 1, 2], [0, 1, 2], [2, 1, 0], [1, 0, 2], [1, 2, 0], [0, 2, 1]] };
 
   // Pure: (lat, lon, seed) -> every note, timed and placed. Testable in Node.
-  function composeSignature(lat, lon, seed) {
+  /*
+    v0.6 (30 Nov 2026): one octave per step EXACTLY AS ON EARTH (group i in
+    octave i, as audio-service.js voices a place; it was 1 + i), and three
+    timings of the same notes: 'normal' (a starpin, the sky's ♪), 'brief' (a
+    cornerstone: the whole code inside about 1.2 s) and 'grand' (the
+    culmination: about 7-9 s, long notes, the last step ringing, more hall).
+  */
+  var SIG_STYLES = {
+    normal: { note: null, group: 0, len: null, last: 1, hall: 1, echo: 1, gain: 1 },
+    // brief: little echo and hall, so the whole celebration is over in 1-2 s
+    brief:  { note: 0.05, group: 0.03, len: 0.32, last: 1.6, hall: 0.15, echo: 0.08, gain: 0.9, span: 1.2 },
+    grand:  { note: 0.22, group: 0.45, len: 2.2, last: 1.6, hall: 1.7, echo: 1, gain: 1.15 }
+  };
+  function composeSignature(lat, lon, seed, style) {
     var sc = sigScale(), code = signatureCode(lat, lon, SIG.steps);
+    return composePlaceSteps(code, sc, seed, function (i) { return i; }, style);
+  }
+  // v0.5 (30 Nov 2026): shared by the signature and by a music card's code.
+  // steps: [{ token, symbols, col?, cols? }]; sc: { cents(sym, oct) };
+  // octaveOf(i): the octave of step i (one octave per step).
+  function composePlaceSteps(code, sc, seed, octaveOf, style) {
     var rng = seededRng('order:' + seed), e16 = 60 / BPM / 4, notes = [];
     code.forEach(function (st, i) {
-      var oct = 1 + i;                                   // one octave per step
-      var ps = st.symbols.map(function (sym) {
+      var oct = octaveOf(i);                             // one octave per step
+      var ps = (st.symbols || []).map(function (sym) {
         return { sym: sym, step: i, cents: sc.cents(sym, oct),
                  pan: st.cols > 1 ? (st.col / (st.cols - 1)) * 2 - 1 : 0 };
-      }).sort(function (a, b) { return a.cents - b.cents; });
+      }).filter(function (x) { return x.cents !== null && x.cents !== undefined; })
+        .sort(function (a, b) { return a.cents - b.cents; });
       var opts = SIG_ORDERS[ps.length];
       var ord = opts ? opts[Math.floor(rng() * opts.length)] : ps.map(function (_, k) { return k; });
       ord.forEach(function (j) { notes.push(ps[j]); });
     });
+    var st = SIG_STYLES[style] || SIG_STYLES.normal;
+    var noteGap = st.note == null ? e16 * SIG.gap : st.note, groupGap = st.group || 0;
+    var len = st.len == null ? e16 * SIG.len : st.len;
+    if (st.span && notes.length > 1) {                     // brief: fit inside the span
+      var steps = notes.length - 1, groups = notes[notes.length - 1].step;
+      var need = steps * noteGap + groups * groupGap;
+      if (need > st.span) { var f = st.span / need; noteGap *= f; groupGap *= f; }
+    }
+    var t = 0;
     notes.forEach(function (n, k) {
-      n.t = k * e16 * SIG.gap; n.dur = e16 * SIG.len; n.pan *= SIG.width;
+      if (k > 0) t += noteGap + (n.step !== notes[k - 1].step ? groupGap : 0);
+      var last = n.step === notes[notes.length - 1].step;
+      n.t = t; n.dur = len * (last ? st.last : 1); n.pan *= SIG.width;
     });
-    return { code: code.map(function (s) { return s.token; }), notes: notes,
+    return { code: code.map(function (s) { return s.token; }), notes: notes, style: style || 'normal',
+             hallMul: st.hall, echoMul: st.echo, gainMul: st.gain,
              seconds: notes.length ? notes[notes.length - 1].t + notes[notes.length - 1].dur : 0 };
   }
 
@@ -1165,10 +1235,14 @@ var GeosonifyStarpinFeedback = (function () {
     return ir;
   }
 
-  function playSignature(lat, lon, seed) {
+  function playSignature(lat, lon, seed, style) {
     if (!ctx || ctx.state !== 'running') return 0;
-    var plan = composeSignature(lat, lon, seed);
-    var t0 = ctx.currentTime + 0.06;
+    return playPlan(composeSignature(lat, lon, seed, style), ctx.currentTime + 0.06);
+  }
+  // Plays a composed place (signature or card code) from t0; notes whose time
+  // has already passed are skipped, never rushed.
+  function playPlan(plan, t0) {
+    if (!ctx || ctx.state !== 'running' || !plan || !plan.notes.length) return 0;
     var hzOf = (G.GeoScales && G.GeoScales.centsToHz) ||
                function (c) { return 440 * Math.pow(2, (c - 6900) / 1200); };
 
@@ -1179,7 +1253,7 @@ var GeosonifyStarpinFeedback = (function () {
     var hall = ctx.createConvolver(); hall.buffer = hallImpulse();
     var hallIn = ctx.createGain(), hallOut = ctx.createGain(), hallTone = ctx.createBiquadFilter();
     hallTone.type = 'lowpass'; hallTone.frequency.value = 5200;
-    hallOut.gain.value = SIG.hall * 1.6;
+    hallOut.gain.value = SIG.hall * 1.6 * (plan.hallMul || 1);
     hallIn.connect(hallTone); hallTone.connect(hall); hall.connect(hallOut); hallOut.connect(master);
 
     // ping-pong dotted-eighth echo: left repeats return on the right and back
@@ -1191,7 +1265,7 @@ var GeosonifyStarpinFeedback = (function () {
     dL.delayTime.value = eighth * 1.5; dR.delayTime.value = eighth * 1.5;
     fbL.gain.value = 0.42; fbR.gain.value = 0.42;
     var echoIn = ctx.createGain(), echoOut = ctx.createGain();
-    echoOut.gain.value = SIG.echo * 1.1;
+    echoOut.gain.value = SIG.echo * 1.1 * (plan.echoMul == null ? 1 : plan.echoMul);
     echoIn.connect(split); split.connect(dL, 0); split.connect(dR, 1);
     dL.connect(dampL); dampL.connect(fbL); fbL.connect(dR);
     dR.connect(dampR); dampR.connect(fbR); fbR.connect(dL);
@@ -1202,6 +1276,7 @@ var GeosonifyStarpinFeedback = (function () {
 
     plan.notes.forEach(function (n) {
       var when = t0 + n.t, len = n.dur, hz = hzOf(n.cents);
+      if (when < ctx.currentTime) return;
       var pan = ctx.createStereoPanner ? ctx.createStereoPanner() : null;
       if (pan) { pan.pan.value = Math.max(-1, Math.min(1, n.pan)); pan.connect(bus); }
       var amp = ctx.createGain(); amp.connect(pan || bus);
@@ -1209,8 +1284,9 @@ var GeosonifyStarpinFeedback = (function () {
       flt.frequency.setValueAtTime(Math.min(9000, hz * 9), when);
       flt.frequency.exponentialRampToValueAtTime(Math.max(320, hz * 2.4), when + len * 0.7);
       amp.gain.setValueAtTime(0.0001, when);
-      amp.gain.exponentialRampToValueAtTime(SIG.gain, when + 0.008);
-      amp.gain.exponentialRampToValueAtTime(SIG.gain * 0.45, when + len * 0.45);
+      var pk = SIG.gain * (plan.gainMul || 1);
+      amp.gain.exponentialRampToValueAtTime(pk, when + 0.008);
+      amp.gain.exponentialRampToValueAtTime(pk * 0.45, when + len * 0.45);
       amp.gain.exponentialRampToValueAtTime(0.0001, when + len);
       [[0, 'sawtooth', 1], [7, 'sawtooth', 0.85], [-1200, 'square', 0.28]].forEach(function (v) {
         var o = ctx.createOscillator(), g = ctx.createGain();
@@ -1268,6 +1344,14 @@ var GeosonifyStarpinFeedback = (function () {
                seconds: 32 * (60 / BPM / 2), tail: 2.5 };
     }
     var fo = fanOf(opts);
+    // v0.6: a cornerstone with its place plays that place, briefly.
+    var clat = opts.lat != null ? opts.lat : (opts.lat_1e7 != null ? opts.lat_1e7 / 1e7 : null);
+    var clon = opts.lon != null ? opts.lon : (opts.lon_1e7 != null ? opts.lon_1e7 / 1e7 : null);
+    if (opts.kind === 'cornerstone' && clat != null && clon != null) {
+      var cseed = opts.digits || opts.name || 'cornerstone';
+      return { kind: 'signature', lat: clat, lon: clon, seed: cseed, style: 'brief',
+               seconds: composeSignature(clat, clon, cseed, 'brief').seconds, tail: 0.6 };
+    }
     return { kind: 'ring',
              digits: opts.digits || (opts.name || '').replace(/\D/g, ''),
              order: opts.order == null ? 14 : opts.order, fan: fo.fan,
@@ -1276,7 +1360,7 @@ var GeosonifyStarpinFeedback = (function () {
 
   function playSound(spec) {
     if (!spec) return;
-    if (spec.kind === 'signature') playSignature(spec.lat, spec.lon, spec.seed);
+    if (spec.kind === 'signature') playSignature(spec.lat, spec.lon, spec.seed, spec.style);
     else if (spec.kind === 'lead') playDorianLead(spec.seed, spec.rootHz);
     else if (spec.kind === 'ring') ring(spec.digits, spec.order, spec.fan);
     else if (spec.kind === 'run') playCulminationRun(spec.quaternary, spec.scaleId, spec.leadMs);
@@ -1306,6 +1390,9 @@ var GeosonifyStarpinFeedback = (function () {
   function replay(spec, onEnd) {
     if (!spec) return null;
     if (spec.kind === 'starpin' || spec.kind === 'cornerstone') spec = soundOf(spec);
+    if (spec.kind === 'signature' && spec.seconds == null) {
+      spec = Object.assign({}, spec, { seconds: composeSignature(spec.lat, spec.lon, spec.seed, spec.style).seconds, tail: 3 });
+    }
     if (spec.kind === 'run') {
       spec = Object.assign({ scaleId: 'dorian', leadMs: RUN_MAX * 1000 + 200 }, spec);
       spec.seconds = spec.leadMs / 1000 + 1.3; spec.tail = 1;
@@ -1425,6 +1512,8 @@ var GeosonifyStarpinFeedback = (function () {
     crossOnEarth: crossOnEarth, rarityOrder: rarityOrder,
     composeDorian: composeDorian, playDorianLead: playDorianLead, DORIAN: DORIAN, BPM: BPM,
     composeCulminationRun: composeCulminationRun, playCulminationRun: playCulminationRun,
+    composePlaceCode: composePlaceCode, playPlaceCode: playPlaceCode,
+    playCulminationSignature: playCulminationSignature,
     fanOf: fanOf, soundOf: soundOf, replay: replay, stopReplay: stopReplay,
     composeSignature: composeSignature, signatureCode: signatureCode, playSignature: playSignature,
     SIGNATURE: SIG,

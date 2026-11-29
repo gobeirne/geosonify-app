@@ -693,8 +693,8 @@ dl{margin:.7rem 0 0}
 <script src="js/lib/geosonify-starpin-clock.js?v=20260808"></script>
 <script src="js/lib/geosonify-starpin-canonical.js?v=20260922"></script>
 <script src="js/lib/geosonify-starpin-log.js?v=20260808"></script>
-<script src="js/lib/geosonify-starpin-feedback.js?v=20261008"></script>
-<script src="js/lib/geosonify-starpin-replay.js?v=20261008"></script>
+<script src="js/lib/geosonify-starpin-feedback.js?v=20261130c"></script>
+<script src="js/lib/geosonify-starpin-replay.js?v=20261130b"></script>
 <script src="js/lib/geosonify-starpin-map.js?v=20260810"></script>
 <script src="js/lib/geosonify-starpin-readout.js?v=20260809c"></script>
 <script src="js/lib/geosonify-starpin-card.js?v=20260810"></script>
@@ -2200,13 +2200,13 @@ dl{margin:.7rem 0 0}
         pinBag.addEventListener('click', function () {
           if (log.current().some(function (r) {
                 return r.target && csName(r.target.cornerstone) === csName(v0.name); })) {
-            F.celebrate({ kind: 'cornerstone', name: v0.name, order: v0.tierOrder,
+            F.celebrate({ kind: 'cornerstone', lat: v0.lat, lon: v0.lon, name: v0.name, order: v0.tierOrder,
                           degree: v0.degree, kicker: 'already yours' });
             return;
           }
           F.unlock();
           logIt({ cornerstone: v0.name });
-          F.celebrate({ kind: 'cornerstone', name: v0.name, order: v0.tierOrder,
+          F.celebrate({ kind: 'cornerstone', lat: v0.lat, lon: v0.lon, name: v0.name, order: v0.tierOrder,
                         degree: v0.degree, digits: v0.name.replace(/\D/g, '') });
           try {
             var st0 = S.cellComplete(v0.incident[0], Object.keys(collected));
@@ -2722,7 +2722,11 @@ dl{margin:.7rem 0 0}
       var q = '';
       try { q = HealpixGrids.encode('hpquad', fix.lat, fix.lon, 22).split('.')[1] || ''; } catch (e) {}
       var scheduled = 0;
-      try { scheduled = F.playCulminationRun(q, 'dorian', ms); } catch (e) {}
+      // 30 Nov 2026: the culmination plays the signature of where you stand
+      // (your place's own code, one octave per step), ending at culmination;
+      // it used to play a run built from the HEALPix digits.
+      try { scheduled = F.playCulminationSignature ? F.playCulminationSignature(fix.lat, fix.lon, ms, q || 'culmination')
+                                                   : F.playCulminationRun(q, 'dorian', ms); } catch (e) {}
       if (!scheduled) bar.dataset.silent = '1';
     }
 
@@ -3227,7 +3231,7 @@ dl{margin:.7rem 0 0}
     F.unlock();
     if (log.current().some(function (r) {
           return r.target && csName(r.target.cornerstone) === csName(lastCs.name); })) {
-      F.celebrate({ kind: 'cornerstone', name: lastCs.name, order: lastCs.tierOrder,
+      F.celebrate({ kind: 'cornerstone', lat: lastCs.lat, lon: lastCs.lon, name: lastCs.name, order: lastCs.tierOrder,
                     degree: lastCs.degree, kicker: 'already yours' });
       return;
     }
@@ -3236,7 +3240,7 @@ dl{margin:.7rem 0 0}
     // announced separately and only when it actually happens.
     // tierOrder, not intrinsicOrder: a rare line crossing a common one sits
     // between the two, and the celebration should reflect that.
-    F.celebrate({ kind: 'cornerstone', name: lastCs.name, order: lastCs.tierOrder,
+    F.celebrate({ kind: 'cornerstone', lat: lastCs.lat, lon: lastCs.lon, name: lastCs.name, order: lastCs.tierOrder,
                   degree: lastCs.degree, digits: lastCs.name.replace(/\D/g, '') });
     try {
       var st = S.cellComplete(lastCs.incident[0], Object.keys(collected));

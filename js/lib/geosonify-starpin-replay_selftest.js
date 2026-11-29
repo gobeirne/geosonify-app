@@ -40,6 +40,15 @@ function MockCtx() {
     type: 'sine', start: function () {}, stop: function () {} }); };
   this.createBiquadFilter = function () { return node('filter', { frequency: Param(350), Q: Param(1), type: 'lowpass' }); };
   this.createDelay = function () { return node('delay', { delayTime: Param(0) }); };
+  // The signature's voice (30 Nov 2026: cornerstones and culminations now
+  // replay as the place's signature): compressor, hall, panner, ping-pong.
+  this.sampleRate = 44100;
+  this.createDynamicsCompressor = function () { return node('comp', { threshold: Param(0), ratio: Param(1) }); };
+  this.createConvolver = function () { return node('convolver', { buffer: null }); };
+  this.createStereoPanner = function () { return node('pan', { pan: Param(0) }); };
+  this.createChannelSplitter = function () { return node('split'); };
+  this.createChannelMerger = function () { return node('merge'); };
+  this.createBuffer = function (ch, len) { var d = []; for (var i = 0; i < ch; i++) d.push(new Float32Array(len)); return { getChannelData: function (i) { return d[i]; } }; };
   this.resume = function () { self.state = 'running'; return Promise.resolve(); };
 }
 global.window = global.window || {};
@@ -125,7 +134,8 @@ ok(F.soundOf(R.celebrateOptsFor(starRec, deps)).seed === '5382128178381506048',
 
 // What bagCornerstone passes for a cornerstone.
 var csName = 'V:f9.11032010321c3';
-var bagCsOpts = { kind: 'cornerstone', name: csName, order: 10.5, degree: 4,
+var csPt = deps.S.cornerstonePoint(csName);          // the bag call passes the vertex's place
+var bagCsOpts = { kind: 'cornerstone', lat: csPt.lat, lon: csPt.lon, name: csName, order: 10.5, degree: 4,
                   digits: csName.replace(/\D/g, '') };
 var csRec = { record_id: 'c1', kind: 'visit', event: { time_ms: T0 }, target: { cornerstone: csName } };
 eq(F.soundOf(R.celebrateOptsFor(csRec, deps)), F.soundOf(bagCsOpts), 'parity: cornerstone chime');
@@ -137,8 +147,12 @@ eq(F.composeDorian('5382128178381506048'), F.composeDorian('5382128178381506048'
 // Culmination spec from the record's fix.
 var H = { encode: function (s, lat, lon, o) { eq([s, o], ['hpquad', 22], 'culm: hpquad at order 22'); return 'f9.1032103210321032103210'; } };
 var culmRec = rec(0, -43.5, 172.6, { kind: 'culmination-attempt' });
-eq(R.culminationSpecFor(culmRec, { H: H }), { kind: 'run', quaternary: '1032103210321032103210', scaleId: 'dorian' },
-   'culm: run spec from the logged fix');
+(function () {
+  // 30 Nov 2026: a culmination replays as the place's signature.
+  var sp = R.culminationSpecFor(culmRec, { H: H });
+  ok(sp && sp.kind === 'signature' && typeof sp.lat === 'number' && typeof sp.lon === 'number' &&
+     sp.seed === '1032103210321032103210', 'culm: signature spec from the logged fix');
+})();
 eq(R.culminationSpecFor({ fix: null }, { H: H }), null, 'culm: no fix, no run');
 
 // ── 3. replay plumbing ───────────────────────────────────────────────────────

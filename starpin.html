@@ -867,8 +867,8 @@ body{padding:0;display:block;gap:0;background:#070A14;overscroll-behavior:none}
 <script src="js/lib/geosonify-starpin-canonical.js?v=20260922"></script>
 <script src="js/lib/geosonify-starpin-log.js?v=20260808"></script>
 <script src="js/lib/geosonify-scales-v1.js?v=20261009"></script>
-<script src="js/lib/geosonify-starpin-feedback.js?v=20261112"></script>
-<script src="js/lib/geosonify-starpin-replay.js?v=20261009"></script>
+<script src="js/lib/geosonify-starpin-feedback.js?v=20261130c"></script>
+<script src="js/lib/geosonify-starpin-replay.js?v=20261130b"></script>
 <script src="js/lib/geosonify-starpin-map.js?v=20261119"></script>
 <script src="js/lib/geosonify-sky-renderer.js?v=20260731"></script>
 <script src="js/lib/geosonify-sky-aladin.js?v=20261101d"></script>
@@ -4200,7 +4200,11 @@ body{padding:0;display:block;gap:0;background:#070A14;overscroll-behavior:none}
       var q = '';
       try { q = HealpixGrids.encode('hpquad', fix.lat, fix.lon, 22).split('.')[1] || ''; } catch (e) {}
       var scheduled = 0;
-      try { scheduled = F.playCulminationRun(q, 'dorian', ms); } catch (e) {}
+      // 30 Nov 2026: the culmination plays the signature of where you stand
+      // (your place's own code, one octave per step), ending at culmination;
+      // it used to play a run built from the HEALPix digits.
+      try { scheduled = F.playCulminationSignature ? F.playCulminationSignature(fix.lat, fix.lon, ms, q || 'culmination')
+                                                   : F.playCulminationRun(q, 'dorian', ms); } catch (e) {}
       if (!scheduled) bar.dataset.silent = '1';
     }
 
@@ -4837,7 +4841,7 @@ body{padding:0;display:block;gap:0;background:#070A14;overscroll-behavior:none}
     F.unlock();
     stopSoundGuide();
     if (collected[csName(v.name)]) {
-      F.celebrate({ kind: 'cornerstone', name: v.name, order: v.tierOrder,
+      F.celebrate({ kind: 'cornerstone', lat: v.lat, lon: v.lon, name: v.name, order: v.tierOrder,
                     degree: v.degree, kicker: 'already yours' });
       return;
     }
@@ -4854,7 +4858,7 @@ body{padding:0;display:block;gap:0;background:#070A14;overscroll-behavior:none}
     }));
     drawLog(); redraw();
     if (!supported) {
-      F.celebrate({ kind: 'cornerstone', name: v.name, order: v.tierOrder, degree: v.degree,
+      F.celebrate({ kind: 'cornerstone', lat: v.lat, lon: v.lon, name: v.name, order: v.tierOrder, degree: v.degree,
                     kicker: 'closest approach saved · ' + Math.round(vr.distanceM) +
                             ' m — not bagged yet' });
       return;
@@ -4871,14 +4875,14 @@ body{padding:0;display:block;gap:0;background:#070A14;overscroll-behavior:none}
       // (it does not appear in the log on its own either). If it finished a
       // cell, the cell IS the moment, so go straight to that.
       if (!fresh.length) {
-        F.celebrate({ kind: 'cornerstone', name: v.name, order: v.tierOrder,
+        F.celebrate({ kind: 'cornerstone', lat: v.lat, lon: v.lon, name: v.name, order: v.tierOrder,
                       degree: v.degree, small: true,
                       kicker: 'corner bagged',
                       label: bestCellLine(v),
                       blurb: 'Commonplace corners show in your log as cells, once all four are yours.' });
       }
     } else {
-      F.celebrate({ kind: 'cornerstone', name: v.name, order: v.tierOrder,
+      F.celebrate({ kind: 'cornerstone', lat: v.lat, lon: v.lon, name: v.name, order: v.tierOrder,
                     degree: v.degree, digits: v.name.replace(/\D/g, '') });
     }
     var lead = (common && fresh.length) ? 300 : 1500;

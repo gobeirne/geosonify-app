@@ -5,6 +5,13 @@
   now counts as framing on a shape, so Aladin's arrival no longer re-matches
   the zoom to the Earth map's cell (which zoomed far in or far out).
 
+  v0.15 (2026-11-30): ♪ HEAR IT PLAYS THE LOCATION. The star's position as
+  its music code on the active music card (the classic Music card unless a
+  scale card is active), each comma-separated group in its own octave exactly
+  as the Earth engine voices it (its octave compression and transpose
+  included), with Starpin's signature voice. (v0.13 played a run built from
+  the HEALPix digits, which is not the location's sound.)
+
   v0.13 (2026-11-29): ♪ HEAR THIS POINT. Only on a link that carries &hear (the
   FAQ's "Say it, hear it" examples): a small button after the cell's digits
   plays Starpin's culmination run for them: an ascending arpeggio whose steps
@@ -505,7 +512,7 @@
                      'border:1px solid #334155; background:#111827; color:#e5e7eb; cursor:pointer; ' +
                      'vertical-align:baseline;' + (hearOn ? '' : ' display:none;'));
     hearBtn.type = 'button'; hearBtn.textContent = '\u266a Hear it';
-    hearBtn.title = 'Play this point of the sky: every note of the active music card once, rising, starting where its HEALPix digits say';
+    hearBtn.title = 'Play this point of the sky: its music code on the active music card';
     hearBtn.addEventListener('click', function (ev) { ev.stopPropagation(); hearCell(); });
     var mocTxt = el('span', mono + ' color:#94a3b8;');
     var sizeTxt = el('span', 'font-size:11.5px; color:#94a3b8;');
@@ -832,7 +839,7 @@
   function clearShapes() { shapes = []; draw(); }
 
   // ── ♪ hear this point (v0.13) ───────────────────────────────────────────
-  var FEEDBACK_SRC = 'js/lib/geosonify-starpin-feedback.js?v=20261129b';
+  var FEEDBACK_SRC = 'js/lib/geosonify-starpin-feedback.js?v=20261130c';
   var _fbLoading = null;
   function _feedback() {
     if (global.GeosonifyStarpinFeedback) return Promise.resolve(global.GeosonifyStarpinFeedback);
@@ -846,30 +853,44 @@
     });
     return _fbLoading;
   }
-  // The scale of the active music card (a Suggested card resolves to the scale
-  // card it shows; the classic Music card is C major); Dorian, Starpin's card,
-  // when the active card is not a music card.
-  function activeScaleId() {
+  // The active music card, as a card key and its scale: a Suggested card
+  // resolves to the scale card it shows; any non-music card means the classic
+  // Music card (C major), whose code every place has.
+  function activeMusicCard() {
     try {
       var CR = global.CardRenderer, cs = CR && CR.getCardState ? CR.getCardState() : null;
       var k = (cs && cs.active) || '';
       if (CR && CR.resolveMusicCardKey) k = CR.resolveMusicCardKey(k) || k;
-      if (k.indexOf('scale_') === 0) return k.slice(6);
-      if (k === 'music') return 'cmajor';
+      if (k.indexOf('scale_') === 0) return { key: k, scale: k.slice(6) };
     } catch (e) {}
-    return 'dorian';
+    return { key: 'music', scale: 'cmajor' };
   }
+  // The Earth engine's octave for group i of n (audio-service.js
+  // compressOctave plus transpose), read from AudioService when it is loaded;
+  // otherwise its defaults (no compression, no transpose): group i, octave i.
+  function engineOctaveOf(n) {
+    var AS = global.AudioService, f = 1, tr = 0;
+    try { if (AS && AS.getOctaveCompression) f = Math.max(1, AS.getOctaveCompression() || 1); } catch (e) {}
+    try { if (AS && AS.getTranspose) tr = AS.getTranspose() || 0; } catch (e) {}
+    var span = Math.max(0, n - 1), lift = f > 1 ? Math.floor((span - Math.floor(span / f)) / 2) : 0;
+    return function (i) { return (f > 1 ? Math.floor(i / f) + lift : i) + tr; };
+  }
+  // ♪ Hear it: the star's location as its music code on that card, voiced as
+  // the Earth engine voices a place: each comma-separated group in its own
+  // octave (30 Nov 2026; it first played an invented run, then crammed every
+  // group into one octave).
   function hearCell() {
-    var q = els && els.quadTxt ? String(els.quadTxt.textContent || '') : '';
-    var digits = q.replace(/^f\d+\.?/, '').replace(/[^0-3]/g, '');
-    if (!digits) return;
+    if (!mark || typeof global.encodeCardCoordinate !== 'function') return;
+    var card = activeMusicCard(), code = '';
+    try { code = global.encodeCardCoordinate(card.key, mark.dec, mark.ra > 180 ? mark.ra - 360 : mark.ra) || ''; } catch (e) {}
+    if (!code) return;
     // unlock() must run inside the tap, before any await, for iOS.
     var fb = global.GeosonifyStarpinFeedback;
     if (fb && fb.unlock) { try { fb.unlock(); } catch (e) {} }
     _feedback().then(function (F) {
       try { if (F.unlock) F.unlock(); } catch (e) {}
-      // The audio context resumes asynchronously: give it a moment.
-      setTimeout(function () { F.replay({ kind: 'run', quaternary: digits, scaleId: activeScaleId() }); }, 120);
+      var n = String(code).split(',').filter(function (g) { return g.trim(); }).length;
+      setTimeout(function () { F.playPlaceCode(code, card.scale, { octaveOf: engineOctaveOf(n) }); }, 120);
     }, function () {
       try { if (typeof global.showToast === 'function') global.showToast('Sound could not be loaded', 'error'); } catch (e) {}
     });

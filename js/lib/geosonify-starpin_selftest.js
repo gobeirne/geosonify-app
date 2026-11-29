@@ -229,6 +229,38 @@ head('7d: the culmination arpeggio');
   var uniq = function (a) { return a.filter(function (v, i) { return a.indexOf(v) === i; }); };
   ok('every Dorian note exactly once', here.notes.length === 7 && uniq(pcsOf(here)).length === 7);
   ok('no closing chord', here.chord.length === 0);
+  // v0.5: a place's code on a music card, played as on Earth: one octave per
+  // comma-separated group (group i in octave i by default), each group's notes
+  // once, and the culmination plays the signature (the place) ending on 0.
+  (function () {
+    var GS0 = globalThis.GeoScales;
+    try { if (!GS0) { GS0 = require('./geosonify-scales-v1.js').GeoScales || globalThis.GeoScales; globalThis.GeoScales = GS0; } } catch (e) {}
+    if (!GS0 || !F.composePlaceCode) { ok('place code available', false); return; }
+    var code = 'EF,DB,CA,CEA,DEA,DA,CEG,DGB';
+    var plan = F.composePlaceCode(code, 'cmajor');
+    var groups = code.split(',');
+    ok('every note of the code once', plan.notes.length === code.replace(/,/g, '').length, plan.notes.length);
+    ok('each group in its own octave (group i, octave i)', plan.notes.every(function (x) {
+      return Math.floor(x.cents / 1200) - 1 === x.step; }));
+    ok('each group\'s own notes', groups.every(function (g, i) {
+      var got = plan.notes.filter(function (x) { return x.step === i; }).map(function (x) { return x.sym; }).sort().join('');
+      return got === g.split('').sort().join(''); }));
+    var lifted = F.composePlaceCode(code, 'cmajor', { octaveOf: function (i) { return i + 1; } });
+    ok('octaveOf moves every group', lifted.notes.every(function (x) { return Math.floor(x.cents / 1200) - 1 === x.step + 1; }));
+    ok('culmination signature exported', typeof F.playCulminationSignature === 'function');
+    // v0.6: the signature voices step i in octave i, as on Earth, and its
+    // three timings keep their lengths: a cornerstone brief, a culmination grand.
+    var sig = F.composeSignature(-43.5225, 172.5811, 'x');
+    ok('signature: step i in octave i (as on Earth)', sig.notes.every(function (x) { return Math.floor(x.cents / 1200) - 1 === x.step; }));
+    var brief = F.composeSignature(-43.5225, 172.5811, 'x', 'brief');
+    var grand = F.composeSignature(-43.5225, 172.5811, 'x', 'grand');
+    ok('cornerstone: the same notes, over within 2 s', brief.seconds <= 2 &&
+       JSON.stringify(brief.notes.map(function (x) { return x.cents; })) === JSON.stringify(sig.notes.map(function (x) { return x.cents; })), brief.seconds.toFixed(2) + ' s');
+    ok('culmination: the same notes, 5 to 10 s', grand.seconds >= 5 && grand.seconds <= 10 &&
+       JSON.stringify(grand.notes.map(function (x) { return x.cents; })) === JSON.stringify(sig.notes.map(function (x) { return x.cents; })), grand.seconds.toFixed(2) + ' s');
+    var cs = F.soundOf({ kind: 'cornerstone', lat: -43.55, lon: 172.63, name: 'V:f9.11032010321c3', order: 10.5, degree: 4 });
+    ok('a cornerstone with its place plays that place, briefly', cs.kind === 'signature' && cs.style === 'brief');
+  })();
   // In Node the registry attaches to its module's exports, not the global
   // object; hand it to the feedback module, which reads GeoScales globally.
   var GS = globalThis.GeoScales;

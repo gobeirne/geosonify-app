@@ -120,8 +120,8 @@ var GeosonifyStarpinReplay = (function () {
   // Mirrors the bag-time call sites in starpin-demo.html exactly:
   //   starpin      F.celebrate({ kind:'starpin', name, mag, digits: source_id,
   //                              lat_1e7, lon_1e7 })   -- the ground address
-  //   cornerstone  F.celebrate({ kind:'cornerstone', name, order: tierOrder,
-  //                              degree, digits: name.replace(/\D/g,'') })
+  //   cornerstone  F.celebrate({ kind:'cornerstone', lat, lon, name,
+  //                              order: tierOrder, degree, digits })
   // If either call site changes, change this with it -- the selftest pins it.
   function celebrateOptsFor(rec, deps) {
     var t = rec && rec.target;
@@ -138,8 +138,10 @@ var GeosonifyStarpinReplay = (function () {
       var pt = deps.S.cornerstonePoint(name);
       var m = /\.([0-3]+)(?:c[0-3])?$/.exec(name);
       var probe = deps.S.nearestCornerstone(pt.lat, pt.lon, m ? m[1].length : 14);
+      // 30 Nov 2026: with its place, so the replay plays the cornerstone's code.
       return { kind: 'cornerstone', name: name, order: probe.tierOrder,
-               degree: probe.degree, digits: name.replace(/\D/g, '') };
+               degree: probe.degree, digits: name.replace(/\D/g, ''),
+               lat: pt.lat, lon: pt.lon };
     }
     return null;
   }
@@ -152,7 +154,9 @@ var GeosonifyStarpinReplay = (function () {
     var q = '';
     try { q = deps.H.encode('hpquad', p.lat, p.lon, 22).split('.')[1] || ''; }
     catch (e) { return null; }
-    return { kind: 'run', quaternary: q, scaleId: 'dorian' };
+    // 30 Nov 2026: a culmination replays as the signature of the place (its
+    // own code, one octave per step), the sound it now makes live.
+    return { kind: 'signature', lat: p.lat, lon: p.lon, seed: q || 'culmination' };
   }
 
   // ── the log UI ────────────────────────────────────────────────────────────
