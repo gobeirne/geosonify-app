@@ -50,7 +50,7 @@
 (function (global) {
   'use strict';
 
-  var VERSION = 'v0.4';
+  var VERSION = 'v0.5';
   var D2R = Math.PI / 180;
   var RAD_ARCSEC = 206264.80624709636;
   var M_PER_ARCSEC = 111319.9 / 3600;
@@ -278,19 +278,55 @@
 
   var skyCv = null, skyPending = false, skyOn = false, unsubs = [];
 
-  // The renderer's projection, measured (as geosonify-sky-flip.js does), in
-  // the picture's own pixels.
+  /*
+    The renderer's projection, measured in the picture's own pixels, as an
+    affine map of the tangent plane at the view's centre.
+
+    v0.5 (30 Nov 2026): fitted by least squares to NINE points across most of
+    the view (tangent offsets of -30%, 0 and +30% of the field on each axis).
+    It used to take three points only 5% of the field apart, about 20 px on a
+    phone: exact with the built-in renderer, but Aladin can return whole-pixel
+    positions, and half a pixel over 20 px is a 2-3% error in scale and turn,
+    which grew towards the edges into the lattice sitting visibly off the cell
+    outlines (drawn point by point) whenever survey imagery was showing.
+  */
   function skyAffine(r) {
     var F = SF();
     var c = r.getCenter(), ra0 = c[0], dec0 = c[1];
-    var e = Math.max(1e-12, r.getFovDeg() * D2R * 0.05);
-    var p0 = r.project(ra0, dec0);
-    var pe = r.project.apply(null, F.fromTangent(ra0, dec0, e, 0));
-    var pn = r.project.apply(null, F.fromTangent(ra0, dec0, 0, e));
-    if (!p0 || !pe || !pn) return null;
-    return { ra0: ra0, dec0: dec0, x0: p0[0], y0: p0[1],
-             ax: (pe[0] - p0[0]) / e, ay: (pe[1] - p0[1]) / e,
-             bx: (pn[0] - p0[0]) / e, by: (pn[1] - p0[1]) / e };
+    var e = Math.max(1e-12, r.getFovDeg() * D2R * 0.3);
+    // Normal equations for x = x0 + ax*xi + bx*eta (and the same for y).
+    var S = [[0, 0, 0], [0, 0, 0], [0, 0, 0]], Bx = [0, 0, 0], By = [0, 0, 0], n = 0;
+    for (var i = -1; i <= 1; i++) for (var j = -1; j <= 1; j++) {
+      var xi = i * e, eta = j * e;
+      var p = (i || j) ? r.project.apply(null, F.fromTangent(ra0, dec0, xi, eta)) : r.project(ra0, dec0);
+      if (!p || !isFinite(p[0]) || !isFinite(p[1])) continue;
+      var v = [1, xi, eta];
+      for (var a = 0; a < 3; a++) {
+        for (var b = 0; b < 3; b++) S[a][b] += v[a] * v[b];
+        Bx[a] += v[a] * p[0]; By[a] += v[a] * p[1];
+      }
+      n++;
+    }
+    if (n < 3) return null;
+    var sx = solve3(S, Bx), sy = solve3(S, By);
+    if (!sx || !sy) return null;
+    return { ra0: ra0, dec0: dec0, x0: sx[0], y0: sy[0],
+             ax: sx[1], ay: sy[1], bx: sx[2], by: sy[2] };
+  }
+  function solve3(M, B) {                              // Cramer's rule, 3x3
+    function det(m) {
+      return m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1]) -
+             m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0]) +
+             m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]);
+    }
+    var D = det(M);
+    if (!D) return null;
+    var out = [];
+    for (var k = 0; k < 3; k++) {
+      var m = M.map(function (row, r) { return row.map(function (x, cc) { return cc === k ? B[r] : x; }); });
+      out.push(det(m) / D);
+    }
+    return out;
   }
 
   function drawSky() {
@@ -438,6 +474,7 @@
 
   var API = {
     VERSION: VERSION,
+    _skyAffine: function (r) { return skyAffine(r); },     // for tests
     isAvailable: available,
     setEnabled: setEnabled,
     isEnabled: function () { return !!reasons.sky; },
