@@ -28,6 +28,15 @@
   Earth with the same animation as the Earth button, with the chosen imagery
   already loading underneath, so the ground arrives in it.
 
+  v1.23: AERIAL DATES, FOUND AHEAD. On an ordinary link, once the Earth map has
+  settled at zoom 10 or more, the dates Aerial would offer here are looked up
+  in the background (the local-imagery catalogue, once; Esri Wayback's few
+  "where did this tile change" requests for the spot, cached), and the Aerial
+  chip shows how many there are, so they are seen before anyone opens Aerial.
+  The list itself says "Latest (+N earlier)". Not while privacy mode is on
+  (GeosonifyPrivacy.lookupsOff), and not when localStorage gsNoPreload is '1'
+  (for a future "don't preload map data" setting).
+
   v1.22: EXAMPLES IN TWO HALVES. The Examples pane has its own Earth / Sky
   tabs (Earth first; the choice is remembered; #examples-sky opens the Sky
   half). An example category with sky: true goes under Sky; any category may
@@ -152,7 +161,7 @@
 (function(global) {
   'use strict';
 
-  const __FAQ_UI_VER__ = 'v1.22';
+  const __FAQ_UI_VER__ = 'v1.23';
   try { console.log('[geosonify] faq-ui ' + __FAQ_UI_VER__ + ' loaded'); } catch(e) {}
 
   const SUBTAB_KEY = 'geosonify_faq_subtab';
@@ -412,6 +421,10 @@
     background: var(--kereru-teal, #325756);
     color: #fff;
   }
+  /* v1.23: how many Aerial dates are known here */
+  .basemap-chip .chip-count { display:inline-block; min-width:16px; margin-left:5px; padding:0 5px; border-radius:8px;
+    font-size:11px; line-height:16px; font-weight:700; background:var(--kereru-teal, #325756); color:#fff; vertical-align:1px; }
+  .basemap-chip.active .chip-count { background:#fff; color:var(--kereru-teal, #325756); }
   .basemap-chip { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; touch-action: manipulation; }
   .basemap-chip.peeking { outline: 2px dashed var(--kereru-teal, #325756); outline-offset: 2px; }
   .basemap-wayback-row { display: flex; align-items: center; gap: 8px; margin: 8px 0 0; font-size: 13px; color: var(--ios-secondary, #3C3C43); }
@@ -977,6 +990,7 @@
     }
     chips.forEach(c => { if (c.dataset.basemap === want) c.classList.add('active'); });
     _syncWaybackRow();
+    _hookPreload();
     _syncTopoRow();
     _syncMapRow();
     _syncSkyRow();
@@ -1464,7 +1478,9 @@
         label: e.l + ' · ' + e.r + (out ? ' (not here)' : zoomIn ? ' (zoom in)' : '') });
     });
     rows.sort((a, b) => (a.key < b.key ? 1 : a.key > b.key ? -1 : 0));
-    const opts = [{ value: '', label: note.latest || 'Latest' }].concat(rows.map(r => ({ value: r.value, label: r.label })));
+    // v1.23: say there is more, before anyone opens the list.
+    const more = rows.length ? ' (+' + rows.length + ' earlier)' : '';
+    const opts = [{ value: '', label: (note.latest || 'Latest') + more }].concat(rows.map(r => ({ value: r.value, label: r.label })));
     if (wantValue && !rows.some(r => r.value === wantValue) && !/^c:/.test(wantValue)) {
       const current = esri.length && esri[0].date === wantValue;
       opts.splice(1, 0, { value: wantValue, label: wantValue + (current ? ' (the current picture)' : ' (no change here)') });
@@ -1565,6 +1581,60 @@
       if (seq !== _wbSeq) return;
       all();                                             // change service unreachable: every release
     });
+  }
+
+  // ── v1.23: the Aerial dates here, found ahead and counted on the chip ──────
+  // Started with the page as well as from the chips, whichever comes first.
+  try {
+    if (document.readyState === 'complete') setTimeout(() => _hookPreload(), 500);
+    else global.addEventListener('load', () => setTimeout(() => _hookPreload(), 500));
+  } catch (e) {}
+  let _preTimer = null, _preKey = null, _preHooked = false;
+  function _preloadAllowed() {
+    try { if (localStorage.getItem('gsNoPreload') === '1') return false; } catch (e) {}
+    try { if (global.GeosonifyPrivacy && global.GeosonifyPrivacy.lookupsOff()) return false; } catch (e) {}
+    return !skyIsOpen() && !skyModeOn() && !!global.GeosonifyWayback;
+  }
+  function _setAerialCount(n) {
+    const chip = document.querySelector('#basemapPresets .basemap-chip[data-basemap="aerial"]');
+    if (!chip) return;
+    let b = chip.querySelector('.chip-count');
+    if (!(n > 0)) { if (b) b.remove(); return; }
+    if (!b) { b = document.createElement('span'); b.className = 'chip-count'; chip.appendChild(b); }
+    b.textContent = String(n);
+    b.setAttribute('aria-label', n + ' dated pictures here');
+    chip.title = 'Aerial: today\'s photograph, and ' + n + ' earlier pictures of this place (in the list under the buttons)';
+  }
+  function _preloadAerial() {
+    const c = _wbCentre(), W = global.GeosonifyWayback, C = global.GeosonifyImageryCatalogue;
+    if (!c || !_preloadAllowed() || c.zoom < 10) { _setAerialCount(0); return; }
+    const t = W._tileOf(c.lat, c.lon, Math.max(10, Math.min(19, Math.round(c.zoom))));
+    const key = t.z + '/' + t.y + '/' + t.x;
+    if (key === _preKey) return;
+    _preKey = key;
+    const cat = (C && !C.isLoaded()) ? C.load().catch(() => {}) : Promise.resolve();
+    Promise.all([cat, W.localChanges(c.lat, c.lon, c.zoom).catch(() => [])]).then(([, list]) => {
+      if (key !== _preKey) return;
+      let local = [];
+      try { local = (C && C.isLoaded()) ? _wbLocal(c, null) : []; } catch (e) {}
+      // Distinct earlier pictures: Esri's local changes (less the current one)
+      // and the local and historical layers that cover this place.
+      const esri = Math.max(0, (list || []).length - 1);
+      _setAerialCount(esri + local.length);
+    });
+  }
+  let _preWait = null;
+  function _hookPreload() {
+    const c = _wbCentre();
+    if (_preHooked) return;
+    if (!c) {                                            // the map is not up yet: try again shortly
+      if (!_preWait) _preWait = setTimeout(() => { _preWait = null; _hookPreload(); }, 1000);
+      return;
+    }
+    _preHooked = true;
+    const go = () => { clearTimeout(_preTimer); _preTimer = setTimeout(_preloadAerial, 1500); };
+    c.map.on('moveend', go);
+    go();
   }
 
   function _syncWaybackRow() {
@@ -1850,6 +1920,7 @@
   function _applyCompareFromURL(params) {
     const cmp = params.get('cmp');
     if (!cmp || typeof MapManager === 'undefined' || !MapManager.setCompare) return;
+    if (/^(best|jwst|hst|eso|ps1|dss)$/i.test(cmp)) return;     // a sky survey comparison (the sky view's)
     const swipe = params.get('swipe');
     const go = () => {
       const k = _kindOf(cmp);

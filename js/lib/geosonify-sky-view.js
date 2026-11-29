@@ -5,6 +5,16 @@
   now counts as framing on a shape, so Aladin's arrival no longer re-matches
   the zoom to the Earth map's cell (which zoomed far in or far out).
 
+  v0.16 (2026-11-30): SWIPE BETWEEN SKY SURVEYS. setCompare(key, swipe) shows
+  a second survey (jwst | hst | eso | ps1 | dss | best) behind a divider, as
+  the Earth map compares imagery: a second Aladin renderer, kept in lock-step
+  with the first on every pan and zoom, clipped to one side of the divider;
+  every touch goes to the first. Drag the divider; tap its handle to turn it
+  between vertical and horizontal. A ⇆ button under the zoom buttons starts a
+  comparison with the survey shown before (or DSS2) and ends one. Only with
+  Aladin (survey imagery); getCompare() for links (cmp= and swipe=, which a
+  sky link carries). SKY_SWIPE turns it all off if it proves too clunky.
+
   v0.15 (2026-11-30): ♪ HEAR IT PLAYS THE LOCATION. The star's position as
   its music code on the active music card (the classic Music card unless a
   scale card is active), each comma-separated group in its own octave exactly
@@ -136,10 +146,11 @@
   // Who wants to know when the view moves or the renderer changes. Used by
   // geosonify-sky-flip.js to keep its street lines on the stars, and by
   // geosonify-sky-lookup.js to identify what was clicked.
-  var _listeners = { view: [], renderer: [], open: [], close: [], click: [], imagery: [] };
+  var _listeners = { view: [], renderer: [], open: [], close: [], click: [], imagery: [], compare: [] };
 
   // v0.11: the imagery mode, kept here so it outlives any one renderer.
   var imageryMode = 'best';
+  var prevImagery = null;
   function _imageryValid(m) {
     var Al = _Aladin();
     if (Al && Al.imageryMode) return Al.imageryMode(m);
@@ -155,8 +166,13 @@
   function setImagery(m) {
     var k = _imageryValid(m);
     if (!k) return false;
+    if (k !== imageryMode) prevImagery = imageryMode;      // for ⇆ (v0.16)
     imageryMode = k;
     if (renderer && typeof renderer.setImagery === 'function') renderer.setImagery(k);
+    // A comparison against the survey now shown would compare it with itself.
+    if (cmpWanted && cmpWanted.key === k) { cmpWanted = null; removeCompare(); emit('compare', null); }
+    else if (cmp) applyClip();
+    syncCmpButton();
     emit('imagery', getImagery());
     return true;
   }
@@ -467,6 +483,13 @@
     zOut.setAttribute('aria-label', 'Zoom out');
     zoomBox.appendChild(zIn); zoomBox.appendChild(zOut);
     canvasWrap.appendChild(zoomBox);
+    // v0.16: ⇆ compare surveys (shown once survey imagery is on).
+    var cmpBtn = el('button', 'position:absolute; top:84px; left:10px; z-index:10; width:32px; height:32px; ' +
+      'border:none; border-radius:6px; background:#1f2937; color:#e5e7eb; font-size:16px; cursor:pointer; ' +
+      'box-shadow:0 1px 5px rgba(0,0,0,.65); display:none;', '\u21c6');
+    cmpBtn.setAttribute('aria-label', 'Compare two sky surveys');
+    cmpBtn.addEventListener('click', function (ev) { ev.stopPropagation(); toggleCompare(); });
+    canvasWrap.appendChild(cmpBtn);
 
     /*
       Back to Earth, in the same place and the same shape as the map's Sky
@@ -526,7 +549,7 @@
 
     els = {
       host: host, canvasWrap: canvasWrap, frameTag: frameTag, orderTxt: orderTxt,
-      posTxt: posTxt, quadTxt: quadTxt, hearBtn: hearBtn, mocTxt: mocTxt, sizeTxt: sizeTxt, legTxt: legTxt,
+      posTxt: posTxt, quadTxt: quadTxt, hearBtn: hearBtn, cmpBtn: cmpBtn, mocTxt: mocTxt, sizeTxt: sizeTxt, legTxt: legTxt,
       cardTxt: cardTxt,
       provTxt: provTxt, attrib: attrib,
       minus: minus, plus: plus, close: close, zIn: zIn, zOut: zOut,
@@ -894,6 +917,159 @@
     }, function () {
       try { if (typeof global.showToast === 'function') global.showToast('Sound could not be loaded', 'error'); } catch (e) {}
     });
+  }
+
+  // ── compare two surveys behind a divider (v0.16) ────────────────────────
+  var SKY_SWIPE = true;                 // false turns the sky comparison off everywhere
+  var cmpWanted = null;                 // { key, o: 'v'|'h', pct }
+  var cmp = null;                       // { r2, el, div, tagA, tagB, ready }
+  var CMP_KEYS = ['best', 'jwst', 'hst', 'eso', 'ps1', 'dss'];
+  function _surveyLabel(k) {
+    if (k === 'best') return 'Best';
+    var Al = _Aladin(), src = Al && Al.imagerySource ? Al.imagerySource(k) : null;
+    return (src && src.label) || String(k).toUpperCase();
+  }
+  function _parseSwipe(sw) {
+    var m = /^([vh])(\d{1,2})$/.exec(String(sw || 'v50'));
+    var pct = m ? Math.max(5, Math.min(95, parseInt(m[2], 10))) : 50;
+    return { o: m ? m[1] : 'v', pct: pct };
+  }
+  function setCompare(key, swipe) {
+    if (!SKY_SWIPE) return false;
+    var k = key == null ? null : String(key).toLowerCase();
+    if (!k) { cmpWanted = null; removeCompare(); emit('compare', null); return true; }
+    if (CMP_KEYS.indexOf(k) < 0 || k === imageryMode) return false;
+    var sw = _parseSwipe(swipe);
+    cmpWanted = { key: k, o: sw.o, pct: sw.pct };
+    removeCompare();
+    if (host && rendererKind === 'aladin') buildCompare();
+    emit('compare', getCompare());
+    return true;
+  }
+  function getCompare() {
+    return cmpWanted ? { key: cmpWanted.key, swipe: cmpWanted.o + Math.round(cmpWanted.pct) } : null;
+  }
+  function toggleCompare() {
+    if (cmpWanted) { setCompare(null); return; }
+    var other = (prevImagery && prevImagery !== imageryMode) ? prevImagery : (imageryMode !== 'dss' ? 'dss' : 'best');
+    setCompare(other, 'v50');
+  }
+  function syncCmpButton() {
+    if (!els || !els.cmpBtn) return;
+    els.cmpBtn.style.display = (SKY_SWIPE && rendererKind === 'aladin') ? 'block' : 'none';
+    els.cmpBtn.style.background = cmpWanted ? '#325756' : '#1f2937';
+    els.cmpBtn.title = cmpWanted ? 'End the comparison'
+      : 'Compare with ' + _surveyLabel((prevImagery && prevImagery !== imageryMode) ? prevImagery : (imageryMode !== 'dss' ? 'dss' : 'best'));
+  }
+  function applyClip() {
+    if (!cmp || !cmpWanted) return;
+    var p = cmpWanted.pct, v = cmpWanted.o === 'v';
+    cmp.el.style.clipPath = v ? 'inset(0 0 0 ' + p + '%)' : 'inset(' + p + '% 0 0 0)';
+    cmp.el.style.webkitClipPath = cmp.el.style.clipPath;
+    var d = cmp.div.style;
+    if (v) { d.left = p + '%'; d.top = '0'; d.width = '0'; d.height = '100%'; }
+    else { d.top = p + '%'; d.left = '0'; d.height = '0'; d.width = '100%'; }
+    cmp.line.style.cssText = 'position:absolute; background:rgba(255,255,255,.9); box-shadow:0 0 3px rgba(0,0,0,.8); ' +
+      (v ? 'left:-1px; top:0; bottom:0; width:2px;' : 'top:-1px; left:0; right:0; height:2px;');
+    cmp.handle.style.left = v ? '-15px' : 'calc(50% - 15px)';
+    cmp.handle.style.top = v ? 'calc(50% - 15px)' : '-15px';
+    cmp.tagA.textContent = _surveyLabel(imageryMode);
+    cmp.tagB.textContent = _surveyLabel(cmpWanted.key);
+    cmp.tagA.style.cssText = TAG + (v ? 'right:calc(' + (100 - p) + '% + 8px); bottom:52px;' : 'left:52px; bottom:calc(' + (100 - p) + '% + 8px);');
+    cmp.tagB.style.cssText = TAG + (v ? 'left:calc(' + p + '% + 8px); bottom:52px;' : 'left:52px; top:calc(' + p + '% + 8px);');
+  }
+  var TAG = 'position:absolute; z-index:8; pointer-events:none; padding:2px 7px; border-radius:6px; ' +
+            'background:rgba(11,15,25,.78); color:#e5e7eb; font:600 11px/1.4 ui-sans-serif,system-ui,sans-serif;';
+  function buildCompare() {
+    if (!cmpWanted || !host || !els || rendererKind !== 'aladin' || cmp) return;
+    var Al = _Aladin();
+    if (!Al || !Al.createAladinRenderer) return;
+    var wrap = els.canvasWrap;
+    if (!document.getElementById('gs-sky-cmp-style')) {
+      var st = document.createElement('style'); st.id = 'gs-sky-cmp-style';
+      // The second view never takes a touch: every gesture goes to the first.
+      st.textContent = '.gs-sky-cmp, .gs-sky-cmp * { pointer-events: none !important; } .gs-sky-cmp .gs-sky-svg { display: none !important; }';
+      document.head.appendChild(st);
+    }
+    var holder = document.createElement('div');
+    holder.className = 'gs-sky-cmp';
+    holder.setAttribute('aria-hidden', 'true');
+    holder.style.cssText = 'position:absolute; inset:0; z-index:1;';
+    wrap.appendChild(holder);
+    var div = document.createElement('div');
+    div.className = 'gs-sky-cmp-divider';
+    div.style.cssText = 'position:absolute; z-index:7; touch-action:none;';
+    var line = document.createElement('div'), handle = document.createElement('div');
+    handle.style.cssText = 'position:absolute; width:30px; height:30px; border-radius:50%; background:#fff; color:#0b0f19; ' +
+      'box-shadow:0 1px 5px rgba(0,0,0,.6); display:flex; align-items:center; justify-content:center; font-size:15px; cursor:grab;';
+    handle.textContent = '\u21c6';
+    handle.setAttribute('role', 'slider'); handle.setAttribute('aria-label', 'Divider between the two surveys; tap to turn it');
+    div.appendChild(line); div.appendChild(handle);
+    wrap.appendChild(div);
+    var tagA = document.createElement('div'), tagB = document.createElement('div');
+    wrap.appendChild(tagA); wrap.appendChild(tagB);
+    var c = renderer.getCenter();
+    var r2 = Al.createAladinRenderer(holder, {
+      ra: c[0], dec: c[1], fovDeg: renderer.getFovDeg(),
+      background: '#0b0f19', src: opts.aladinSrc, imagery: cmpWanted.key,
+      coverageAllowed: function () { return !_lookupsOff(); }
+    });
+    cmp = { r2: r2, el: holder, div: div, line: line, handle: handle, tagA: tagA, tagB: tagB, ready: false };
+    applyClip();
+    // Drag the divider; a tap (no drag) turns it.
+    var down = null;
+    function pos(ev) {
+      var r = wrap.getBoundingClientRect();
+      return cmpWanted.o === 'v' ? (ev.clientX - r.left) / r.width * 100 : (ev.clientY - r.top) / r.height * 100;
+    }
+    div.addEventListener('pointerdown', function (ev) {
+      ev.stopPropagation(); ev.preventDefault();
+      down = { x: ev.clientX, y: ev.clientY, moved: false };
+      try { div.setPointerCapture(ev.pointerId); } catch (e) {}
+    });
+    div.addEventListener('pointermove', function (ev) {
+      if (!down) return;
+      if (Math.hypot(ev.clientX - down.x, ev.clientY - down.y) > 5) down.moved = true;
+      if (!down.moved) return;
+      cmpWanted.pct = Math.max(5, Math.min(95, pos(ev)));
+      applyClip();
+    });
+    div.addEventListener('pointerup', function (ev) {
+      if (!down) return;
+      ev.stopPropagation();
+      if (!down.moved) cmpWanted.o = cmpWanted.o === 'v' ? 'h' : 'v';
+      down = null;
+      applyClip();
+      emit('compare', getCompare());
+    });
+    r2.init().then(function () {
+      if (!cmp || cmp.r2 !== r2) { try { r2.destroy(); } catch (e) {} return; }
+      cmp.ready = true;
+      syncCompare();
+    }, function () {
+      removeCompare();
+      cmpWanted = null;
+      emit('compare', null);
+      try { if (global.showToast) global.showToast('The comparison could not be shown on this device', 'error'); } catch (e) {}
+    });
+    syncCmpButton();
+  }
+  function syncCompare() {
+    if (!cmp || !cmp.ready || !renderer) return;
+    try {
+      var c = renderer.getCenter();
+      cmp.r2.setCenter(c[0], c[1]);
+      cmp.r2.setFovDeg(renderer.getFovDeg());
+      applyClip();
+    } catch (e) {}
+  }
+  function removeCompare(keepWanted) {
+    if (cmp) {
+      try { cmp.r2.destroy(); } catch (e) {}
+      [cmp.el, cmp.div, cmp.tagA, cmp.tagB].forEach(function (n) { if (n && n.parentNode) n.parentNode.removeChild(n); });
+      cmp = null;
+    }
+    if (!keepWanted) syncCmpButton();
   }
 
   // ── a MOC layer (v0.12) ─────────────────────────────────────────────────
@@ -1469,6 +1645,7 @@
     moment it is on screen, not before.
   */
   function attachRenderer(r) {
+    r.on('move', syncCompare); r.on('zoom', syncCompare); r.on('resize', syncCompare);   // v0.16
     r.on('move', function () { emit('view'); });
     r.on('zoom', function () { emit('view'); });
     r.on('resize', function () { emit('view'); });
@@ -1612,6 +1789,8 @@
         attachRenderer(renderer);
         layers.forEach(function (n) { n.style.opacity = ''; });
         if (old) { try { old.destroy(); } catch (e) {} }
+        if (cmpWanted) buildCompare();                       // v0.16
+        syncCmpButton();
         return afterSwap();
       });
     }).catch(function (err) {
@@ -1868,6 +2047,7 @@
     unwatchMapSize();          // else the observer outlives the view it feeds
     gateEarthOnlyCards(false);
     setFrame('earth', 'earth');
+    removeCompare(true);                                   // v0.16
     if (renderer) { try { renderer.destroy(); } catch (e) {} renderer = null; }
     if (host && host.parentNode) host.parentNode.removeChild(host);
     host = null; els = null; mapEl = null;
@@ -1928,6 +2108,9 @@
     getRenderer: function () { return renderer; },
     setImagery: setImagery,
     getImagery: getImagery,
+    setCompare: setCompare,
+    getCompare: getCompare,
+    _compareRenderer: function () { return cmp && cmp.ready ? cmp.r2 : null; },   // for tests
     getHost: function () { return host; },
     getCanvasWrap: function () { return els ? els.canvasWrap : null; },
     getShapeLayer: shapeLayer,
