@@ -187,7 +187,7 @@ ok(ctx.nodes.some(function (x) { return x.outs.indexOf(ctx.destination) >= 0; })
 // The run-up plays a run AND the chord through the bus.
 ctx.nodes = [];
 var hr = F.replay({ kind: 'run', quaternary: '103210321032' });
-ok(hr && freqs(ctx).length >= 3 * (12 + 5), 'plumbing: culmination replay schedules the run and the chord');
+ok(hr && freqs(ctx).length >= 3 * 7, 'plumbing: culmination replay schedules a voice for every note of the run');
 hr.stop();
 
 console.log((fail ? 'FAILED ' : 'all passed ') + pass + ' passed, ' + fail + ' failed');

@@ -1,5 +1,5 @@
 /*
-  geosonify-starpin-feedback.js v0.2 — arrival, and the reward
+  geosonify-starpin-feedback.js v0.3 — arrival, and the reward
 
   Two jobs, and they are the same job: make being there FEEL like being there.
 
@@ -544,52 +544,50 @@ var GeosonifyStarpinFeedback = (function () {
   // before it. Separated from the audio so it can be tested without a
   // browser -- the timing is the part that has to be right.
   /*
-    v0.2 (29 Nov 2026): LIGHTER AND SHORTER. About 7 s in all (it was about
-    16.5): a 5.2 s skipping run in a major key, plucked like a music box, then
-    a quick strummed chord and two twinkles. Still the place's own tune: the
-    same twelve digits choose the steps, so the same place always sounds the
-    same and different places differ. Callers that ask for Dorian (all of them
-    did) get the major scale, which is the point of the change; another
-    scale named explicitly is still honoured.
+    v0.3 (29 Nov 2026): THE CARD'S OWN NOTES, EACH ONCE. The run plays every
+    note of the scale it is given (the music card's: Dorian for Starpin, the
+    active card for the sky's ♪ Hear it) exactly once, rising: the place's
+    digits choose which note it starts on, and it climbs through the whole set
+    into the next octave. No closing chord. About 0.3 s a note (shorter on
+    cards with many notes, so a run stays under about 3 s), with a lilt the
+    digits set: the same place always sounds the same, and two places differ
+    in their starting note, their lilt, or both. Plucked music-box voices.
   */
-  var RUN_SECONDS = 5.2;
-  var MAJOR = [0, 200, 400, 500, 700, 900, 1100];
+  var NOTE_GAP = 0.3, RUN_MAX = 3.0;
   function composeCulminationRun(quaternary, scaleId, runSeconds) {
     var digits = String(quaternary || '0123').replace(/[^0-3]/g, '');
     if (!digits) digits = '0123';
-    // Twelve digits, each one or two scale degrees up (0/1 → one, 2/3 → two),
-    // from about middle C: the run rises one and a half to three and a half
-    // octaves and stays well inside what a phone speaker can play.
     digits = digits.slice(-12);
-    var run = runSeconds || RUN_SECONDS;
 
     var sc = null;
-    if (scaleId && scaleId !== 'dorian') {
-      try { sc = G.GeoScales && G.GeoScales.get(scaleId); } catch (e) {}
-    }
-    var cents = (sc && sc.cents) || MAJOR;
+    try { sc = G.GeoScales && G.GeoScales.get(scaleId || 'dorian'); } catch (e) {}
+    var cents = (sc && sc.cents) || [0, 200, 300, 500, 700, 900, 1000];   // Dorian
     var tonicPc = (sc && sc.tonicPc) || 0;
+    // The card's notes as pitches above its tonic, each once, low to high.
+    var pcs = [];
+    cents.forEach(function (c) { var v = ((c % 1200) + 1200) % 1200; if (pcs.indexOf(v) < 0) pcs.push(v); });
+    pcs.sort(function (x, y) { return x - y; });
+    var n = pcs.length;
 
-    var notes = [], idx = 0, n = cents.length, m = digits.length;
-    for (var i = 0; i < m; i++) {
-      idx += Number(digits.charAt(i)) >= 2 ? 2 : 1;
-      var deg = ((idx % n) + n) % n, oct = 5 + Math.floor(idx / n);     // from about middle C
-      // Swung, skipping eighths that quicken a little towards the instant;
-      // the last note lands exactly on it, with the chord.
-      var frac = (i + 1) / m;
-      var t = -run * Math.pow(1 - frac, 1.15);
-      if (i < m - 1 && i % 2 === 1) t += 0.16 * run / m;      // the lilt
-      notes.push({ t: t, cents: tonicPc * 100 + cents[deg] + 1200 * oct });
+    var sum = 0;
+    for (var d = 0; d < digits.length; d++) sum += Number(digits.charAt(d)) * (d + 1);
+    var start = sum % n;                                     // the place's first note
+    var gap = runSeconds ? runSeconds / Math.max(1, n - 1) : Math.min(NOTE_GAP, RUN_MAX / Math.max(1, n - 1));
+
+    // Times back from the instant: the last note lands on 0. Each gap is
+    // stretched or shortened by up to a fifth by a digit (the lilt).
+    var gaps = [];
+    for (var g = 0; g < n - 1; g++) gaps.push(gap * (1 + 0.2 * (Number(digits.charAt(g % digits.length)) - 1.5) / 1.5));
+    var notes = [], t = -gaps.reduce(function (x, y) { return x + y; }, 0);
+    for (var k = 0; k < n; k++) {
+      var i = start + k, oct = 5 + Math.floor(i / n);        // from about middle C
+      notes.push({ t: k === n - 1 ? 0 : t, cents: tonicPc * 100 + pcs[i % n] + 1200 * oct });
+      if (k < n - 1) t += gaps[k];
     }
-    // A bright major chord under the last note, and two twinkles after it.
-    var top = notes[notes.length - 1].cents;
-    var base = tonicPc * 100 + 1200 * 5;
-    var chord = [base, base + 400, base + 700, base + 1200, top];
-    var twinkles = [{ t: 0.30, cents: top + 400 }, { t: 0.46, cents: top + 700 }];
-    return { notes: notes, chord: chord, twinkles: twinkles, runSeconds: run };
+    return { notes: notes, chord: [], twinkles: [], runSeconds: -notes[0].t };
   }
 
-  // Schedules the run so the chord sounds AT culmination. msUntil is measured
+  // Schedules the run so its last note sounds AT culmination. msUntil is measured
   // fresh by the caller against the recomputed culmination time -- the sidereal
   // day is 23h56m04s and a cached countdown drifts four minutes a day.
   function playCulminationRun(quaternary, scaleId, msUntil) {
@@ -630,13 +628,12 @@ var GeosonifyStarpinFeedback = (function () {
     var hzOf = (G.GeoScales && G.GeoScales.centsToHz) ||
                function (c) { return 440 * Math.pow(2, (c - 6900) / 1200); };
 
-    plan.notes.forEach(function (nt) {
+    plan.notes.forEach(function (nt, i) {
       var when = zero + nt.t;
       if (when <= ctx.currentTime) return;                 // late arrival: skip, never rush
-      voice(hzOf(nt.cents), when, 0.45, 0.5);
+      var last = i === plan.notes.length - 1;
+      voice(hzOf(nt.cents), when, last ? 1.1 : 0.4, last ? 0.55 : 0.5);   // the last note rings
     });
-    plan.chord.forEach(function (c, k) { voice(hzOf(c), zero + k * 0.03, 1.8, 0.3); });   // strummed
-    plan.twinkles.forEach(function (tw) { voice(hzOf(tw.cents), zero + tw.t, 0.5, 0.22); });
     return zero;
   }
 
@@ -1310,8 +1307,8 @@ var GeosonifyStarpinFeedback = (function () {
     if (!spec) return null;
     if (spec.kind === 'starpin' || spec.kind === 'cornerstone') spec = soundOf(spec);
     if (spec.kind === 'run') {
-      spec = Object.assign({ scaleId: 'dorian', leadMs: RUN_SECONDS * 1000 + 200 }, spec);
-      spec.seconds = spec.leadMs / 1000 + 2.2; spec.tail = 1;
+      spec = Object.assign({ scaleId: 'dorian', leadMs: RUN_MAX * 1000 + 200 }, spec);
+      spec.seconds = spec.leadMs / 1000 + 1.3; spec.tail = 1;
     }
     if (!unlock() || !ctx) return null;
     stopReplay();

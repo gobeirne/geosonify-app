@@ -505,7 +505,7 @@
                      'border:1px solid #334155; background:#111827; color:#e5e7eb; cursor:pointer; ' +
                      'vertical-align:baseline;' + (hearOn ? '' : ' display:none;'));
     hearBtn.type = 'button'; hearBtn.textContent = '\u266a Hear it';
-    hearBtn.title = 'Play this point of the sky: a short tune on its HEALPix digits, ending in a chord';
+    hearBtn.title = 'Play this point of the sky: every note of the active music card once, rising, starting where its HEALPix digits say';
     hearBtn.addEventListener('click', function (ev) { ev.stopPropagation(); hearCell(); });
     var mocTxt = el('span', mono + ' color:#94a3b8;');
     var sizeTxt = el('span', 'font-size:11.5px; color:#94a3b8;');
@@ -832,7 +832,7 @@
   function clearShapes() { shapes = []; draw(); }
 
   // ── ♪ hear this point (v0.13) ───────────────────────────────────────────
-  var FEEDBACK_SRC = 'js/lib/geosonify-starpin-feedback.js?v=20261129a';
+  var FEEDBACK_SRC = 'js/lib/geosonify-starpin-feedback.js?v=20261129b';
   var _fbLoading = null;
   function _feedback() {
     if (global.GeosonifyStarpinFeedback) return Promise.resolve(global.GeosonifyStarpinFeedback);
@@ -846,6 +846,19 @@
     });
     return _fbLoading;
   }
+  // The scale of the active music card (a Suggested card resolves to the scale
+  // card it shows; the classic Music card is C major); Dorian, Starpin's card,
+  // when the active card is not a music card.
+  function activeScaleId() {
+    try {
+      var CR = global.CardRenderer, cs = CR && CR.getCardState ? CR.getCardState() : null;
+      var k = (cs && cs.active) || '';
+      if (CR && CR.resolveMusicCardKey) k = CR.resolveMusicCardKey(k) || k;
+      if (k.indexOf('scale_') === 0) return k.slice(6);
+      if (k === 'music') return 'cmajor';
+    } catch (e) {}
+    return 'dorian';
+  }
   function hearCell() {
     var q = els && els.quadTxt ? String(els.quadTxt.textContent || '') : '';
     var digits = q.replace(/^f\d+\.?/, '').replace(/[^0-3]/g, '');
@@ -856,7 +869,7 @@
     _feedback().then(function (F) {
       try { if (F.unlock) F.unlock(); } catch (e) {}
       // The audio context resumes asynchronously: give it a moment.
-      setTimeout(function () { F.replay({ kind: 'run', quaternary: digits, scaleId: 'dorian' }); }, 120);
+      setTimeout(function () { F.replay({ kind: 'run', quaternary: digits, scaleId: activeScaleId() }); }, 120);
     }, function () {
       try { if (typeof global.showToast === 'function') global.showToast('Sound could not be loaded', 'error'); } catch (e) {}
     });

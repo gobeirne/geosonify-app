@@ -224,7 +224,26 @@ head('7d: the culmination arpeggio');
   var bot = hz(here.notes[0].cents);
   ok('every note is audible on a phone', bot > 50 && top < 5000,
      bot.toFixed(0) + '-' + top.toFixed(0) + ' Hz');
-  ok('the chord is a chord', here.chord.length >= 4);
+  // v0.3: every note of the card exactly once, rising, and no closing chord.
+  var pcsOf = function (run) { return run.notes.map(function (x) { return ((x.cents % 1200) + 1200) % 1200; }); };
+  var uniq = function (a) { return a.filter(function (v, i) { return a.indexOf(v) === i; }); };
+  ok('every Dorian note exactly once', here.notes.length === 7 && uniq(pcsOf(here)).length === 7);
+  ok('no closing chord', here.chord.length === 0);
+  // In Node the registry attaches to its module's exports, not the global
+  // object; hand it to the feedback module, which reads GeoScales globally.
+  var GS = globalThis.GeoScales;
+  try { if (!GS) { GS = require('./geosonify-scales-v1.js').GeoScales; globalThis.GeoScales = GS; } } catch (e) {}
+  ok('scales registry loaded for the card checks', !!(GS && GS.ids));
+  var ids = GS && GS.ids ? GS.ids() : [];
+  ids.forEach(function (id) {
+    var sc = null;
+    try { sc = GS && GS.get(id); } catch (e) {}
+    if (!sc) return;
+    var r = F.composeCulminationRun('1112021011333333333303', id);
+    var want = uniq(sc.cents.map(function (c) { return ((c % 1200) + 1200) % 1200; })).length;
+    ok(id + ': each of its ' + want + ' notes once, rising', r.notes.length === want &&
+       uniq(pcsOf(r)).length === want && r.notes.every(function (x, i) { return i === 0 || x.cents > r.notes[i - 1].cents; }));
+  });
 })();
 
 // ── the moment ────────────────────────────────────────────────────────────────
