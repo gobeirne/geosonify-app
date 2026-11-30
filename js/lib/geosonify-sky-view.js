@@ -949,17 +949,47 @@
   function getCompare() {
     return cmpWanted ? { key: cmpWanted.key, swipe: cmpWanted.o + Math.round(cmpWanted.pct) } : null;
   }
+  /*
+    What ⇆ would compare with (30 Nov 2026): only surveys confirmed HERE. If
+    every survey but the DSS2 base is "not here" (or unavailable, or not yet
+    known), there is nothing worth comparing and ⇆ is not offered.
+  */
+  function _hereKeys() {
+    var st = getImagery(), out = [];
+    (st.sources || []).forEach(function (x) {
+      if (x.key !== 'dss' && x.status === 'here') out.push(x.key);
+    });
+    return out;
+  }
+  function _compareChoice() {
+    var here = _hereKeys();
+    if (!here.length) return null;
+    // A named survey, never "Best": the one seen before if it is here, else
+    // the finest that is here (Webb, Hubble, ESO, Pan-STARRS1), else DSS2.
+    var order = ['jwst', 'hst', 'eso', 'ps1'];
+    var cands = [];
+    if (prevImagery && prevImagery !== imageryMode && prevImagery !== 'best') cands.push(prevImagery);
+    order.forEach(function (k) { if (here.indexOf(k) >= 0) cands.push(k); });
+    cands.push('dss');
+    for (var i = 0; i < cands.length; i++) {
+      var k = cands[i];
+      if (k === imageryMode) continue;
+      if (k === 'dss' || here.indexOf(k) >= 0) return k;
+    }
+    return null;
+  }
   function toggleCompare() {
     if (cmpWanted) { setCompare(null); return; }
-    var other = (prevImagery && prevImagery !== imageryMode) ? prevImagery : (imageryMode !== 'dss' ? 'dss' : 'best');
-    setCompare(other, 'v50');
+    var other = _compareChoice();
+    if (other) setCompare(other, 'v50');
   }
   function syncCmpButton() {
     if (!els || !els.cmpBtn) return;
-    els.cmpBtn.style.display = (SKY_SWIPE && rendererKind === 'aladin') ? 'block' : 'none';
+    var choice = cmpWanted ? null : _compareChoice();
+    var show = SKY_SWIPE && rendererKind === 'aladin' && (!!cmpWanted || !!choice);
+    els.cmpBtn.style.display = show ? 'block' : 'none';
     els.cmpBtn.style.background = cmpWanted ? '#325756' : '#1f2937';
-    els.cmpBtn.title = cmpWanted ? 'End the comparison'
-      : 'Compare with ' + _surveyLabel((prevImagery && prevImagery !== imageryMode) ? prevImagery : (imageryMode !== 'dss' ? 'dss' : 'best'));
+    els.cmpBtn.title = cmpWanted ? 'End the comparison' : (choice ? 'Compare with ' + _surveyLabel(choice) : '');
   }
   function applyClip() {
     if (!cmp || !cmpWanted) return;
@@ -1664,7 +1694,7 @@
     r.on('resize', draw);
     // v0.11: optional event; the built-in renderer never emits it.
     if (typeof r.setImagery === 'function') r.setImagery(imageryMode);
-    r.on('imagery', function () { showAttribution(); emit('imagery', getImagery()); });
+    r.on('imagery', function () { showAttribution(); emit('imagery', getImagery()); syncCmpButton(); });
     r.on('click', function (p) {
       var asp = measuredAsp();
       var radius = (asp && isFinite(asp)) ? asp * CLICK_PICK_PX : null;

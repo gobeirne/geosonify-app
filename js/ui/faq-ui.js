@@ -28,6 +28,12 @@
   Earth with the same animation as the Earth button, with the chosen imagery
   already loading underneath, so the ground arrives in it.
 
+  v1.24: COUNTS ON STANDARD AND TOPOGRAPHIC TOO. The Standard chip counts the
+  old maps covering the centre and the Topographic chip the seabed layers,
+  from the local catalogue (geosonify.org's own file: no outside lookup, so
+  neither privacy mode nor zoom stops them). Aerial's count adds Esri's dates
+  only where those may be looked up (below).
+
   v1.23: AERIAL DATES, FOUND AHEAD. On an ordinary link, once the Earth map has
   settled at zoom 10 or more, the dates Aerial would offer here are looked up
   in the background (the local-imagery catalogue, once; Esri Wayback's few
@@ -161,7 +167,7 @@
 (function(global) {
   'use strict';
 
-  const __FAQ_UI_VER__ = 'v1.23';
+  const __FAQ_UI_VER__ = 'v1.24';
   try { console.log('[geosonify] faq-ui ' + __FAQ_UI_VER__ + ' loaded'); } catch(e) {}
 
   const SUBTAB_KEY = 'geosonify_faq_subtab';
@@ -1595,19 +1601,41 @@
     try { if (global.GeosonifyPrivacy && global.GeosonifyPrivacy.lookupsOff()) return false; } catch (e) {}
     return !skyIsOpen() && !skyModeOn() && !!global.GeosonifyWayback;
   }
-  function _setAerialCount(n) {
-    const chip = document.querySelector('#basemapPresets .basemap-chip[data-basemap="aerial"]');
+  const CHIP_WHAT = { aerial: 'earlier pictures', osm: 'old maps', topo: 'seabed maps' };
+  function _setChipCount(kind, n) {
+    const chip = document.querySelector('#basemapPresets .basemap-chip[data-basemap="' + kind + '"]');
     if (!chip) return;
     let b = chip.querySelector('.chip-count');
     if (!(n > 0)) { if (b) b.remove(); return; }
     if (!b) { b = document.createElement('span'); b.className = 'chip-count'; chip.appendChild(b); }
     b.textContent = String(n);
-    b.setAttribute('aria-label', n + ' dated pictures here');
-    chip.title = 'Aerial: today\'s photograph, and ' + n + ' earlier pictures of this place (in the list under the buttons)';
+    b.setAttribute('aria-label', n + ' ' + CHIP_WHAT[kind] + ' here');
+  }
+  function _setAerialCount(n) { _setChipCount('aerial', n); }
+  // Standard's old maps and Topographic's seabed layers covering the centre.
+  function _catalogueCounts(c) {
+    const C = global.GeosonifyImageryCatalogue;
+    if (!C || !C.isLoaded() || !c) return;
+    const here = C.near(c.lat, c.lon).filter(e => C.covers(e, c.lat, c.lon));
+    const area = e => (e.b || []).reduce((t, b) => t + Math.abs((b[2] - b[0]) * (b[3] - b[1])), 0);
+    _setChipCount('osm', here.filter(e => _isMapEntry(e) && (e.s !== 'loaded' || area(e) <= WB_LOADED_MAX_AREA)).length);
+    _setChipCount('topo', here.filter(_isReliefEntry).length);
   }
   function _preloadAerial() {
     const c = _wbCentre(), W = global.GeosonifyWayback, C = global.GeosonifyImageryCatalogue;
-    if (!c || !_preloadAllowed() || c.zoom < 10) { _setAerialCount(0); return; }
+    // The catalogue is the site's own file: Standard and Topographic always count.
+    if (c && C && !skyIsOpen() && !skyModeOn()) {
+      if (C.isLoaded()) _catalogueCounts(c);
+      else C.load().then(() => _catalogueCounts(_wbCentre()), () => {});
+    }
+    if (!c || !_preloadAllowed() || c.zoom < 10) {
+      // Esri may not be asked here: Aerial counts its local layers only.
+      let local = [];
+      try { local = (c && C && C.isLoaded() && !skyIsOpen()) ? _wbLocal(c, null) : []; } catch (e) {}
+      _preKey = null;
+      _setAerialCount(local.length);
+      return;
+    }
     const t = W._tileOf(c.lat, c.lon, Math.max(10, Math.min(19, Math.round(c.zoom))));
     const key = t.z + '/' + t.y + '/' + t.x;
     if (key === _preKey) return;
