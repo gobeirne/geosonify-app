@@ -236,16 +236,35 @@
   /**
    * Build a rectangle given long side (L), short side (S), rotation angle (thetaRad), and centroid
    * Returns array of 4 corner coordinates [lat, lon]
+   *
+   * Each corner is placed on the WGS84 ellipsoid (Karney Direct) at the
+   * geodesic distance and azimuth of its local offset from the centroid.
+   * This matches the WGS84 geodesics used to draw the edges
+   * (densifyPolygonGreatCircle) and to measure lengths (geodesicDistance).
+   * Placing corners on a sphere while drawing ellipsoidal edges shifted long
+   * shapes sideways off their centroid (~130 m for a 2000 km strip; ~L^2).
+   * The spherical geodesicDestination is the fallback only if GeographicLib
+   * has not loaded.
    */
   function buildRectangle(L, S, thetaRad, centroid) {
     const halfL = L / 2, halfS = S / 2;
     const vL = [Math.sin(thetaRad), Math.cos(thetaRad)];
     const vS = [Math.cos(thetaRad), -Math.sin(thetaRad)];
+    const geod = (typeof geodesic !== 'undefined' && geodesic.Geodesic)
+      ? geodesic.Geodesic.WGS84 : null;
 
     function corner(dx, dy) {
       const d = Math.hypot(dx, dy);
       let br = rad2deg(Math.atan2(dx, dy));
       if (br < 0) br += 360;
+      if (geod) {
+        // LONG_UNROLL keeps lon2 continuous with the centroid's (possibly
+        // >180°) longitude, as the spherical formula did, so dragged shapes
+        // stay on the same Leaflet world copy across the antimeridian.
+        const G = geodesic.Geodesic;
+        const r = geod.Direct(centroid[0], centroid[1], br, d, G.STANDARD | G.LONG_UNROLL);
+        return [r.lat2, r.lon2];
+      }
       return geodesicDestination(centroid, d, br);
     }
 
