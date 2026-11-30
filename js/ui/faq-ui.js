@@ -28,6 +28,12 @@
   Earth with the same animation as the Earth button, with the chosen imagery
   already loading underneath, so the ground arrives in it.
 
+  v1.25 (1 Dec 2026): THE NUMBER IS THE TOTAL to choose from, the chip's own
+  imagery included (Standard: OpenStreetMap + old maps; Topographic: the World
+  Topographic Map + seabed layers; Aerial: today's photograph + earlier ones),
+  shown only when there is a choice (2 or more). The lists' first entries are
+  named: "OpenStreetMap" (was "Today") and "World Topographic Map" (was "Land").
+
   v1.24: COUNTS ON STANDARD AND TOPOGRAPHIC TOO. The Standard chip counts the
   old maps covering the centre and the Topographic chip the seabed layers,
   from the local catalogue (geosonify.org's own file: no outside lookup, so
@@ -167,7 +173,7 @@
 (function(global) {
   'use strict';
 
-  const __FAQ_UI_VER__ = 'v1.24';
+  const __FAQ_UI_VER__ = 'v1.25';
   try { console.log('[geosonify] faq-ui ' + __FAQ_UI_VER__ + ' loaded'); } catch(e) {}
 
   const SUBTAB_KEY = 'geosonify_faq_subtab';
@@ -609,11 +615,11 @@
     </div>
     <div class="basemap-wayback-row" id="basemapMapRow" style="display:none;">
       <label for="basemapMapSelect" id="basemapMapLabel">Standard</label>
-      <select id="basemapMapSelect"><option value="">Today</option></select>
+      <select id="basemapMapSelect"><option value="">OpenStreetMap</option></select>
     </div>
     <div class="basemap-wayback-row" id="basemapTopoRow" style="display:none;">
       <label for="basemapTopoSelect" id="basemapTopoLabel">Topographic</label>
-      <select id="basemapTopoSelect"><option value="">Land</option></select>
+      <select id="basemapTopoSelect"><option value="">World Topographic Map</option></select>
     </div>
     <div class="basemap-wayback-row" id="basemapSkyRow" style="display:none;">
       <label for="basemapSkySelect" id="basemapSkyLabel">Sky, here</label>
@@ -1601,12 +1607,13 @@
     try { if (global.GeosonifyPrivacy && global.GeosonifyPrivacy.lookupsOff()) return false; } catch (e) {}
     return !skyIsOpen() && !skyModeOn() && !!global.GeosonifyWayback;
   }
-  const CHIP_WHAT = { aerial: 'earlier pictures', osm: 'old maps', topo: 'seabed maps' };
+  const CHIP_WHAT = { aerial: 'pictures', osm: 'maps', topo: 'maps' };
   function _setChipCount(kind, n) {
     const chip = document.querySelector('#basemapPresets .basemap-chip[data-basemap="' + kind + '"]');
     if (!chip) return;
     let b = chip.querySelector('.chip-count');
-    if (!(n > 0)) { if (b) b.remove(); return; }
+    // n is the TOTAL to choose from; shown only when there is a choice.
+    if (!(n >= 2)) { if (b) b.remove(); return; }
     if (!b) { b = document.createElement('span'); b.className = 'chip-count'; chip.appendChild(b); }
     b.textContent = String(n);
     b.setAttribute('aria-label', n + ' ' + CHIP_WHAT[kind] + ' here');
@@ -1618,8 +1625,8 @@
     if (!C || !C.isLoaded() || !c) return;
     const here = C.near(c.lat, c.lon).filter(e => C.covers(e, c.lat, c.lon));
     const area = e => (e.b || []).reduce((t, b) => t + Math.abs((b[2] - b[0]) * (b[3] - b[1])), 0);
-    _setChipCount('osm', here.filter(e => _isMapEntry(e) && (e.s !== 'loaded' || area(e) <= WB_LOADED_MAX_AREA)).length);
-    _setChipCount('topo', here.filter(_isReliefEntry).length);
+    _setChipCount('osm', 1 + here.filter(e => _isMapEntry(e) && (e.s !== 'loaded' || area(e) <= WB_LOADED_MAX_AREA)).length);
+    _setChipCount('topo', 1 + here.filter(_isReliefEntry).length);
   }
   function _preloadAerial() {
     const c = _wbCentre(), W = global.GeosonifyWayback, C = global.GeosonifyImageryCatalogue;
@@ -1633,7 +1640,7 @@
       let local = [];
       try { local = (c && C && C.isLoaded() && !skyIsOpen()) ? _wbLocal(c, null) : []; } catch (e) {}
       _preKey = null;
-      _setAerialCount(local.length);
+      _setAerialCount(1 + local.length);                 // today's photograph + local layers
       return;
     }
     const t = W._tileOf(c.lat, c.lon, Math.max(10, Math.min(19, Math.round(c.zoom))));
@@ -1648,7 +1655,7 @@
       // Distinct earlier pictures: Esri's local changes (less the current one)
       // and the local and historical layers that cover this place.
       const esri = Math.max(0, (list || []).length - 1);
-      _setAerialCount(esri + local.length);
+      _setAerialCount(1 + esri + local.length);          // today's photograph + every earlier one
     });
   }
   let _preWait = null;
@@ -1746,9 +1753,9 @@
     if (!e || !C || !C.covers || !c) return 'topo';
     return C.covers(e, c.lat, c.lon) ? s : 'topo';
   }
-  const _topoRow = _listRow({ rowId: 'basemapTopoRow', selId: 'basemapTopoSelect', base: 'topo', baseLabel: 'Land',
+  const _topoRow = _listRow({ rowId: 'basemapTopoRow', selId: 'basemapTopoSelect', base: 'topo', baseLabel: 'World Topographic Map',
     isEntry: _isReliefEntry, isFamily: _isTopoFamily, always: true });
-  const _mapRow = _listRow({ rowId: 'basemapMapRow', selId: 'basemapMapSelect', base: 'osm', baseLabel: 'Today',
+  const _mapRow = _listRow({ rowId: 'basemapMapRow', selId: 'basemapMapSelect', base: 'osm', baseLabel: 'OpenStreetMap',
     isEntry: _isMapEntry, isFamily: _isStdFamily,
     areaLimit: e => e.s !== 'loaded' || (Math.abs(e.b[0][2] - e.b[0][0]) * Math.abs(e.b[0][3] - e.b[0][1])) <= WB_LOADED_MAX_AREA });
   function _wireTopoRow(scope) { _topoRow.wire(scope); }
