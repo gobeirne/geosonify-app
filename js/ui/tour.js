@@ -224,8 +224,9 @@
   global.GeosonifyTour = API;
 
   // ── the introductory tour: what Geosonify is for ─────────────────────
-  // Four interactive steps between a welcome and a finish. It shows a result
-  // before naming anything, and uses the visitor's own place when a link
+  // Interactive steps between a welcome and a finish: the place, then the same
+  // place as letters, words, emoji, colours and music, then sharing. It shows
+  // a result before naming anything, and uses the visitor's own place when a link
   // brought them here.
   function cards() { return document.querySelector('#cardsContainer .format-card'); }
   function card(key) { return document.querySelector('#cardsContainer .format-card[data-grid-key="' + key + '"]'); }
@@ -263,6 +264,9 @@
       { title: 'As emoji',
         text: 'And as a row of emoji.',
         before: function () { show('emoji'); }, target: function () { return card('emoji'); } },
+      { title: 'As colours',
+        text: 'And as a 4×4 block of colours you can scan: point Geosonify’s camera at it, on a screen or on paper, and it reads the place back.',
+        before: function () { show('chromacoord'); }, target: function () { return card('chromacoord'); } },
       { title: 'As music',
         text: 'And as music: these notes are your place. Every place has its own tune.',
         before: function () { show('music'); }, target: function () { return card('music'); } },
