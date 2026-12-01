@@ -10,7 +10,7 @@
   - Basic geo: geodesicDestination, geodesicDistance, getAntipode, normalizeLongitude
   - Coordinate parsing: parseSingleCoord, parseCoords, calculateCentroid
   - Bearings: initialBearing, computeBearingsLengths
-  - Shape builders: buildRectangle, buildCircle
+  - Shape builders: buildRectangle, buildRectangleOutline, buildCircle
   - Graticule: getGraticuleBounds, buildGraticule, buildGraticuleCorners
   - Local coordinates: toLocalENU, fromLocalENU
   - Convex hull: convexHull2D, minimumAreaRectangle2D
@@ -238,41 +238,80 @@
    * Returns array of 4 corner coordinates [lat, lon]
    *
    * Each corner is placed on the WGS84 ellipsoid (Karney Direct) at the
-   * geodesic distance and azimuth of its local offset from the centroid.
-   * This matches the WGS84 geodesics used to draw the edges
-   * (densifyPolygonGreatCircle) and to measure lengths (geodesicDistance).
-   * Placing corners on a sphere while drawing ellipsoidal edges shifted long
-   * shapes sideways off their centroid (~130 m for a 2000 km strip; ~L^2).
-   * The spherical geodesicDestination is the fallback only if GeographicLib
-   * has not loaded.
+   * geodesic distance and azimuth of its local offset from the centroid
+   * (see localOffsetToLatLon). Draw with buildRectangleOutline, which maps
+   * the edges the same way. Placing corners on a sphere while drawing
+   * ellipsoidal edges shifted long shapes sideways off their centroid
+   * (~130 m for a 2000 km strip; grows ~L^2).
    */
   function buildRectangle(L, S, thetaRad, centroid) {
     const halfL = L / 2, halfS = S / 2;
     const vL = [Math.sin(thetaRad), Math.cos(thetaRad)];
     const vS = [Math.cos(thetaRad), -Math.sin(thetaRad)];
-    const geod = (typeof geodesic !== 'undefined' && geodesic.Geodesic)
-      ? geodesic.Geodesic.WGS84 : null;
-
-    function corner(dx, dy) {
-      const d = Math.hypot(dx, dy);
-      let br = rad2deg(Math.atan2(dx, dy));
-      if (br < 0) br += 360;
-      if (geod) {
-        // LONG_UNROLL keeps lon2 continuous with the centroid's (possibly
-        // >180°) longitude, as the spherical formula did, so dragged shapes
-        // stay on the same Leaflet world copy across the antimeridian.
-        const G = geodesic.Geodesic;
-        const r = geod.Direct(centroid[0], centroid[1], br, d, G.STANDARD | G.LONG_UNROLL);
-        return [r.lat2, r.lon2];
-      }
-      return geodesicDestination(centroid, d, br);
-    }
-
     const dx1 = halfL * vL[0] + halfS * vS[0], dy1 = halfL * vL[1] + halfS * vS[1];
     const dx2 = halfL * vL[0] - halfS * vS[0], dy2 = halfL * vL[1] - halfS * vS[1];
-    const c1 = corner(dx1, dy1), c2 = corner(dx2, dy2);
-    const c3 = corner(-dx1, -dy1), c4 = corner(-dx2, -dy2);
+    const c1 = localOffsetToLatLon(centroid, dx1, dy1);
+    const c2 = localOffsetToLatLon(centroid, dx2, dy2);
+    const c3 = localOffsetToLatLon(centroid, -dx1, -dy1);
+    const c4 = localOffsetToLatLon(centroid, -dx2, -dy2);
     return [c1, c2, c3, c4];
+  }
+
+  /**
+   * Map a local offset (dx east, dy north, metres) from the centroid to
+   * [lat, lon]: the point at geodesic distance hypot(dx, dy) and azimuth
+   * atan2(dx, dy) from the centroid, on WGS84 (Karney Direct). This is the
+   * inverse azimuthal-equidistant projection centred on the centroid.
+   * LONG_UNROLL keeps lon continuous with the centroid's (possibly >180°)
+   * longitude, as the spherical formula did, so dragged shapes stay on the
+   * same Leaflet world copy across the antimeridian. Falls back to the
+   * spherical geodesicDestination only if GeographicLib has not loaded.
+   */
+  function localOffsetToLatLon(centroid, dx, dy) {
+    const d = Math.hypot(dx, dy);
+    let br = rad2deg(Math.atan2(dx, dy));
+    if (br < 0) br += 360;
+    if (typeof geodesic !== 'undefined' && geodesic.Geodesic) {
+      const G = geodesic.Geodesic;
+      const r = G.WGS84.Direct(centroid[0], centroid[1], br, d, G.STANDARD | G.LONG_UNROLL);
+      return [r.lat2, r.lon2];
+    }
+    return geodesicDestination(centroid, d, br);
+  }
+
+  /**
+   * Densified outline of the rectangle built by buildRectangle, for drawing.
+   * Every outline point (corners included) is mapped from the centroid's
+   * local plane with localOffsetToLatLon, exactly as the corners are, so
+   * edges are never solved between corners. Solving the shortest geodesic
+   * corner-to-corner (densifyPolygonGreatCircle) breaks once a long side
+   * nears half the globe: its ends become near-antipodal, the shortest path
+   * is ill-conditioned, and the side is drawn the wrong way round the Earth
+   * (seen at L = 20,000 km). For property-sized shapes the result equals
+   * the geodesic edges to well under a millimetre; at L = 2000 km the long
+   * sides differ from corner-to-corner geodesics by ~8 cm.
+   * Returns a closed-ring array of [lat, lon] (last point not repeated), with
+   * longitudes unrolled from the centroid's.
+   */
+  function buildRectangleOutline(L, S, thetaRad, centroid, maxSegM = 10000) {
+    const halfL = L / 2, halfS = S / 2;
+    const vL = [Math.sin(thetaRad), Math.cos(thetaRad)];
+    const vS = [Math.cos(thetaRad), -Math.sin(thetaRad)];
+    // Corners in (along-L, along-S) coordinates, in buildRectangle order
+    const uv = [[halfL, halfS], [halfL, -halfS], [-halfL, -halfS], [-halfL, halfS]];
+    const ring = [];
+    for (let i = 0; i < 4; i++) {
+      const a = uv[i], b = uv[(i + 1) % 4];
+      const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      const steps = Math.max(1, Math.ceil(len / maxSegM));
+      for (let j = 0; j < steps; j++) {
+        const t = j / steps;
+        const u = a[0] + (b[0] - a[0]) * t, v = a[1] + (b[1] - a[1]) * t;
+        ring.push(localOffsetToLatLon(centroid,
+          u * vL[0] + v * vS[0], u * vL[1] + v * vS[1]));
+      }
+    }
+    return ring;
   }
 
   /**
@@ -867,6 +906,7 @@
 
     // Shape builders
     buildRectangle,
+    buildRectangleOutline,
     buildCircle,
 
     // Graticule
