@@ -27,13 +27,24 @@
   v1.2 (2026-11-27): seabed layers (GEBCO, NOAA NCEI, EMODnet), marked
   g: 'relief'. The app lists them under Topographic, never in the Aerial list.
 
+  v1.4 (2026-12-03): LINZ BASEMAPS. Every LINZ Basemaps imagery layer (about
+  800: urban, rural, scanned historical surveys, satellite, events) is in a
+  second file, js/lib/geosonify-imagery-linz.json, written by
+  tools/linz-catalogue-builder.html. It is fetched only when it can matter:
+  the point asked about is in New Zealand (load({lat, lon})), or a link names
+  a basemaps.linz.govt.nz address (load(url)); and only once the app has a
+  LINZ tile key (MapManager.hasTileKey). Its entries join the main list with
+  indexes after it, so near(), byUrl() and the date list treat them alike.
+  load() with no argument behaves as before. needsLoad(hint) says whether
+  load(hint) would fetch anything.
+
   Nothing is fetched until the Aerial date list (or a link carrying one of these
   URLs) needs it. Nothing here touches a code or a frozen format.
 */
 (function (global) {
   'use strict';
 
-  var VERSION = 'v1.2';
+  var VERSION = 'v1.4';
   // The JSON sits next to this script; work out where that is once, now.
   var SRC = (function () {
     try {
@@ -43,8 +54,14 @@
     return 'js/lib/geosonify-imagery-catalogue.json';
   })();
   var CACHE_BUST = '20261130a';
+  // v1.4: the LINZ Basemaps layers, a separate file beside the main one.
+  var LINZ_SRC = SRC.replace(/geosonify-imagery-catalogue\.json$/, 'geosonify-imagery-linz.json');
+  var LINZ_CACHE_BUST = '20261203a';
+  var LINZ_HOST = 'basemaps.linz.govt.nz';
 
   var entries = null, byKey = null, loading = null;
+  var linzState = 'no';          // 'no' (not fetched) | 'loading' | 'yes' | 'failed'
+  var linzLoading = null;
 
   function keyOf(u) {
     try { return new URL(String(u).trim()).href.replace(/\/+(\?|$)/, '$1'); } catch (e) { return String(u || '').trim(); }
@@ -70,7 +87,7 @@
     return entries;
   }
 
-  function load() {
+  function loadMain() {
     if (entries) return Promise.resolve(entries);
     if (loading) return loading;
     loading = fetch(SRC + '?v=' + CACHE_BUST, { credentials: 'omit' })
@@ -78,6 +95,68 @@
       .then(prepare)
       .catch(function (e) { loading = null; entries = null; throw e; });
     return loading;
+  }
+
+  // ── v1.4: LINZ Basemaps ────────────────────────────────────────────────────
+  function linzKeySet() {
+    try {
+      var M = global.MapManager;
+      return !!(M && typeof M.hasTileKey === 'function' && M.hasTileKey(LINZ_HOST));
+    } catch (e) { return false; }
+  }
+  // Mainland, Stewart Island, the Chathams and the near offshore islands;
+  // generous, since the file's own boxes decide what is actually listed.
+  function inNZ(lat, lon) {
+    if (!(lat >= -53 && lat <= -28)) return false;
+    return lon >= 165 || lon <= -175;
+  }
+  function isLinzUrl(u) {
+    try { return new URL(String(u).replace(/\{[^}]*\}/g, '0')).hostname === LINZ_HOST; } catch (e) { return false; }
+  }
+  function wantsLinz(hint) {
+    if (hint == null || linzState === 'yes' || linzState === 'failed' || !linzKeySet()) return false;
+    if (typeof hint === 'string') return isLinzUrl(hint);
+    return typeof hint === 'object' && inNZ(+hint.lat, +hint.lon);
+  }
+  function loadLinz() {
+    if (linzLoading) return linzLoading;
+    linzState = 'loading';
+    linzLoading = loadMain()
+      .then(function () {
+        return fetch(LINZ_SRC + '?v=' + LINZ_CACHE_BUST, { credentials: 'omit' });
+      })
+      .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+      .then(function (json) {
+        var list = (json && Array.isArray(json.entries)) ? json.entries : [];
+        var base = entries.length;
+        list.forEach(function (e, j) {
+          e.i = base + j;
+          e.year = yearOf(e);
+          entries.push(e);
+          byKey[keyOf(e.u)] = e;
+        });
+        linzState = 'yes';
+        return entries;
+      })
+      // The LINZ file is an extra: if it can't be had, the main list stands,
+      // and it is not asked for again this visit.
+      .catch(function () { linzState = 'failed'; return entries; });
+    return linzLoading;
+  }
+
+  /**
+   * Load the catalogue. hint (optional): {lat, lon} — the point the list is
+   * for — or an imagery URL (a link opening on it). Either may also bring in
+   * the LINZ layers (see v1.4). Resolves to the entry list.
+   */
+  function load(hint) {
+    if (wantsLinz(hint)) return loadLinz();
+    return loadMain();
+  }
+
+  /** Would load(hint) fetch anything? */
+  function needsLoad(hint) {
+    return !entries || wantsLinz(hint);
   }
 
   function inBoxes(e, lat, lon) {
@@ -109,7 +188,9 @@
   var API = {
     VERSION: VERSION,
     load: load,
+    needsLoad: needsLoad,
     isLoaded: function () { return !!entries; },
+    linzState: function () { return linzState; },
     near: near,
     covers: inBoxes,
     byUrl: byUrl,

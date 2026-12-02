@@ -1,5 +1,14 @@
 /**
- * geosonify-map-manager.js v1.16
+ * geosonify-map-manager.js v1.17
+ *
+ * v1.17 (2026-12-03): LINZ BASEMAPS. TILE_KEYS now names, per host, the query
+ *   parameter its key goes in (MapTiler: key=, LINZ Basemaps: api=) and the
+ *   key. As before, the key is added to tile requests only, never to the
+ *   imagery's address. LINZ's key is empty until LINZ issues a Developer key
+ *   for geosonify.org; hasTileKey(host) says whether one is set, and the
+ *   imagery catalogue only offers LINZ layers once it is. A catalogue lookup
+ *   for a URL (a link opening on a LINZ layer) passes the URL to the catalogue,
+ *   so the LINZ file is fetched if that is where the layer lives.
  *
  * v1.16 (2026-11-27): KEYED TILE SERVICES. A few tile services need a key
  *   (MapTiler, which serves the National Library of Scotland's London
@@ -703,9 +712,11 @@
   async function _catalogueEntry(url) {
     const C = global.GeosonifyImageryCatalogue;
     if (!C) return null;
-    if (!C.isLoaded()) {
-      try { await Promise.race([C.load(), new Promise((_, no) => setTimeout(() => no(new Error('slow')), 3000))]); }
-      catch (e) { return null; }
+    // v1.17: pass the URL, so a LINZ layer's file is fetched too.
+    const needs = C.needsLoad ? C.needsLoad(url) : !C.isLoaded();
+    if (needs) {
+      try { await Promise.race([C.load(url), new Promise((_, no) => setTimeout(() => no(new Error('slow')), 3000))]); }
+      catch (e) { if (!C.isLoaded()) return null; }
     }
     return C.byUrl(url);
   }
@@ -723,14 +734,25 @@
 
   // v1.16: keys for tile services that need one, by host. Added to tile
   // requests only, never to the imagery's address (see the header).
-  const TILE_KEYS = { 'api.maptiler.com': 'TArBQPaZ6hdmgkNWosSA' };
+  // v1.17: each host says which query parameter carries its key.
+  //   LINZ Basemaps: paste the Developer key (starts with 'd') LINZ issues for
+  //   geosonify.org. Until then it is empty and no LINZ layer is offered.
+  const TILE_KEYS = {
+    'api.maptiler.com':     { param: 'key', key: 'TArBQPaZ6hdmgkNWosSA' },
+    'basemaps.linz.govt.nz': { param: 'api', key: '' }
+  };
+  function _hostOf(url) {
+    try { return new URL(String(url).replace(/\{[^}]*\}/g, '0')).hostname; } catch (e) { return ''; }
+  }
   function _withTileKey(url) {
-    try {
-      const host = new URL(String(url).replace(/\{[^}]*\}/g, '0')).hostname;
-      const key = TILE_KEYS[host];
-      if (!key || /[?&]key=/i.test(url)) return url;
-      return url + (url.indexOf('?') >= 0 ? '&' : '?') + 'key=' + encodeURIComponent(key);
-    } catch (e) { return url; }
+    const k = TILE_KEYS[_hostOf(url)];
+    if (!k || !k.key) return url;
+    if (new RegExp('[?&]' + k.param + '=', 'i').test(url)) return url;
+    return url + (url.indexOf('?') >= 0 ? '&' : '?') + k.param + '=' + encodeURIComponent(k.key);
+  }
+  function hasTileKey(host) {
+    const k = TILE_KEYS[String(host || '').toLowerCase()];
+    return !!(k && k.key);
   }
   const _isMapTiler = url => /^https:\/\/api\.maptiler\.com\//i.test(String(url || ''));
 
@@ -1388,8 +1410,12 @@
   }
   function _catalogueLate(layer, url) {
     const C = global.GeosonifyImageryCatalogue;
-    if (!C || !C.load || (C.isLoaded && C.isLoaded())) return;
-    C.load().then(() => {
+    if (!C || !C.load) return;
+    // v1.17: done already if the entry is known; otherwise load what the URL
+    // needs (the main catalogue, and the LINZ file for a LINZ address).
+    if (_catalogueEntryNow(url)) return;
+    if (C.needsLoad ? !C.needsLoad(url) : (C.isLoaded && C.isLoaded())) return;
+    C.load(url).then(() => {
       const e = C.byUrl(url);
       if (!e || !layer._map) return;                   // not a catalogue layer, or already replaced
       const was = layer.options.attribution;
@@ -2309,6 +2335,9 @@
     densifyPathGreatCircle,
     densifyPolygonGreatCircle,
     
+    // v1.17: is a key set for this tile host? (the catalogue asks for LINZ)
+    hasTileKey,
+
     // Layer access (for advanced use)
     getShapeLayer: () => shapeLayer,
     getCentroidMarker: () => centroidMarker,
@@ -2323,6 +2352,6 @@
   // For backward compatibility
   global.normalizeLongitude = normalizeLongitude;
 
-  console.log('[geosonify] map-manager v1.16 loaded');
+  console.log('[geosonify] map-manager v1.17 loaded');
 
 })(typeof window !== 'undefined' ? window : this);

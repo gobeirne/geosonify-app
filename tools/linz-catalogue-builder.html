@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LINZ imagery catalogue builder — Geosonify developer tool</title>
+<style>
+  :root { --bg:#fff; --fg:#222; --mut:#666; --line:#ddd; --ok:#1a7a4c; --warn:#b3541e; --bad:#c0392b; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#16181c; --fg:#eee; --mut:#999; --line:#333; --ok:#5fd38a; --warn:#f0b35a; --bad:#ff8a80; } }
+  body { font: 14px/1.5 system-ui, sans-serif; background: var(--bg); color: var(--fg); margin: 0; padding: 16px 20px 40px; }
+  h1 { font-size: 19px; margin: 0 0 6px; }
+  p { max-width: 70em; }
+  .mut { color: var(--mut); }
+  fieldset { border: 1px solid var(--line); border-radius: 8px; margin: 12px 0; padding: 10px 14px; max-width: 70em; }
+  legend { font-weight: 600; }
+  input[type=text] { font: 13px ui-monospace, monospace; width: 32em; padding: 4px 6px; }
+  button { font: inherit; padding: 5px 12px; margin: 4px 6px 4px 0; cursor: pointer; }
+  button:disabled { opacity: .5; cursor: default; }
+  #status { margin: 10px 0; font-weight: 600; }
+  .ok { color: var(--ok); } .warn { color: var(--warn); } .bad { color: var(--bad); }
+  table { border-collapse: collapse; font-size: 12.5px; margin-top: 10px; }
+  th, td { border-bottom: 1px solid var(--line); padding: 3px 8px; text-align: left; vertical-align: top; }
+  th { position: sticky; top: 0; background: var(--bg); }
+  code { font-size: 12.5px; }
+</style>
+</head>
+<body>
+<h1>LINZ imagery catalogue builder</h1>
+<p>A developer tool, not part of the app. It reads two documents from LINZ Basemaps — the list of every imagery layer
+(<code>/v1/tiles/all/WMTSCapabilities.xml</code>) and their footprints and licensors
+(<code>/v1/tiles/all/WebMercatorQuad/attribution.json</code>) — and writes
+<code>js/lib/geosonify-imagery-linz.json</code>, which the app's Aerial date list adds when the map is in New Zealand.
+The tile addresses it writes carry no key; the app adds its own (map-manager.js, <code>TILE_KEYS</code>).</p>
+<p class="mut">Rebuild every few months: LINZ adds layers often. Duplicates of the council layers in
+<code>imagery-sources.txt</code> are kept on purpose (each is labelled with its source).</p>
+
+<fieldset>
+  <legend>1. Fetch from LINZ</legend>
+  <p class="mut">Building the file is one person using a tool, which is what a Basemaps Standard key is for. This page makes one
+  the same way basemaps.linz.govt.nz does (the letter c and a timestamped random id); you can paste your own instead.</p>
+  <label>API key <input type="text" id="key" spellcheck="false" autocomplete="off"></label>
+  <button id="fetchBtn">Fetch and build</button>
+</fieldset>
+
+<fieldset>
+  <legend>Or: build from saved files</legend>
+  <p class="mut">If the browser blocks the fetch, open the two addresses in a tab, save them, and choose them here.</p>
+  <label>WMTSCapabilities.xml <input type="file" id="fWmts" accept=".xml,text/xml"></label><br>
+  <label>attribution.json <input type="file" id="fAttr" accept=".json,application/json"></label><br>
+  <button id="fileBtn">Build from files</button>
+</fieldset>
+
+<div id="status" class="mut">Nothing built yet.</div>
+<div id="summary"></div>
+<button id="dlJson" disabled>Download geosonify-imagery-linz.json</button>
+<button id="dlReport" disabled>Download report (.tsv)</button>
+<table id="tbl" hidden>
+  <thead><tr><th>#</th><th>Layer</th><th>Category</th><th>Status</th><th>Boxes</th></tr></thead>
+  <tbody id="rows"></tbody>
+</table>
+
+<script src="linz-catalogue-core.js?v=20261203a"></script>
+<script>
+(function () {
+  'use strict';
+  const $ = s => document.querySelector(s);
+  const BASE = 'https://basemaps.linz.govt.nz/v1/tiles/all/';
+  let result = null;
+
+  // A Standard key as basemaps.linz.govt.nz makes one: 'c' + a lower-case
+  // ULID (48-bit millisecond time, then 80 random bits, Crockford base 32).
+  function newKey() {
+    const A = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
+    let t = Date.now(), time = '';
+    for (let i = 0; i < 10; i++) { time = A[t % 32] + time; t = Math.floor(t / 32); }
+    const r = crypto.getRandomValues(new Uint8Array(16));
+    let rand = '';
+    for (let i = 0; i < 16; i++) rand += A[r[i] % 32];
+    return ('c' + time + rand).toLowerCase();
+  }
+  $('#key').value = newKey();
+
+  function setStatus(text, cls) { const el = $('#status'); el.textContent = text; el.className = cls || ''; }
+  const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+  function show(res) {
+    result = res;
+    const E = res.catalogue.entries, R = res.report;
+    const byStatus = {}, byCat = {};
+    R.forEach(r => { byStatus[r.status] = (byStatus[r.status] || 0) + 1; byCat[r.category || '(none)'] = (byCat[r.category || '(none)'] || 0) + 1; });
+    const kb = Math.round(JSON.stringify(res.catalogue).length / 1024);
+    $('#summary').innerHTML =
+      '<p><strong>' + E.length + ' entries</strong> (' + kb + ' KB before compression) from ' + R.length + ' layers.</p>' +
+      '<p>By status: ' + Object.keys(byStatus).sort().map(k => esc(k) + ' ' + byStatus[k]).join(' · ') + '</p>' +
+      '<p>By LINZ category: ' + Object.keys(byCat).sort().map(k => esc(k) + ' ' + byCat[k]).join(' · ') + '</p>' +
+      '<p class="mut">Check the categories: anything that is not photography should show as (map) or be skipped. ' +
+      'If a new category needs routing, tell Claude (groupFor in linz-catalogue-core.js).</p>';
+    $('#rows').innerHTML = R.map((r, i) => '<tr><td>' + (i + 1) + '</td><td>' + esc(r.title) + '<br><span class="mut">' + esc(r.id) +
+      '</span></td><td>' + esc(r.category) + '</td><td class="' + (/^added/.test(r.status) ? 'ok' : /^skipped/.test(r.status) ? 'bad' : 'warn') + '">' +
+      esc(r.status) + '</td><td>' + (r.boxes || '') + '</td></tr>').join('');
+    $('#tbl').hidden = false;
+    $('#dlJson').disabled = $('#dlReport').disabled = false;
+    setStatus('Built ' + E.length + ' entries. Download the JSON and put it at js/lib/geosonify-imagery-linz.json.', 'ok');
+  }
+
+  function buildFrom(xml, attr) {
+    try { show(LinzCatalogueCore.build(xml, attr, { built: new Date().toISOString().slice(0, 10) })); }
+    catch (e) { setStatus('Build failed: ' + (e && e.message || e), 'bad'); }
+  }
+
+  $('#fetchBtn').addEventListener('click', async () => {
+    const key = $('#key').value.trim();
+    if (!key) { setStatus('Enter an API key first.', 'bad'); return; }
+    $('#fetchBtn').disabled = true;
+    try {
+      setStatus('Fetching the layer list…', 'mut');
+      const r1 = await fetch(BASE + 'WMTSCapabilities.xml?api=' + encodeURIComponent(key), { credentials: 'omit' });
+      if (!r1.ok) throw new Error('layer list: HTTP ' + r1.status);
+      const xml = await r1.text();
+      setStatus('Fetching footprints and licensors (this one is large)…', 'mut');
+      const r2 = await fetch(BASE + 'WebMercatorQuad/attribution.json?api=' + encodeURIComponent(key), { credentials: 'omit' });
+      if (!r2.ok) throw new Error('attribution: HTTP ' + r2.status);
+      const attr = await r2.json();
+      setStatus('Building…', 'mut');
+      buildFrom(xml, attr);
+    } catch (e) {
+      setStatus('Fetch failed (' + (e && e.message || e) + '). Use "Build from saved files" below.', 'bad');
+    } finally { $('#fetchBtn').disabled = false; }
+  });
+
+  $('#fileBtn').addEventListener('click', async () => {
+    const a = $('#fWmts').files[0], b = $('#fAttr').files[0];
+    if (!a || !b) { setStatus('Choose both files.', 'bad'); return; }
+    try { buildFrom(await a.text(), JSON.parse(await b.text())); }
+    catch (e) { setStatus('Could not read the files: ' + (e && e.message || e), 'bad'); }
+  });
+
+  function download(name, text, type) {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([text], { type: type || 'text/plain' }));
+    a.download = name; a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  }
+  $('#dlJson').addEventListener('click', () => result &&
+    download('geosonify-imagery-linz.json', JSON.stringify(result.catalogue), 'application/json'));
+  $('#dlReport').addEventListener('click', () => result &&
+    download('linz-catalogue-report.tsv', ['id\ttitle\tcategory\tstatus\tboxes']
+      .concat(result.report.map(r => [r.id, r.title, r.category, r.status, r.boxes].join('\t'))).join('\n'),
+      'text/tab-separated-values'));
+})();
+</script>
+</body>
+</html>

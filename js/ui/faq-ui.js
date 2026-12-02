@@ -28,6 +28,12 @@
   Earth with the same animation as the Earth button, with the chosen imagery
   already loading underneath, so the ground arrives in it.
 
+  v1.26 (3 Dec 2026): LINZ BASEMAPS LAYERS. Every call that loads the imagery
+  catalogue now says what it is for (the map's centre, or the imagery URL a
+  link opens on), so in New Zealand the catalogue also brings in the LINZ
+  Basemaps layers (geosonify-imagery-catalogue.js v1.4: only once the app has a
+  LINZ key). The date list is redrawn when they arrive.
+
   v1.25 (1 Dec 2026): THE NUMBER IS THE TOTAL to choose from, the chip's own
   imagery included (Standard: OpenStreetMap + old maps; Topographic: the World
   Topographic Map + seabed layers; Aerial: today's photograph + earlier ones),
@@ -173,7 +179,7 @@
 (function(global) {
   'use strict';
 
-  const __FAQ_UI_VER__ = 'v1.25';
+  const __FAQ_UI_VER__ = 'v1.26';
   try { console.log('[geosonify] faq-ui ' + __FAQ_UI_VER__ + ' loaded'); } catch(e) {}
 
   const SUBTAB_KEY = 'geosonify_faq_subtab';
@@ -884,6 +890,12 @@
     const C = global.GeosonifyImageryCatalogue;
     return (C && C.isLoaded() && url) ? C.byUrl(url) : null;
   }
+  // v1.26: does the catalogue need loading for this centre or URL? (A
+  // catalogue older than v1.4 has no needsLoad: then only "not loaded yet".)
+  function _catNeeds(C, hint) {
+    if (!C) return false;
+    return C.needsLoad ? C.needsLoad(hint) : !C.isLoaded();
+  }
   // v1.19: seabed and terrain relief layers (g: 'relief') belong to Topographic.
   const _isReliefEntry = e => !!(e && e.g === 'relief');
   // v1.21: historical maps and plans belong to Standard.
@@ -1546,7 +1558,7 @@
       });
     }
     // The catalogue loads the first time the list is shown; draw again then.
-    if (C && !C.isLoaded()) C.load().then(() => { _wbKey = null; _syncWaybackRow(); }, () => {});
+    if (_catNeeds(C, c)) C.load(c).then(() => { _wbKey = null; _syncWaybackRow(); }, () => {});
     const all = () => {
       if (lab) lab.textContent = 'Aerial as published';
       const local = c ? _wbLocal(c, activeEntry) : (activeEntry ? [activeEntry] : []);
@@ -1555,7 +1567,7 @@
     };
     if (_wbShowAll || !c) { all(); return; }
     const tz = Math.max(10, Math.min(19, Math.round(c.zoom))), t = W._tileOf(c.lat, c.lon, tz);
-    const key = t.z + '/' + t.y + '/' + t.x + '/' + (wantValue || '') + '/' + (C && C.isLoaded() ? 1 : 0);
+    const key = t.z + '/' + t.y + '/' + t.x + '/' + (wantValue || '') + '/' + (C && C.isLoaded() ? 1 : 0) + (C && C.linzState ? C.linzState() : '');
     if (key === _wbKey) { sel.value = wantValue || ''; return; }
     _wbKey = key;
     const seq = ++_wbSeq;
@@ -1632,8 +1644,11 @@
     const c = _wbCentre(), W = global.GeosonifyWayback, C = global.GeosonifyImageryCatalogue;
     // The catalogue is the site's own file: Standard and Topographic always count.
     if (c && C && !skyIsOpen() && !skyModeOn()) {
-      if (C.isLoaded()) _catalogueCounts(c);
-      else C.load().then(() => _catalogueCounts(_wbCentre()), () => {});
+      if (!_catNeeds(C, c)) _catalogueCounts(c);
+      else C.load(c).then(() => {
+        _catalogueCounts(_wbCentre());
+        _preKey = null; _preloadAerial();               // v1.26: count the LINZ layers too
+      }, () => {});
     }
     if (!c || !_preloadAllowed() || c.zoom < 10) {
       // Esri may not be asked here: Aerial counts its local layers only.
@@ -1647,7 +1662,7 @@
     const key = t.z + '/' + t.y + '/' + t.x;
     if (key === _preKey) return;
     _preKey = key;
-    const cat = (C && !C.isLoaded()) ? C.load().catch(() => {}) : Promise.resolve();
+    const cat = _catNeeds(C, c) ? C.load(c).catch(() => {}) : Promise.resolve();
     Promise.all([cat, W.localChanges(c.lat, c.lon, c.zoom).catch(() => [])]).then(([, list]) => {
       if (key !== _preKey) return;
       let local = [];
@@ -1729,7 +1744,7 @@
           timer = setTimeout(sync, 400);
         });
       }
-      if (C && !C.isLoaded() && cfg.isFamily(active)) { C.load().then(() => sync(), () => {}); }
+      if (_catNeeds(C, c) && cfg.isFamily(active)) { C.load(c).then(() => sync(), () => {}); }
       if (!show) return;
       items = {};
       const opts = [{ value: '', label: cfg.baseLabel }].concat(list.map(e => {
@@ -1923,7 +1938,7 @@
         _linkCustom = { url: source, label: (r && r.label) || '' };
         // Is it one of the curated layers? Then it is Aerial (chip, date list).
         const C = global.GeosonifyImageryCatalogue;
-        if (C && !C.isLoaded()) C.load().then(() => { if (_catEntry(source)) _hookLeaveCheck(); _resyncChips(); }, () => {});
+        if (_catNeeds(C, source)) C.load(source).then(() => { if (_catEntry(source)) _hookLeaveCheck(); _resyncChips(); }, () => {});
         const host = _hostOf(source);
         if (host && typeof global.showToast === 'function') {
           try { global.showToast('Showing map imagery from ' + host); } catch (e) {}
@@ -1967,7 +1982,7 @@
       if (r && r.ok === false) { try { console.warn('[geosonify] cmp= not shown: ' + r.error); } catch (e) {} }
     };
     const C = global.GeosonifyImageryCatalogue;
-    if (_kindOf(cmp) === 'custom' && C && !C.isLoaded()) C.load().then(go, go);
+    if (_kindOf(cmp) === 'custom' && _catNeeds(C, cmp)) C.load(cmp).then(go, go);
     else go();
   }
 

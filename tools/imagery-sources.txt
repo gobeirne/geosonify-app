@@ -24,6 +24,11 @@
 # Blank lines and lines starting with # are ignored.
 
 # ── New Zealand ──────────────────────────────────────────────────────────────
+# LINZ Basemaps (about 800 layers: urban, rural, scanned historical surveys,
+# satellite, events) are NOT listed here. tools/linz-catalogue-builder.html
+# builds them into their own file, js/lib/geosonify-imagery-linz.json, which the
+# app loads only in New Zealand and only once it has a LINZ key (map-manager.js
+# TILE_KEYS). Council layers below that LINZ also publishes are kept on purpose.
 Canterbury | 1925–1929 | https://gisbasemap.ecan.govt.nz/arcgis/rest/services/Imagery/Canterbury_Imagery_1925_1929/MapServer | -45.0,169.8,-41.9,174.3
 Canterbury | 1935–1939 | https://gisbasemap.ecan.govt.nz/arcgis/rest/services/Imagery/Canterbury_Imagery_1935_1939/MapServer | -45.0,169.8,-41.9,174.3
 Canterbury | 1940–1944 | https://gisbasemap.ecan.govt.nz/arcgis/rest/services/Imagery/Canterbury_Imagery_1940_1944/MapServer
