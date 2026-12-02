@@ -28,6 +28,34 @@
  * meter assumes rate limiting and a slow server-side hash. Here there is
  * neither: the attack is fully offline against a captured code.
  *
+ * ── HOW A TOKEN IS PRICED ────────────────────────────────────────────────────
+ * The estimate models what a cracking tool actually enumerates, not how the
+ * string looks. Separators, capitalisation and concatenation are mangling
+ * rules every tool applies, so they must not move the number:
+ *
+ *   little-potato-cancel-width-human-coin    6 list words   65.9 bits
+ *   littlepotatocancelwidthhumancoin         6 list words   65.9 bits
+ *   LittlePotatoCancelWidthHumanCoin         6 list words   65.9 bits
+ *
+ * A token made only of letters (after undoing digit-for-letter swaps) is
+ * segmented against the wordlists: first as the FEWEST whole list words that
+ * spell it exactly; failing that, as the cheapest mix of list words/fragments
+ * (one word's worth each) and leftover letters (WORDLIKE_BITS_PER_CHAR each).
+ * Then small, explicit costs are added: ~3.3 bits per leading/trailing digit,
+ * 1 bit per look-alike swap (0->o, 4->a, ...), 1 bit per capital that is not
+ * at the start of a word. Uniform case (lower, Title, UPPER, camelCase on word
+ * boundaries) is free, matching what the hyphenated form already scored.
+ *
+ * Calibration against xkcd #936: "Tr0ub4dor&3" now prices at ~27 bits by
+ * structure (the comic says ~28); four random list words concatenated price at
+ * 43.9 bits (the comic says 44). Both of the comic's own examples - and a short
+ * list of other famous passwords - are caught by name first, because they are
+ * in every cracking dictionary and their structural estimate is meaningless.
+ *
+ * Without a natural-language dictionary the meter cannot tell "troubador" from
+ * nine random letters, so random lowercase strings are UNDERestimated (2.6 vs
+ * 4.7 bits/char). That is the safe direction and is deliberate.
+ *
  * Node self-test:  node geosonify-passphrase-strength.js --selftest
  */
 'use strict';
@@ -68,10 +96,10 @@
     { code: 'it', global: 'BIP39ItalianArray',            name: 'Italiano',             latin: true  },
     { code: 'pt', global: 'BIP39PortugueseArray',         name: 'Portugues',            latin: true  },
     { code: 'cs', global: 'BIP39CzechArray',              name: 'Cestina',              latin: true  },
-    { code: 'ja', global: 'BIP39JapaneseArray',           name: '\u65e5\u672c\u8a9e', latin: false },
-    { code: 'ko', global: 'BIP39KoreanArray',             name: '\ud55c\uad6d\uc5b4', latin: false },
-    { code: 'zh', global: 'BIP39ChineseSimplifiedArray',  name: '\u4e2d\u6587 (\u7b80)', latin: false },
-    { code: 'zh-TW', global: 'BIP39ChineseTraditionalArray', name: '\u4e2d\u6587 (\u7e41)', latin: false }
+    { code: 'ja', global: 'BIP39JapaneseArray',           name: '日本語', latin: false },
+    { code: 'ko', global: 'BIP39KoreanArray',             name: '한국어', latin: false },
+    { code: 'zh', global: 'BIP39ChineseSimplifiedArray',  name: '中文 (简)', latin: false },
+    { code: 'zh-TW', global: 'BIP39ChineseTraditionalArray', name: '中文 (繁)', latin: false }
   ];
 
   const _lists = Object.create(null);   // code -> flat word array
@@ -130,7 +158,7 @@
   function registerWordlist(code, flatArray) {
     _lists[code] = flatArray;
     _discovered = true;
-    _ws = null; _prefixes = null;   // invalidate the derived sets
+    _ws = null; _prefixes = null; _maxLen = 0;   // invalidate the derived sets
     return _lists[code];
   }
 
@@ -238,7 +266,37 @@
     'secret','changeme','test','testing','hello','helloworld','opensesame'
   ]);
 
+  /*
+   * Famous example passwords. These get a bespoke warning naming where they
+   * come from, because users pick them precisely BECAUSE they are memorable
+   * examples of "good" passwords - and that fame is what puts them in every
+   * cracking dictionary. Keys are compared after lower-casing and removing
+   * every separator/punctuation character, so spacing, hyphens, capitals and
+   * a trailing "!" or year do not escape the match. Keys of 10+ characters
+   * are also caught when embedded in a longer passphrase.
+   */
+  const FAMOUS = [
+    { keys: ['correcthorsebatterystaple'],             why: 'xkcd comic #936 (“Password Strength”)' },
+    { keys: ['tr0ub4dor3', 'troubador', 'troubadour'], why: 'xkcd comic #936 (“Password Strength”)' },
+    { keys: ['hunter2'],                               why: 'the bash.org “hunter2” joke' },
+    { keys: ['12345'],                                 why: 'the luggage combination in Spaceballs' },
+    { keys: ['swordfish'],                             why: 'the Marx Brothers’ Horse Feathers and many films since' },
+    { keys: ['joshua'],                                why: 'the film WarGames' },
+    { keys: ['xyzzy', 'plugh'],                        why: 'the game Colossal Cave Adventure' },
+    { keys: ['mellon'],                                why: 'the gate of Moria in The Lord of the Rings' },
+    { keys: ['thequickbrownfoxjumpsoverthelazydog',
+             'thequickbrownfoxjumpedoverthelazydog'],  why: 'the typing-practice pangram' },
+    { keys: ['loremipsumdolorsitamet', 'loremipsum'],  why: 'standard placeholder text' }
+  ];
+  // Rough cost of "which famous phrase?" when one is embedded in a longer
+  // passphrase. The list an attacker uses is larger than ours, but tiny.
+  const FAMOUS_BITS = 4;
+
   const KEYBOARD_RUNS = ['qwertyuiop','asdfghjkl','zxcvbnm','1234567890','abcdefghijklmnopqrstuvwxyz'];
+
+  // Digit-for-letter swaps that cracking rule sets apply by default.
+  const LEET = { '0': 'o', '1': 'i', '3': 'e', '4': 'a', '5': 's', '7': 't', '8': 'b', '9': 'g' };
+  const LOG2_10 = Math.log2(10);
 
   /**
    * Charset size for a token. Counts the DISTINCT symbol characters actually
@@ -275,38 +333,137 @@
     return _prefixes;
   }
 
-  // Lowercase-alphabetic tokens are overwhelmingly word-like, and English text
-  // carries far less entropy per character than log2(26). Crediting the full
-  // charset rate is how "correcthorsebattery" ends up scored like a random
-  // string. 2.6 bits/char is a deliberately generous ceiling on natural text.
+  let _maxLen = 0;
+  /** Longest entry in the union wordlist, bounding the segmentation window. */
+  function _maxWordLen() {
+    if (_maxLen) return _maxLen;
+    for (const w of _wordSet()) if (w.length > _maxLen) _maxLen = w.length;
+    return _maxLen || 1;
+  }
+
+  // Letters that are not part of a recognised list word are priced as natural
+  // text, which carries far less entropy per character than log2(26).
+  // Crediting the full charset rate is how "correcthorsebattery" ends up scored
+  // like a random string. 2.6 bits/char is a deliberately generous ceiling.
   const WORDLIKE_BITS_PER_CHAR = 2.6;
 
-  /** Entropy of a single token, given the wordlist membership test. */
-  function tokenBits(tok, inList, bpw) {
-    if (inList) return bpw;
+  /**
+   * Segment a run of lowercase letters against the union wordlist.
+   *
+   * Pass 1: the FEWEST whole list words (3+ letters each) that spell the run
+   * exactly. Fewest, because that is the cheapest enumeration that reaches it
+   * ("a k-word phrase with no separator"). Returns the words themselves so the
+   * caller can price them exactly as it prices separated words, including the
+   * repeated-word rule.
+   *
+   * Pass 2 (no exact segmentation): cheapest mix of list words or list-word
+   * fragments (3+ letters, one word's worth each) and leftover letters (natural
+   * text rate each). A run that is itself a fragment of a list word keeps the
+   * long-standing rule: priced at exactly the list rate, never below it.
+   *
+   * `starts` holds the index at which each recognised word begins, so the
+   * caller can tell camelCase on word boundaries (free) from capitals in the
+   * middle of a word (paid).
+   */
+  function _segment(str, bpw) {
+    const set = _wordSet();
+    const pre = _prefixSet();
+    const n = str.length;
+    const L = _maxWordLen();
+
+    const K = new Array(n + 1).fill(Infinity);
+    const KB = new Array(n + 1).fill(-1);
+    K[0] = 0;
+    for (let i = 3; i <= n; i++) {
+      for (let j = Math.max(0, i - L); j <= i - 3; j++) {
+        if (K[j] + 1 < K[i] && set.has(str.slice(j, i))) { K[i] = K[j] + 1; KB[i] = j; }
+      }
+    }
+    if (K[n] < Infinity) {
+      const pieces = [], starts = new Set();
+      for (let i = n; i > 0; i = KB[i]) { pieces.unshift(str.slice(KB[i], i)); starts.add(KB[i]); }
+      return { full: true, pieces: pieces, starts: starts };
+    }
+
+    if (pre.has(str)) {
+      return { full: false, bits: n >= 3 ? bpw : n * WORDLIKE_BITS_PER_CHAR, starts: new Set([0]) };
+    }
+
+    const C = new Array(n + 1).fill(Infinity);
+    const CB = new Array(n + 1).fill(-1);    // -1: position reached by one leftover letter
+    C[0] = 0;
+    for (let i = 1; i <= n; i++) {
+      C[i] = C[i - 1] + WORDLIKE_BITS_PER_CHAR;
+      for (let j = Math.max(0, i - L); j <= i - 3; j++) {
+        if (C[j] + bpw < C[i]) {
+          const piece = str.slice(j, i);
+          if (set.has(piece) || pre.has(piece)) { C[i] = C[j] + bpw; CB[i] = j; }
+        }
+      }
+    }
+    const starts = new Set([0]);
+    for (let i = n; i > 0;) {
+      if (CB[i] >= 0) { starts.add(CB[i]); i = CB[i]; } else i--;
+    }
+    return { full: false, bits: Math.min(C[n], n * Math.log2(26)), starts: starts };
+  }
+
+  /** Previous pricing, kept for tokens the word model does not apply to (CJK, mixed scripts, unswappable digits). */
+  function _shapeBits(tok, bpw) {
     const low = tok.toLowerCase();
-    /*
-     * A fragment of a list word is priced at EXACTLY the list rate, never
-     * below it. Reasoning: a pure-wordlist enumeration never produces
-     * "oxyge", so the fragment is only reachable by an attacker who also
-     * applies mangling rules (truncate / append / capitalise). That costs
-     * them extra, so the fragment is genuinely a little HARDER than the whole
-     * word - but we decline to credit those extra bits, because we cannot
-     * know which rules a given attacker runs. Pricing it at the word rate is
-     * the conservative floor.
-     *
-     * Capping it BELOW the word rate (the earlier behaviour) was wrong twice
-     * over: it understated the passphrase, and it displayed a DECREASE when a
-     * user deviated from the list, teaching exactly the wrong lesson.
-     * Fragments under 3 characters are too short to imply a specific word.
-     */
-    if (_prefixSet().has(low)) {
-      return low.length >= 3 ? bpw : low.length * WORDLIKE_BITS_PER_CHAR;
-    }
-    if (/^[a-z]+$/.test(tok)) {
-      return Math.min(tok.length * WORDLIKE_BITS_PER_CHAR, tok.length * Math.log2(26), bpw * 2);
-    }
+    if (_prefixSet().has(low)) return low.length >= 3 ? bpw : low.length * WORDLIKE_BITS_PER_CHAR;
     return tok.length * Math.log2(charsetSize(tok));
+  }
+
+  /**
+   * Price one token (a run of letters/digits between separators).
+   * @returns {{bits:number, pieces:string[]|null, known:boolean, subs:number, caps:number}}
+   *   When `pieces` is non-null the token spelled list words exactly; `bits`
+   *   then holds only the extras (digits, swaps, capitals) and the caller adds
+   *   one word's worth per DISTINCT piece, sharing the repeated-word rule with
+   *   separated words.
+   */
+  function _priceToken(tok, bpw) {
+    const set = _wordSet();
+    const low0 = tok.toLowerCase();
+    if (set.has(low0)) return { bits: 0, pieces: [low0], known: true, subs: 0, caps: 0 };
+
+    // Leading/trailing digits ("sunshine1", "2024blue") are an appended number.
+    const m = /^(\p{N}*)(.*?)(\p{N}*)$/u.exec(tok);
+    const edgeDigits = m[1].length + m[3].length;
+    let core = m[2];
+    if (!core) return { bits: tok.length * LOG2_10, pieces: null, known: false, subs: 0, caps: 0 };
+
+    // Interior digits: undo look-alike swaps; any other digit means this is
+    // not a mangled word, so fall back to shape pricing.
+    let subs = 0, swappable = true;
+    if (/\p{N}/u.test(core)) {
+      core = core.replace(/\p{N}/gu, d => {
+        if (LEET[d]) { subs++; return LEET[d]; }
+        swappable = false; return d;
+      });
+    }
+    const lowCore = core.toLowerCase();
+    if (!swappable || !/^\p{Ll}+$/u.test(lowCore)) {
+      return { bits: _shapeBits(tok, bpw), pieces: null, known: false, subs: 0, caps: 0 };
+    }
+
+    const seg = _segment(lowCore, bpw);
+
+    // Capitals: free when the whole core is lower/UPPER, or when each capital
+    // starts a recognised word (Title-case, camelCase). Otherwise 1 bit each.
+    let caps = 0;
+    if (lowCore.length === core.length && core !== lowCore && core !== core.toUpperCase()) {
+      for (let i = 1; i < core.length; i++) {
+        if (core[i] !== lowCore[i] && !seg.starts.has(i)) caps++;
+      }
+    }
+
+    const extra = edgeDigits * LOG2_10 + subs + caps;
+    if (seg.full) {
+      return { bits: extra, pieces: seg.pieces, known: extra === 0, subs: subs, caps: caps };
+    }
+    return { bits: extra + seg.bits, pieces: null, known: false, subs: subs, caps: caps };
   }
 
   /** True if the string is a run of one repeated unit, e.g. "abababab". */
@@ -330,14 +487,40 @@
     return false;
   }
 
-  /** Split on common separators; also handles camelCase-free plain runs. */
+  /** Split on separators. Concatenated and camelCase runs are handled later, by _segment. */
   function tokenise(s) {
     return s.split(/[^\p{L}\p{N}]+/u).filter(Boolean);
   }
 
   /** True if the string contains CJK/Hangul/Kana, i.e. needs an IME to retype. */
   function needsIME(s) {
-    return /[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af]/.test(s || '');
+    return /[぀-ヿ㐀-䶿一-鿿가-힯]/.test(s || '');
+  }
+
+  /**
+   * Match against FAMOUS. Returns null, {exact:true, why}, or - for a long
+   * famous phrase embedded in something longer - {exact:false, why, rest},
+   * where `rest` is what remains once the famous part is cut out.
+   */
+  function _famous(s) {
+    const sq = s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+    if (!sq) return null;
+    const unleet = x => x.replace(/[0-9]/g, d => LEET[d] || d);
+    const bare = sq.replace(/\p{N}+$/u, '');
+    const forms = [sq, bare, unleet(sq), unleet(bare)];
+    for (const f of FAMOUS) {
+      for (const k of f.keys) if (forms.includes(k)) return { exact: true, why: f.why };
+    }
+    const longKeys = [];
+    for (const f of FAMOUS) for (const k of f.keys) if (k.length >= 10) longKeys.push({ k: k, why: f.why });
+    longKeys.sort((a, b) => b.k.length - a.k.length);
+    for (const form of [sq, unleet(sq)]) {
+      for (const e of longKeys) {
+        const i = form.indexOf(e.k);
+        if (i >= 0) return { exact: false, why: e.why, rest: (sq.slice(0, i) + ' ' + sq.slice(i + e.k.length)).trim() };
+      }
+    }
+    return null;
   }
 
   /**
@@ -356,6 +539,12 @@
 
     if (!s) {
       return finish(0, 'empty', ['No passphrase — codes will use the public encoding that anyone can decode.']);
+    }
+
+    const fam = _famous(s);
+    if (fam && fam.exact) {
+      return finish(2, 'famous', ['This is a famous example from ' + fam.why +
+                                  ', so it is in every cracking dictionary. Never use it.']);
     }
 
     const lower = s.toLowerCase();
@@ -381,6 +570,14 @@
       }
     }
 
+    if (fam) {
+      // Famous phrase plus extra material: price only the extra material.
+      const rest = estimate(fam.rest);
+      const w = ['Contains a famous example passphrase, from ' + fam.why + '. That part adds ' +
+                 'almost nothing — every cracking dictionary has it.'];
+      return finish(rest.bits + FAMOUS_BITS, 'famous+', w.concat(rest.warnings), false);
+    }
+
     // ── Model A: per-token model ─────────────────────────────────────────
     // Every token is priced independently: wordlist members at the list rate,
     // everything else by its own shape. This is additive, so a single
@@ -394,27 +591,48 @@
     const bpw = _matchedBitsPerWord();
     let tokenBitsTotal = 0;
     const seen = new Set();
-    let unknownCount = 0;
+    let unknownCount = 0, wordCount = 0, repeated = false, swapped = false, oddCaps = false;
     for (const t of tokens) {
-      const low = t.toLowerCase();
-      const inList = set.has(low);
-      if (!inList) unknownCount++;
-      if (seen.has(low)) continue;          // repeats add ~nothing
-      seen.add(low);
-      tokenBitsTotal += tokenBits(t, inList, bpw);
+      const p = _priceToken(t, bpw);
+      if (!p.known) unknownCount++;
+      if (p.subs) swapped = true;
+      if (p.caps) oddCaps = true;
+      if (p.pieces) {
+        tokenBitsTotal += p.bits;
+        for (const w of p.pieces) {
+          wordCount++;
+          if (seen.has(w)) { repeated = true; continue; }   // repeats add ~nothing
+          seen.add(w);
+          tokenBitsTotal += bpw;
+        }
+      } else {
+        const key = t.toLowerCase();
+        if (seen.has(key)) { repeated = true; continue; }
+        seen.add(key);
+        tokenBitsTotal += p.bits;
+      }
     }
-    if (seen.size < tokens.length) {
+    if (repeated) {
       warnings.push('Repeated words add much less strength than new ones.');
     }
-    // No bonus for the separator pattern: it is public, predictable, and
-    // crediting it would make headline figures disagree with generate().bits
+    if (swapped) {
+      warnings.push('Swapping letters for look-alike digits (0 for o, 4 for a) adds almost ' +
+                    'nothing — cracking tools try those swaps first.');
+    }
+    if (oddCaps) {
+      warnings.push('Capitals in the middle of words add about one bit each. Another random ' +
+                    'word adds about eleven.');
+    }
+    // No bonus for the separator pattern, capitalisation style or for running
+    // the words together: all are public, predictable mangling rules, and
+    // crediting them would make headline figures disagree with generate().bits
     // and with the FAQ table (6 words = 65.9 bits).
 
     // ── Model B: whole-string charset model, with penalties ───────────────
     let charBits = s.length * Math.log2(charsetSize(s));
     if (isRepeatedUnit(s)) {
       charBits = Math.min(charBits, 12);
-      warnings.push('This is a short pattern repeated \u2014 it is as weak as the pattern alone.');
+      warnings.push('This is a short pattern repeated — it is as weak as the pattern alone.');
     }
     if (hasKeyboardRun(s)) {
       charBits *= 0.55;
@@ -422,7 +640,7 @@
     }
     if (/^\d+$/.test(s)) {
       charBits = Math.min(charBits, s.length * Math.log2(10));
-      warnings.push('Digits only \u2014 a very small search space.');
+      warnings.push('Digits only — a very small search space.');
     }
     if (/^(19|20)\d{2}$/.test(s)) {
       charBits = Math.min(charBits, 7);
@@ -437,12 +655,12 @@
     // error that actually hurts the user.
     const bits = Math.min(tokenBitsTotal, charBits);
     const model = (tokenBitsTotal <= charBits) ? 'per-token' : 'charset';
-    // EXACT only when every token is a wordlist member and the per-token model
-    // won. Then the entropy really is n * log2(listSize) and we can show it.
-    // Otherwise we are inferring from shape, and such estimates read high on
-    // human-chosen passphrases - so we show a band and a coarse timeframe and
-    // publish no number we cannot stand behind.
-    const exact = (unknownCount === 0) && (tokens.length >= 2) && (model === 'per-token');
+    // EXACT only when every token spells wordlist members with no extras and
+    // the per-token model won. Then the entropy really is n * log2(listSize)
+    // and we can show it. Otherwise we are inferring from shape, and such
+    // estimates read high on human-chosen passphrases - so we show a band and
+    // a coarse timeframe and publish no number we cannot stand behind.
+    const exact = (unknownCount === 0) && (wordCount >= 2) && (model === 'per-token');
 
     if (unknownCount && tokens.length > 2 && unknownCount <= 2) {
       warnings.push('Some words are not in the word list. If you meant to use a generated ' +
@@ -508,10 +726,10 @@
    * index-aligned (1260/2025 glyphs identical), so a simplified/traditional
    * slip maps across by index with no mapping table.
    */
-  const VS = /[\uFE00-\uFE0F]|\uDB40[\uDD00-\uDDEF]/g;
+  const VS = /[︀-️]|\uDB40[\uDD00-\uDDEF]/g;
 
   function kataToHira(str) {
-    return str.replace(/[\u30A1-\u30F6]/g, c => String.fromCharCode(c.charCodeAt(0) - 0x60));
+    return str.replace(/[ァ-ヶ]/g, c => String.fromCharCode(c.charCodeAt(0) - 0x60));
   }
 
   function _crossChinese(tok) {
@@ -668,6 +886,7 @@ if (typeof require !== 'undefined' && require.main === module &&
     if (!cond) { fail++; console.log('  FAIL ' + name + (extra ? '  ' + extra : '')); }
     else console.log('  ok   ' + name + (extra ? '  ' + extra : ''));
   };
+  const show = r => r.bits + ' bits, ' + r.label;
 
   console.log('wordlist: ' + flat.length + ' words, ' + api.bitsPerWord().toFixed(2) + ' bits/word');
 
@@ -688,28 +907,29 @@ if (typeof require !== 'undefined' && require.main === module &&
 
   // Weak cases must never rate above weak.
   const weakCases = ['password','123456','hello','qwerty','abc123','Password1',
-                     'abababababab','2024','dragon','geosonify','sunshine1','p@ssw0rd','Passw0rd!','letmein123'];
+                     'abababababab','2024','dragon','geosonify','sunshine1','p@ssw0rd','Passw0rd!','letmein123',
+                     'Bl4ckb1rd&7','Tr0mb0n3!9'];
   for (const w of weakCases) {
     const r = api.estimate(w);
-    check('weak: "' + w + '"', ['critical','weak'].includes(r.band),
-          r.bits + ' bits, ' + r.label + ', ' + r.crackTime);
+    check('weak: "' + w + '"', ['critical','weak'].includes(r.band), show(r) + ', ' + r.crackTime);
   }
 
   // Known-good cases.
   const strongCases = ['abandon-zoo-mirror-velvet-tunnel-oxygen'];
   for (const s of strongCases) {
     const r = api.estimate(s);
-    check('strong: "' + s + '"', r.meetsRecommended, r.bits + ' bits, ' + r.label);
+    check('strong: "' + s + '"', r.meetsRecommended, show(r));
   }
 
   // Empty
   check('empty is critical', api.estimate('').band === 'critical');
 
-  // Repeated words penalised
-  const rep = api.estimate('abandon-abandon-abandon-abandon-abandon-abandon');
+  // Repeated words penalised, separated or run together.
   const uniqp = api.estimate('abandon-zoo-mirror-velvet-tunnel-oxygen');
-  check('repeated words score lower', rep.bits < uniqp.bits,
-        rep.bits + ' < ' + uniqp.bits);
+  for (const rp of ['abandon-abandon-abandon-abandon-abandon-abandon', 'abandonzoozoozoozoozoo']) {
+    const r = api.estimate(rp);
+    check('repeated words score lower: "' + rp + '"', r.bits < uniqp.bits, r.bits + ' < ' + uniqp.bits);
+  }
 
   // Monotonicity: more words never scores lower.
   let prev = -1, mono = true;
@@ -719,6 +939,49 @@ if (typeof require !== 'undefined' && require.main === module &&
     prev = b;
   }
   check('more words never scores lower', mono);
+
+  // Packaging must not move the number: separators, case, concatenation.
+  const base = api.estimate('little-potato-cancel-width-human-coin');
+  check('6 list words = 65.9 bits', base.bits === 65.9, show(base));
+  for (const v of ['littlepotatocancelwidthhumancoin', 'LittlePotatoCancelWidthHumanCoin',
+                   'LITTLEPOTATOCANCELWIDTHHUMANCOIN', 'Little-Potato-Cancel-Width-Human-Coin',
+                   'Little Potato Cancel Width Human Coin', 'little!potato!cancel!width!human!coin?']) {
+    const r = api.estimate(v);
+    check('same as hyphenated: "' + v + '"', r.bits === base.bits, show(r));
+  }
+  let worse = 0, shortfall = 0;
+  for (let i = 0; i < 300; i++) {
+    const gp = api.generate(6);
+    const a = api.estimate(gp.phrase).bits;
+    const b = api.estimate(gp.words.join('')).bits;
+    const c = api.estimate(gp.words.map(w => w[0].toUpperCase() + w.slice(1)).join('')).bits;
+    if (b > a || c > a) worse++;
+    shortfall = Math.max(shortfall, a - b, a - c);
+  }
+  check('run-together never scores above separated (300 random phrases)', worse === 0,
+        'largest shortfall ' + shortfall.toFixed(1) + ' bits');
+  const four = api.estimate('velvettunnelmirroroxygen');
+  check('4 run-together list words ~= xkcd 44 bits', Math.abs(four.bits - 43.9) < 0.05, show(four));
+
+  // Capitals in mid-word cost a little, never a charset jump.
+  const odd = api.estimate('liTtle-potaTo-cancel-width-human-coin');
+  const oddRun = api.estimate('litTlepotaTocancelwidthhumancoin');
+  check('mid-word capitals add ~1 bit each, separated', odd.bits === 65.9, show(odd) +
+        ' (list words are matched case-blind)');
+  check('mid-word capitals add ~1 bit each, run together', oddRun.bits === 67.9, show(oddRun));
+
+  // Famous passwords are named, whatever the packaging.
+  for (const f of ['correcthorsebatterystaple', 'correct horse battery staple', 'CorrectHorseBatteryStaple',
+                   'correct-horse-battery-staple!', 'Tr0ub4dor&3', 'Troubador&3', 'troubadour',
+                   'hunter2', 'Hunter2!', '12345', 'Swordfish', 'xyzzy',
+                   'The quick brown fox jumps over the lazy dog']) {
+    const r = api.estimate(f);
+    check('famous: "' + f + '"', r.model === 'famous' && r.band === 'critical' && /famous/.test(r.warnings[0]),
+          show(r));
+  }
+  const famPlus = api.estimate('correct-horse-battery-staple-abandon-zoo-mirror');
+  check('famous + 3 words priced as the 3 words only', famPlus.model === 'famous+' && famPlus.bits === 37,
+        show(famPlus));
 
   console.log(fail === 0 ? '\nself-test: PASS' : '\nself-test: FAIL (' + fail + ')');
   process.exit(fail ? 1 : 0);
