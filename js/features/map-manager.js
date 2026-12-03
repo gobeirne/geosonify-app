@@ -739,7 +739,7 @@
   //   geosonify.org. Until then it is empty and no LINZ layer is offered.
   const TILE_KEYS = {
     'api.maptiler.com':     { param: 'key', key: 'TArBQPaZ6hdmgkNWosSA' },
-    'basemaps.linz.govt.nz': { param: 'api', key: '' }
+    'basemaps.linz.govt.nz': { param: 'api', key: 'd01m8md2xa94em8zg2qhske3d4m' }
   };
   function _hostOf(url) {
     try { return new URL(String(url).replace(/\{[^}]*\}/g, '0')).hostname; } catch (e) { return ''; }
