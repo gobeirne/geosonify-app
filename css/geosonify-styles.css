@@ -1425,6 +1425,8 @@ select {
 .pp-suggest-row { display:flex; gap:8px; align-items:stretch; margin-bottom:8px; }
 .pp-suggest-row .pp-suggest-text { flex:1; }
 .pp-btn-inline { white-space:nowrap; align-self:stretch; }
+.pp-input-row { display:flex; gap:8px; align-items:stretch; }
+.pp-input-row input { flex:1; min-width:0; }
 .pp-alt { margin-top:4px; }
 .pp-alt-head { font-size:11.5px; color:#666; margin-bottom:5px; }
 .pp-ime-note { margin-top:6px; padding:7px 9px; border-radius:6px; background:#fff4e5;

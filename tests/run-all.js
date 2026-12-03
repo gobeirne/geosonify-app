@@ -7,7 +7,8 @@
 
   Needs, for the jsdom-based and vector-tile tests (CI installs these, pinned):
     npm install --no-save jsdom@24.1.3 geojson-vt@3.2.1 vt-pbf@3.1.3 \
-      @mapbox/vector-tile@1.3.1 pbf@3.3.0 geographiclib-geodesic@2.2.0
+      @mapbox/vector-tile@1.3.1 pbf@3.3.0 geographiclib-geodesic@2.2.0 \
+      js-sha3@0.9.2
 
   A test passes when it exits 0 AND its last line reports a pass ("PASS",
   "N passed, 0 failed", "all passed"). Anything else is a failure, so a test
@@ -26,11 +27,15 @@ const TESTS = [
   ['HEALPix pass v1 (frozen)',             'spec/healpix-pass-v1-reference.js', ['--selftest']],
   ['HEALPix obfuscation v2',               'spec/healpix-obf-v2-reference.js', ['--selftest']],
   ['AES URL v1 (frozen)',                  'spec/aes-url-v1-reference.js', ['--selftest']],
+  ['GIS pass v1 (frozen: H3, rHEALPix)',   'spec/gis-pass-v1-reference.js', ['--selftest']],
   ['Chessboard explainer smoke',           'spec/chessboard-explainer-smoke.test.js', []],
   // App modules.
   ['GeoJSON export',                       'tests/geojson-export.test.js', []],
   ['WKT import and export',                'tests/wkt.test.js', []],
   ['Decoder packages match the spec',      'tests/packages.test.js', []],
+  ['GIS pass v1: app module vs vectors',   'tests/gis-pass-app.test.js', []],
+  ['GIS pass v1: app, JS and Python agree', 'tests/gis-pass-crosslang.test.js', []],
+  ['GIS pass v1: every cell to res 4',     'tests/gis-pass-exhaustive.test.js', []],
   ['Sky maths',                            'js/lib/geosonify-sky.selftest.js', []],
   ['Sky MOC (against MOCPy vectors)',      'js/lib/geosonify-moc.js', ['--selftest']],
   ['Sky URL',                              'js/lib/geosonify-sky-url.selftest.js', []],

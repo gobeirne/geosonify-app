@@ -570,7 +570,7 @@
   function registerGISCards() {
     if (typeof GISGrids === 'undefined') return;
     const defs = GISGrids.cardDefs();
-    const order = ['pluscode', 'mgrs', 'geohash', 'h3', 'utm', 'nztm', 'bng', 'mga', 'localgrid'];
+    const order = ['pluscode', 'mgrs', 'geohash', 'h3', 'rhealpix', 'utm', 'nztm', 'bng', 'mga', 'localgrid'];
     for (const key of order) {
       if (!defs[key]) continue;
       CARD_GRIDS[key] = defs[key];
@@ -1290,6 +1290,22 @@
     return { grid: out, order };
   }
   
+  // ── GIS cards and privacy ──────────────────────────────────
+  // GIS cards are real, interoperable standards, so most can't be
+  // privacy-transformed and are redacted under a passphrase or obfuscation.
+  // H3 and rHEALPix take a passphrase (frozen gis-pass-v1, keyed codes stay
+  // valid cells), so they're redacted only under obfuscation.
+  function gisKeyable(gridDef) {
+    return !!(gridDef && gridDef.gis && typeof GISGrids !== 'undefined' &&
+              GISGrids.passphraseCapable && GISGrids.passphraseCapable(gridDef.gis));
+  }
+  function gisRedacted(gridDef) {
+    return !!(gridDef && gridDef.gis && (obfuscated || (passphrase && !gisKeyable(gridDef))));
+  }
+  function gisPassOpt() {
+    return passphrase ? { pass: passphrase, shuffleFn: shuffleGridAndOrder } : undefined;
+  }
+
   function getShuffledGrid(gridKey, chainPrefix = '') {
     // The suggested card borrows the winning scale's grid. Resolve FIRST so the
     // cache key names the concrete scale: keyed on 'suggested' it would keep
@@ -1435,9 +1451,10 @@
       hpObfOpt(opt, !!obfuscated);                     // new codes: ALWAYS healpix-obf-v2
       return HealpixGrids.encode(gridDef.healpix, lat, lon, iterations, opt);
     }
-    // GIS reference grids (Plus Codes, MGRS, UTM, NZTM, …) — own engine, no shuffle/obfuscation
+    // GIS reference grids (Plus Codes, MGRS, UTM, NZTM, …) — own engine, no
+    // obfuscation; H3 and rHEALPix also take a passphrase (gis-pass-v1).
     if (gridDef && gridDef.gis && typeof GISGrids !== 'undefined') {
-      return GISGrids.encode(gridDef.gis, lat, lon, iterations);
+      return GISGrids.encode(gridDef.gis, lat, lon, iterations, gisPassOpt());
     }
     const baseGrid = gridDef?.grid;
     if (!baseGrid) return '';
@@ -1546,7 +1563,7 @@
       return HealpixGrids.decode(gridDef.healpix, code, iterations, opt);
     }
     if (gridDef && gridDef.gis && typeof GISGrids !== 'undefined') {
-      return GISGrids.decode(gridDef.gis, code);
+      return GISGrids.decode(gridDef.gis, code, gisPassOpt());
     }
     const baseGrid = gridDef?.grid;
     if (!baseGrid || !code) return null;
@@ -1653,7 +1670,7 @@
       return HealpixGrids.decode(gridDef.healpix, code, order, opt);
     }
     if (gridDef && gridDef.gis && typeof GISGrids !== 'undefined') {
-      return GISGrids.decode(gridDef.gis, code);
+      return GISGrids.decode(gridDef.gis, code, gisPassOpt());
     }
     if (!gridDef || !gridDef.grid) return null;
     
@@ -2111,7 +2128,7 @@
     hpbip39chinesesimplified: 4, hpbip39chinesetraditional: 4,
     hpbip39german: 4,
     // GIS — each standard's ~1–2 m level
-    pluscode: 6, mgrs: 6, geohash: 9, h3: 15, utm: 5, nztm: 5, bng: 6, mga: 5, localgrid: 5
+    pluscode: 6, mgrs: 6, geohash: 9, h3: 15, rhealpix: 14, utm: 5, nztm: 5, bng: 6, mga: 5, localgrid: 5
   };
 
   // A card is ADJUSTABLE if it has a max and is not fixed. ChromaCoord
@@ -2264,10 +2281,11 @@
     }
     
     const gridDef = CARD_GRIDS[gridKey];
-    // GIS reference cards can't be privacy-transformed → redact under any privacy mode.
+    // GIS reference cards can't be privacy-transformed → redact under privacy mode
+    // (H3 and rHEALPix take a passphrase, so only obfuscation redacts them).
     // HEALPix now PERMUTES (passphrase) and OBFUSCATES (index-shift) properly, so it
     // never redacts — it emits a real transformed code that decodes back with the key.
-    if (gridDef.gis && (passphrase || obfuscated)) {
+    if (gisRedacted(gridDef)) {
       return '████████';
     }
     // HEALPix words: compact output stays raw lat/lon so shapes/paths keep
@@ -3907,7 +3925,7 @@
       // Redacted GIS card under privacy mode: leave the blurred block alone.
       // HEALPix now transforms properly under both passphrase and obfuscation,
       // so it always re-renders (never skipped for privacy).
-      if (gridDef.gis && (passphrase || obfuscated)) return;
+      if (gisRedacted(gridDef)) return;
       
       const isBarcodeCard = (gridDef.display === 'qrhex' || gridDef.display === 'qrbin' || gridDef.display === 'qrurl' || gridDef.display === 'datamatrix');
       const isFixed = gridDef.fixedIterations !== undefined;
@@ -4074,8 +4092,8 @@
       // GIS reference cards are real, interoperable standards (Plus Code, MGRS, …)
       // that can't be privacy-transformed → redact under any privacy mode.
       // HEALPix transforms properly (permute + obfuscate) so it is NEVER redacted.
-      const gisRedacted = !!(gridDef.gis && (passphrase || obfuscated));
-      if (gisRedacted) {
+      const gisRedact = gisRedacted(gridDef);
+      if (gisRedact) {
         code = '████████';
       }
       const isActive = cardState.active === gridKey;
@@ -4173,7 +4191,7 @@
               `</div>` +
             `</div></div>`;
         }
-      } else if (gisRedacted) {
+      } else if (gisRedact) {
         // Redacted GIS card: show blurred block, not editable, not copyable
         bodyContent = `<div class="code-display gis-redacted" title="Hidden while privacy mode is active" style="filter:blur(4px);user-select:none;opacity:0.55;letter-spacing:2px;cursor:not-allowed;">████████</div>`;
       } else {
@@ -4311,7 +4329,7 @@
       };
       
       card.querySelector('.copy-btn').onclick = async () => {
-        if (gisRedacted) {
+        if (gisRedact) {
           showToast('Hidden while privacy mode is active', 'error');
           return;
         }
@@ -4439,7 +4457,7 @@
       };
       
       if (card.querySelector('.share-btn')) card.querySelector('.share-btn').onclick = () => {
-        if (gisRedacted) {
+        if (gisRedact) {
           showToast('Hidden while privacy mode is active', 'error');
           return;
         }
@@ -4474,7 +4492,7 @@
       };
       
       card.querySelector('.fullscreen-btn').onclick = () => {
-        if (gisRedacted) {
+        if (gisRedact) {
           showToast('Hidden while privacy mode is active', 'error');
           return;
         }
@@ -4483,7 +4501,7 @@
       const g3 = card.querySelector('.grid3x3-btn');
       if (g3) g3.onclick = () => show3x3Grid(gridKey, code);
       card.querySelector('.info-btn').onclick = () => {
-        if (gisRedacted) {
+        if (gisRedact) {
           showToast('Hidden while privacy mode is active', 'error');
           return;
         }
@@ -4520,7 +4538,8 @@
             const aPrec = getPrecisionText(activeKey, aIter);
             compareLine = `Your active ${activeDef.name} card at ${aIter} iterations: ${aPrec} cell`;
           }
-          GISGrids.showInfo(infoDef.gis, iterations, currentCardCoord, { compareLine, uncertaintyLine });
+          GISGrids.showInfo(infoDef.gis, iterations, currentCardCoord,
+            { compareLine, uncertaintyLine, codeOpt: gisPassOpt(), redact: gisRedacted(infoDef) });
         } else {
           // When info is shown on behalf of a presentation card (e.g. the standard
           // Chessboard, backed by HexByte), pass the presentation's display so the
@@ -4808,7 +4827,7 @@
 if (gridDef.prefixLength && typeof BIP39Entry !== 'undefined') {
   BIP39Entry.attach(card, gridKey);
 }
-if (gridDef.hpwords && typeof HPWordsEntry !== 'undefined' && !gisRedacted) {
+if (gridDef.hpwords && typeof HPWordsEntry !== 'undefined' && !gisRedact) {
   HPWordsEntry.attach(card, gridKey);
 }
       
@@ -5894,6 +5913,15 @@ if (gridDef.hpwords && typeof HPWordsEntry !== 'undefined' && !gisRedacted) {
     // GIS reference cards: the code is itself a portable, universal location
     // reference (that's the point of these standards), so share/copy the code.
     const gd = CARD_GRIDS[gridKey];
+    // Except a keyed H3 or rHEALPix code: it is still a valid cell, but the
+    // wrong one for anyone without the passphrase, so it goes as a link that
+    // asks for the passphrase (&pass), never as a bare code.
+    if (gd && gd.gis && passphrase && gisKeyable(gd)) {
+      if (/—/.test(code)) { showToast('This passphrase can’t key this card'); return; }
+      const base = window.location.origin + window.location.pathname;
+      shareURLOut(`${base}?${gd.gis}=${encodeURIComponent(code)}&pass${linkSuffix()}`);
+      return;
+    }
     if (gd && gd.gis) {
       const label = `${gd.name}: ${code}`;
       if (navigator.share) {
@@ -6040,11 +6068,13 @@ if (gridDef.hpwords && typeof HPWordsEntry !== 'undefined' && !gisRedacted) {
     }
     // GIS reference grids (Plus Codes, MGRS, UTM, …) have their own engine
     // with no grid-shuffle or obfuscation. Deobfuscate / Enter Passphrase
-    // are meaningless here and would imply a false sense of security, so
-    // they're hidden for GIS cards.
+    // are meaningless there and would imply a false sense of security, so
+    // they're hidden for GIS cards — except Enter Passphrase on H3 and
+    // rHEALPix, which take one (gis-pass-v1).
     const _gd = CARD_GRIDS[gridKey];
     const isGis = !!(_gd && _gd.gis);
     const noDeobf = isGis;
+    const noPassBtn = isGis && !gisKeyable(_gd);
     
     const modal = document.createElement('div');
     modal.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.5);z-index:2000;display:flex;align-items:center;justify-content:center;padding:20px;';
@@ -6067,7 +6097,7 @@ if (gridDef.hpwords && typeof HPWordsEntry !== 'undefined' && !gisRedacted) {
         <button id="decodeBtn" style="flex:1;padding:10px;border-radius:8px;border:1px solid #007AFF;background:#007AFF;color:white;font-size:15px;cursor:pointer;">Decode</button>
         ${noDeobf ? '' : '<button id="deobfuscateBtn" style="flex:1;padding:10px;border-radius:8px;border:1px solid #5856D6;background:#5856D6;color:white;font-size:15px;cursor:pointer;">Deobfuscate</button>'}
       </div>
-      ${isGis ? '' : '<button id="passphraseDecodeBtn" style="width:100%;padding:10px;margin-top:8px;border-radius:8px;border:1px solid #FF9500;background:#FF9500;color:white;font-size:15px;cursor:pointer;">🔑 Enter Passphrase</button>'}
+      ${noPassBtn ? '' : '<button id="passphraseDecodeBtn" style="width:100%;padding:10px;margin-top:8px;border-radius:8px;border:1px solid #FF9500;background:#FF9500;color:white;font-size:15px;cursor:pointer;">🔑 Enter Passphrase</button>'}
       <button id="cancelEditBtn" style="width:100%;padding:10px;margin-top:8px;border-radius:8px;border:1px solid #ccc;background:#f5f5f5;font-size:15px;cursor:pointer;">Cancel</button>
     `;
     modal.appendChild(dialog);

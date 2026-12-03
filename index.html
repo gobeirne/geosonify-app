@@ -31,7 +31,7 @@
 <link rel="shortcut icon" href="/favicon.ico" />
 <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
 <link rel="manifest" href="/site.webmanifest" />
-<link rel="stylesheet" href="css/geosonify-styles.css?v=20260819" />
+<link rel="stylesheet" href="css/geosonify-styles.css?v=20261204" />
   <style>
     /* a-b (hyphens) toggle on grouped cards: a fixed label; lit = hyphens shown */
     .card-btn.group-btn {
@@ -1252,7 +1252,8 @@ window.GeosonifyGeoHack = (function () {
 </script>
 <script src="js/ui/piano-roll.js?v=202603173"></script>
 <script src="js/ui/scanner-ui.js?v=20261115h"></script>
-<script src="js/lib/gis-grids.js?v=20261203"></script>
+<script src="js/lib/gis-grids.js?v=20261204"></script>
+<script src="js/lib/geosonify-gis-pass.js?v=20261204"></script>
 <script src="js/lib/geosonify-healpix.js?v=20261101"></script>
 <!-- HEALPix words (healpix-bip39-v1, BETA): official 2048-word BIP39 lists + codec. Must load before card-renderer. -->
 <script src="js/lib/bip39-official-wordlists.js?v=20260929c"></script>
@@ -1395,14 +1396,14 @@ window.GeosonifyGeoHack = (function () {
 <script src="js/lib/geosonify-chessboard-lib_v1_0.js?v=20260623"></script>
 <!-- Maps hand-off: pin links and the &nav directions sheet. Before card-renderer and the entry panels, which use it. -->
 <script src="js/ui/geosonify-nav.js?v=20261031a"></script>
-<script src="js/ui/card-renderer.js?v=20261203"></script>
+<script src="js/ui/card-renderer.js?v=20261204"></script>
 <script src="js/lib/geosonify-passphrase-strength.js?v=20261203a"></script>
-<script src="js/ui/geosonify-passphrase-ui.js?v=20260819"></script>
+<script src="js/ui/geosonify-passphrase-ui.js?v=20261204"></script>
 <script src="js/lib/bip39-geo-lookup.js?v=20260324"></script>
 <script src="js/lib/geosonify-bip39-entry.js?v=20261115a"></script>
 <script src="js/lib/geosonify-hpwords-entry.js?v=20261115a"></script>
 <!-- The FAQ and Examples text (70 KB) loads when its tab first opens (WP1.3). -->
-<script>window.GEOSONIFY_FAQ_SRC = 'js/lib/faq-data.js?v=20261203';</script>
+<script>window.GEOSONIFY_FAQ_SRC = 'js/lib/faq-data.js?v=20261204';</script>
 <script src="js/ui/faq-ui.js?v=20261203a"></script>
 <script src="js/ui/tour.js?v=20261202a"></script>
   <script>
@@ -4392,7 +4393,8 @@ var randominitiallocation = randominitiallocations[Math.floor((randominitialloca
       dropped from the address bar unread and the receiver is asked anyway; the
       way to send a key with a link is ?enc=. (The address pipeline's own
       pass=, read further down, is a different thing — an ENCODE setting — and
-      is untouched.) GIS links ignore &pass: those schemes have no passphrase.
+      is untouched.) GIS links ignore &pass, except H3 and rHEALPix, which
+      take a passphrase (frozen gis-pass-v1; a keyed code is still a valid cell).
       A wrong passphrase cannot be detected (grid-passphrase v1 is frozen and
       carries no check), so the pin is always shown before the directions.
     */
@@ -4521,7 +4523,8 @@ var randominitiallocation = randominitiallocations[Math.floor((randominitialloca
       if (o.passCapable && o.cardKey && !offerNav) {
         showDecodeBanner(o.cardKey, o.code, {
           obf: o.obf || false,
-          hideSwitch: _isHealpixFamily(o.cardKey),
+          // No obfuscation switch for HEALPix (own banner) or GIS (none to switch).
+          hideSwitch: _isHealpixFamily(o.cardKey) || !!(CARD_GRIDS[o.cardKey] && CARD_GRIDS[o.cardKey].gis),
           // Passphrase found from the banner after a cancelled ask: directions now.
           onDecoded: nav ? (la, lo) => offerNavFor(o.label, la, lo, nav.preferred) : null
         });
@@ -4820,7 +4823,11 @@ var randominitiallocation = randominitiallocations[Math.floor((randominitialloca
         if (!paramValue) continue;
         if (typeof GISGrids === 'undefined' || !GISGrids.SCHEMES.hasOwnProperty(paramName)) continue;
         const decodedVal = decodeURIComponent(paramValue);
-        const coord = GISGrids.decode(paramName, decodedVal);
+        // H3 and rHEALPix take a passphrase: &pass asks for it first, and the
+        // card's decode applies it (gis-pass-v1). Other GIS schemes ignore &pass.
+        const keyable = !!(GISGrids.passphraseCapable && GISGrids.passphraseCapable(paramName) && CARD_GRIDS[paramName]);
+        if (keyable && linkPassGate(urlParams)) return;   // &pass: ask first, then parse again
+        const coord = keyable ? decodeCardCode(paramName, decodedVal, false) : GISGrids.decode(paramName, decodedVal);
         if (!coord) {
           setTimeout(() => showToast('Invalid ' + paramName + ' code in URL', 'error'), 200);
           return;
@@ -4846,9 +4853,10 @@ var randominitiallocation = randominitiallocations[Math.floor((randominitialloca
             map.setView([currentCardCoord.lat, currentCardCoord.lon], 15);
           }
           switchToTab('home');
-          // No passphrase in a GIS scheme: &pass is ignored, no banner.
+          // Most GIS schemes have no passphrase: &pass ignored, no banner. H3 and
+          // rHEALPix do, so a plain link gets the "Try passphrase" banner.
           finishPointLink({ urlParams, urlFrame, cardKey: paramName, code: decodedVal, label: decodedVal,
-            lat: coord[0], lon: coord[1], obf: false, isPoint: true, passCapable: false, stamp: false });
+            lat: coord[0], lon: coord[1], obf: false, isPoint: true, passCapable: keyable, stamp: false });
           setTimeout(() => { _suppressURLUpdate = false; }, 500);
         }, 200);
         return;
@@ -5953,7 +5961,8 @@ var randominitiallocation = randominitiallocations[Math.floor((randominitialloca
     /*
       &nav and &pass for a share link: "Offer directions" (a single point on
       Earth) and "Ask recipient for the passphrase" (while a grid passphrase is
-      set, on a card that uses one — not raw coordinates or a GIS scheme).
+      set, on a card that uses one — not raw coordinates or a GIS scheme other
+      than H3 and rHEALPix).
       The receiving side is finishPointLink() / linkPassGate().
     */
     function navShareAvailable() {
@@ -5967,7 +5976,9 @@ var randominitiallocation = randominitiallocations[Math.floor((randominitialloca
       let k = cardState.active;
       if (typeof CardRenderer !== 'undefined' && CardRenderer.resolveMusicCardKey) k = CardRenderer.resolveMusicCardKey(k);
       const gd = CARD_GRIDS[k];
-      return !!gd && !gd.gis;
+      if (!gd) return false;
+      if (!gd.gis) return true;
+      return typeof GISGrids !== 'undefined' && !!GISGrids.passphraseCapable && GISGrids.passphraseCapable(gd.gis);
     }
     function getLinkActionShareParams() {
       const n = document.getElementById('shareNavMode');
@@ -11181,8 +11192,8 @@ function encodeRaw(sol) {
     function _roundTripAt(coords, gridKey, iterations) {
       const gridDef = CARD_GRIDS[gridKey];
       // coords is an array of [lat, lon] pairs.
-      // GIS schemes (Plus Code, MGRS, …) have no passphrase concept — use
-      // their own faithful encode/decode.
+      // GIS schemes (Plus Code, MGRS, …) — use their own faithful encode/decode
+      // (H3 and rHEALPix apply any passphrase on both sides, so it cancels).
       if (gridDef && gridDef.gis) {
         const out = [];
         for (const c of coords) {

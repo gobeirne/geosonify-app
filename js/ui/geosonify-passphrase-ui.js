@@ -9,10 +9,13 @@
  * - Deliberately does NOT modify card-renderer.js. That file owns the frozen
  *   shuffle and already has an 'input' listener on #passphraseInput; we attach
  *   an additional, independent listener instead of editing theirs. Both fire.
- * - When "Use this" is clicked we set .value and then dispatch a synthetic
- *   'input' event, so card-renderer's own handler runs normally and the grids
- *   re-shuffle exactly as if the user had typed. Never call card-renderer
- *   internals directly.
+ * - The passphrase in the box is the one in use (card-renderer applies it as
+ *   it is typed). "Use" beside the box confirms it and closes the panel.
+ * - The suggestion's "Fill in" only puts the suggestion in the box, asking
+ *   first if the box already holds something else. It sets .value and then
+ *   dispatches a synthetic 'input' event, so card-renderer's own handler runs
+ *   normally and the grids re-shuffle exactly as if the user had typed. Never
+ *   call card-renderer internals directly.
  * - Requires geosonify-passphrase-strength.js and geosonify-grids-data.js to
  *   be loaded first (script order in index.html).
  */
@@ -151,16 +154,35 @@
     }
   }
 
+  // Put the suggestion in the box. Nothing else: the panel stays open, and a
+  // passphrase the user typed is only replaced if they say so.
   function useSuggestion(sourceId) {
     const el = document.getElementById(sourceId || 'ppSuggestionText');
     const input = document.getElementById(INPUT_ID);
     if (!el || !input || !el.dataset.phrase) return;
+    const typed = input.value.trim();
+    if (typed && typed !== el.dataset.phrase &&
+        !window.confirm('Replace the passphrase in the box with the suggested one?\n\n' + typed)) return;
     input.value = el.dataset.phrase;
     // Let card-renderer's own listener do the real work.
     input.dispatchEvent(new Event('input', { bubbles: true }));
     render(input.value);
+    input.focus();
     const note = document.getElementById('ppSaveNote');
     if (note) note.style.display = 'block';
+  }
+
+  // "Use" beside the box: the passphrase in the box is the one in use.
+  // Apply it (it already is, as typed), say so, and close the panel.
+  function applyTyped() {
+    const input = document.getElementById(INPUT_ID);
+    if (!input) return;
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    const modal = document.getElementById('passphraseModal');
+    if (modal) modal.classList.remove('show');
+    if (typeof window.showToast === 'function') {
+      window.showToast(input.value ? 'Passphrase in use' : 'No passphrase: grids in their public order');
+    }
   }
 
   // ── Wiring ─────────────────────────────────────────────────────────────────
@@ -171,6 +193,22 @@
     if (!input) return;
     const group = input.closest('.input-group') || input.parentNode;
     if (!group || document.getElementById(HOST_ID)) return;
+
+    // A "Use" button beside the box, for the passphrase the user typed.
+    if (!document.getElementById('ppApplyBtn')) {
+      const row = document.createElement('div');
+      row.className = 'pp-input-row';
+      input.parentNode.insertBefore(row, input);
+      row.appendChild(input);
+      const apply = document.createElement('button');
+      apply.type = 'button';
+      apply.id = 'ppApplyBtn';
+      apply.className = 'pp-btn pp-btn-inline';
+      apply.textContent = 'Use';
+      apply.addEventListener('click', applyTyped);
+      row.appendChild(apply);
+      input.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); applyTyped(); } });
+    }
 
     const host = document.createElement('div');
     host.id = HOST_ID;
@@ -184,11 +222,11 @@
       '<div class="pp-warnings"></div>',
       '<div class="pp-variant" id="ppVariant" style="display:none;"></div>',
       '<div class="pp-suggest">',
-      '  <div class="pp-suggest-head">Your passphrase — generated on this device, never sent anywhere:</div>',
+      '  <div class="pp-suggest-head">Suggested passphrase — generated on this device, never sent anywhere:</div>',
       '  <div class="pp-langrow" id="ppLangRow"></div>',
       '  <div class="pp-suggest-row">',
       '    <code id="ppSuggestionText" class="pp-suggest-text"></code>',
-      '    <button type="button" class="pp-btn pp-btn-inline" id="ppUseBtn">Use this</button>',
+      '    <button type="button" class="pp-btn pp-btn-ghost pp-btn-inline" id="ppUseBtn">Fill in</button>',
       '    <button type="button" class="pp-btn pp-btn-ghost pp-btn-inline" id="ppCopyBtn">Copy</button>',
       '  </div>',
       '  <div class="pp-confirm" id="ppConfirm" style="display:none;">',
@@ -203,7 +241,7 @@
       '    <div class="pp-alt-head">Or in English, if that is easier to write down and retype:</div>',
       '    <div class="pp-suggest-row">',
       '      <code id="ppAltText" class="pp-suggest-text"></code>',
-      '      <button type="button" class="pp-btn pp-btn-ghost pp-btn-inline" id="ppUseAltBtn">Use this</button>',
+      '      <button type="button" class="pp-btn pp-btn-ghost pp-btn-inline" id="ppUseAltBtn">Fill in</button>',
       '    </div>',
       '  </div>',
       '  <div class="pp-ime-note" id="ppImeNote" style="display:none;">This passphrase needs an input method ',
@@ -218,12 +256,12 @@
       '  <div class="pp-suggest-actions">',
       '    <button type="button" class="pp-btn pp-btn-ghost" id="ppRegenBtn">Generate another</button>',
       '  </div>',
-      '  <div class="pp-suggest-why"><strong>Use this rather than inventing your own.</strong> Words you ',
-      '  think of yourself are worth a fraction of what randomly chosen ones are worth — people cluster ',
+      '  <div class="pp-suggest-why"><strong>Why a generated one is strong.</strong> Words people ',
+      '  think of themselves are worth a fraction of what randomly chosen ones are worth — people cluster ',
       '  heavily around the same few thousand words, and a phrase from a song, book or film is worth almost ',
       '  nothing. Grid passphrases have no key-stretching, and an attacker who can guess the rough region ',
       '  can discard wrong guesses after just one or two characters, so a short or predictable passphrase ',
-      '  falls quickly. Six words is the floor; use seven if the location is sensitive.</div>',
+      '  falls quickly. Six words is a sensible floor; seven if the location is sensitive.</div>',
       '  <div class="pp-save-note" id="ppSaveNote" style="display:none;">Write this down now. There is no ',
       '  recovery — without the exact passphrase, codes made with it cannot be decoded by anyone, including you.</div>',
       '</div>'

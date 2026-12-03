@@ -20,6 +20,8 @@
 //   mga       — Map Grid of Australia 2020 (UTM on GDA2020)
 //   h3        — Uber's H3 hexagonal grid, global; its own 15-digit
 //               hex index (h3-js 4.5.0, loaded on demand)
+//   rhealpix  — the OGC-registered rHEALPix grid: equal-area squares on
+//               6 cube faces, a letter and one digit 0–8 per level
 //   localgrid — auto-selects the national grid for the current
 //               location (NZTM / BNG / MGA), falling back to UTM
 //
@@ -36,6 +38,7 @@
 //   mgrs      → 100 km square … 1 m (digit pairs)
 //   geohash   → characters
 //   h3        → H3 resolution (1–15, ÷7 area per step)
+//   rhealpix  → resolution (1–15, ÷9 area per step)
 //   bng       → letters-only … 12-figure (100 km … 0.1 m)
 //   utm/nztm/mga/localgrid → rounding (10 km … 1 mm)
 // ============================================================
@@ -550,8 +553,11 @@ const GISGrids = (function () {
   //
   // The stepper is H3's resolution (1–15; each step is 1/7 the area). H3
   // children only approximately nest in their parent, so this is a plain
-  // GIS card (truncation, Match by prefix, obfuscation and passphrases
-  // stay off, as for every gis card); the stepper simply re-encodes.
+  // GIS card (truncation, Match by prefix and obfuscation stay off, as for
+  // every gis card); the stepper simply re-encodes. Passphrases are the
+  // exception: H3 and rHEALPix take one (frozen h3-pass-v1 and
+  // rhealpix-pass-v1, js/lib/geosonify-gis-pass.js), and a keyed code is
+  // still a valid cell of the same grid at the same resolution.
   // Mean hexagon areas per resolution, m² (h3-js getHexagonAreaAvg).
   const H3_AREA_M2 = [4357450000000, 609788000000, 86801800000, 12393400000, 1770350000,
     252904000, 36129100, 5161290, 737328, 105333, 15047.5, 2149.64, 307.092, 43.8703,
@@ -600,6 +606,205 @@ const GISGrids = (function () {
       if (d > 180) ring[i][1] -= 360; else if (d < -180) ring[i][1] += 360;
     }
     return ring;
+  }
+
+  // ── rHEALPix (OGC-registered) ─────────────────────────────
+  // https://www.opengis.net/def/dggrs/OGC/1.0/rHEALPix: the rHEALPix DGGS
+  // of Gibb, Raichev & Speth on the WGS84 ellipsoid, N_side 3, prime
+  // meridian at 50° E, north_square 0, south_square 0. A cell is a letter
+  // (N, O, P, Q, R, S: the 6 cube faces) and one digit 0–8 per level, each
+  // digit row-major top to bottom, left to right within its parent. Cells
+  // are exactly equal-area and nest exactly, so dropping digits always
+  // gives the cell that contains the point.
+  //
+  // A direct port of the reference library rhealpixdggs 1.0.0, used under the
+  // MIT option of its LGPL-3.0-or-MIT licence (Copyright (c) 2013-2026
+  // Alexander Raichev, Robert Gibb, Richard Law, and contributors; full
+  // notice in js/lib/vendor/rhealpixdggs-1.0.0.MIT-LICENSE.txt). Steps:
+  // authalic latitude by its 6-term series,
+  // the HEALPix projection, the polar-triangle rearrangement, then base-3
+  // digits of the offset within the face. Verified against that library.
+  const RHP_A = 6378137.0, RHP_E = 0.08181919084262149, RHP_LON0 = 50, RHP_MAXRES = 15;
+  const RHP_RA = (() => { const e = RHP_E;
+    return RHP_A * Math.sqrt(0.5 * (1 - (1 - e * e) / (2 * e) * Math.log((1 - e) / (1 + e)))); })();
+  const RHP_FACES = ['N', 'O', 'P', 'Q', 'R', 'S'];
+  const RHP_N = (1 - Math.sqrt(1 - RHP_E * RHP_E)) / (1 + Math.sqrt(1 - RHP_E * RHP_E));
+  const RHP_C = (() => {               // authalic latitude series: [forward, inverse]
+    const n = RHP_N;
+    const fwd = [
+      n * (-4 / 3 + n * (-4 / 45 + n * (88 / 315 + n * (538 / 4725 + n * (20824 / 467775 + n * (-44732 / 2837835)))))),
+      n * (n * (34 / 45 + n * (8 / 105 + n * (-2482 / 14175 + n * (-37192 / 467775 + n * (-12467764 / 212837625)))))),
+      n * (n * (n * (-1532 / 2835 + n * (-898 / 14175 + n * (54968 / 467775 + n * 100320856 / 1915538625))))),
+      n * (n * (n * (n * (6007 / 14175 + n * (24496 / 467775 + n * (-5884124 / 70945875)))))),
+      n * (n * (n * (n * (n * (-23356 / 66825 + n * (-839792 / 19348875)))))),
+      n * (n * (n * (n * (n * (n * 570284222 / 1915538625)))))];
+    const inv = [
+      n * (4 / 3 + n * (4 / 45 + n * (-16 / 35 + n * (-2582 / 14175 + n * (60136 / 467775 + n * 28112932 / 212837625))))),
+      n * (n * (46 / 45 + n * (152 / 945 + n * (-11966 / 14175 + n * (-21016 / 51975 + n * 251310128 / 638512875))))),
+      n * (n * (n * (3044 / 2835 + n * (3802 / 14175 + n * (-94388 / 66825 + n * (-8797648 / 10945935)))))),
+      n * (n * (n * (n * (6059 / 4725 + n * (41072 / 93555 + n * (-1472637812 / 638512875)))))),
+      n * (n * (n * (n * (n * (768272 / 467775 + n * 455935736 / 638512875))))),
+      n * (n * (n * (n * (n * (n * 4210684958 / 1915538625)))))];
+    return [fwd, inv];
+  })();
+  function rhpAuthLat(phi, inverse) {
+    const c = RHP_C[inverse ? 1 : 0];
+    return phi + (c[0] * Math.sin(2 * phi) + c[1] * Math.sin(4 * phi) + c[2] * Math.sin(6 * phi) +
+      c[3] * Math.sin(8 * phi) + c[4] * Math.sin(10 * phi) + c[5] * Math.sin(12 * phi));
+  }
+  function rhpWrapLon(l) {             // degrees, into [-180, 180)
+    if (l < -180 || l >= 180) { let r = ((l % 360) + 360) % 360; if (r >= 180) r -= 360; return r; }
+    return l;
+  }
+  const PI = Math.PI;
+  // Rotation by k quarter turns anticlockwise (k may be negative).
+  function rhpRot(k, v) {
+    k = ((k % 4) + 4) % 4;
+    let x = v[0], y = v[1];
+    for (let i = 0; i < k; i++) { const t = x; x = -y; y = t; }
+    return [x, y];
+  }
+  // Forward: lat/lon (degrees) → rHEALPix plane (metres).
+  function rhpForward(latDeg, lonDeg) {
+    const lam = rhpWrapLon(lonDeg - RHP_LON0) * (PI / 180);
+    const phi = latDeg * (PI / 180);
+    const beta = rhpAuthLat(phi, false);
+    let x, y;
+    if (Math.abs(beta) <= Math.asin(2.0 / 3)) { x = lam; y = 3 * PI / 8 * Math.sin(beta); }
+    else {
+      const sigma = Math.sqrt(3 * (1 - Math.abs(Math.sin(beta))));
+      const cap = Math.min(Math.max(Math.floor(2 * lam / PI + 2), 0), 3);
+      const lamc = -3 * PI / 4 + (PI / 2) * cap;
+      x = lamc + (lam - lamc) * sigma;
+      y = Math.sign(beta) * PI / 4 * (2 - sigma);
+    }
+    // Rearrange the polar triangles into the N and S squares (north_square = south_square = 0).
+    if (y > PI / 4 || y < -PI / 4) {
+      const c = x < -PI / 2 ? 0 : (x < 0 ? 1 : (x < PI / 2 ? 2 : 3));
+      const tc = [-3 * PI / 4 + c * PI / 2, Math.sign(y) * PI / 2];
+      const north = y > PI / 4;
+      const u = [-3 * PI / 4, north ? PI / 2 : -PI / 2];
+      const r = rhpRot(north ? c : -c, [x - tc[0], y - tc[1]]);
+      x = r[0] + u[0]; y = r[1] + u[1];
+    }
+    return [RHP_RA * x, RHP_RA * y];
+  }
+  // Inverse: rHEALPix plane (metres) → [lat, lon] degrees, or null off the image.
+  function rhpInverse(X, Y) {
+    let x = X / RHP_RA, y = Y / RHP_RA;
+    const eps = 1e-15;
+    if (Math.abs(y) < PI / 4 + eps) { if (!(-PI - eps < x && x < PI + eps)) return null; }
+    else if (!(Math.abs(y) < 3 * PI / 4 + eps) || !(-PI - eps < x && x < -PI + PI / 2 + eps)) return null;
+    if (y > PI / 4 || y < -PI / 4) {
+      const north = y > PI / 4;
+      let c;
+      if (north) {
+        const L1 = x - (-3 * PI / 4 - PI / 2), L2 = -x + (-3 * PI / 4 + PI / 2);
+        if (y < L1 - eps && y >= L2 - eps) c = 1;
+        else if (y >= L1 - eps && y > L2 + eps) c = 2;
+        else if (y > L1 + eps && y <= L2 + eps) c = 3;
+        else c = 0;
+      } else {
+        const L1 = x - (-3 * PI / 4 + PI / 2), L2 = -x + (-3 * PI / 4 - PI / 2);
+        if (y <= L1 + eps && y > L2 + eps) c = 1;
+        else if (y < L1 - eps && y <= L2 + eps) c = 2;
+        else if (y >= L1 - eps && y < L2 - eps) c = 3;
+        else c = 0;
+      }
+      const tc = [-3 * PI / 4 + c * PI / 2, Math.sign(y) * PI / 2];
+      const u = [-3 * PI / 4, north ? PI / 2 : -PI / 2];
+      const r = rhpRot(north ? -c : c, [x - u[0], y - u[1]]);
+      x = r[0] + tc[0]; y = r[1] + tc[1];
+    }
+    let lam, beta;
+    if (Math.abs(y) <= PI / 4) { lam = x; beta = Math.asin(8 * y / (3 * PI)); }
+    else if (Math.abs(y) < PI / 2) {
+      const cap = Math.min(Math.max(Math.floor(2 * x / PI + 2), 0), 3);
+      const xc = -3 * PI / 4 + (PI / 2) * cap;
+      const tau = 2 - 4 * Math.abs(y) / PI;
+      lam = Math.max(-PI, Math.min(PI, xc + (x - xc) / tau));
+      beta = Math.sign(y) * Math.asin(1 - tau * tau / 3);
+    } else { lam = -PI; beta = Math.sign(y) * PI / 2; }
+    const phi = rhpAuthLat(beta, true);
+    const lon = rhpWrapLon(lam * (180 / PI) + RHP_LON0);
+    return [phi * (180 / PI), lon];
+  }
+  // Upper-left corner of each face in the plane, and the face width.
+  // (Parenthesised as the reference computes them, so rounding matches bit for bit.)
+  const RHP_W0 = RHP_RA * (PI / 2);
+  const RHP_UL = {
+    N: [RHP_RA * (-PI), RHP_RA * (3 * PI / 4)], O: [RHP_RA * (-PI), RHP_RA * (PI / 4)],
+    P: [RHP_RA * (-PI / 2), RHP_RA * (PI / 4)], Q: [0, RHP_RA * (PI / 4)],
+    R: [RHP_RA * (PI / 2), RHP_RA * (PI / 4)], S: [RHP_RA * (-PI), RHP_RA * (-PI / 4)]
+  };
+  function rhpFace(x, y) {
+    const R = RHP_RA;
+    if (y > R * PI / 4 && y < R * 3 * PI / 4 && x > R * -PI && x < R * (-PI / 2)) return 'N';
+    if (y > -R * 3 * PI / 4 && y < -R * PI / 4 && x > R * -PI && x < R * (-PI / 2)) return 'S';
+    if (y >= -R * PI / 4 && y <= R * PI / 4) {
+      if (x >= -R * PI && x < -R * PI / 2) return 'O';
+      if (x >= -R * PI / 2 && x < 0) return 'P';
+      if (x >= 0 && x < R * PI / 2) return 'Q';
+      if (x >= R * PI / 2 && x < R * PI) return 'R';
+    }
+    return null;
+  }
+  function rhpEncode(lat, lon, res) {
+    const [x, y] = rhpForward(lat, lon);
+    const f = rhpFace(x, y);
+    if (!f) return '';
+    let dx = Math.abs(x - RHP_UL[f][0]) / RHP_W0, dy = Math.abs(y - RHP_UL[f][1]) / RHP_W0;
+    const smidgen = 0.5 * (RHP_W0 / Math.pow(3, RHP_MAXRES)) / RHP_W0;
+    if (dx === 1) dx -= smidgen;
+    if (dy === 1) dy -= smidgen;
+    const p = Math.pow(3, res);
+    let row = Math.floor(dy * p), col = Math.floor(dx * p);
+    let s = '';
+    for (let i = res - 1; i >= 0; i--) {
+      const q = Math.pow(3, i), r = Math.floor(row / q), c = Math.floor(col / q);
+      s += String(r * 3 + c); row -= r * q; col -= c * q;
+    }
+    return f + s;
+  }
+  // A cell's planar square: upper-left corner and width.
+  function rhpSquare(code) {
+    // ASCII only: toUpperCase() would turn the long s 'ſ' into 'S'.
+    const m = /^([NOPQRSnopqrs])([0-8]*)$/.exec(String(code).trim());
+    if (!m || m[2].length > RHP_MAXRES) return null;
+    let [x, y] = RHP_UL[m[1].toUpperCase()], w = RHP_W0;
+    for (const ch of m[2]) { const d = +ch; w /= 3; x += (d % 3) * w; y -= Math.floor(d / 3) * w; }
+    return { x, y, w, res: m[2].length };
+  }
+  function rhpDecode(code) {
+    const sq = rhpSquare(code);
+    if (!sq) return null;
+    return rhpInverse(sq.x + sq.w / 2, sq.y - sq.w / 2);
+  }
+  // The cell's outline: its planar square's edges, sampled and projected back.
+  function rhpRing(lat, lon, res) {
+    const sq = rhpSquare(rhpEncode(lat, lon, res));
+    if (!sq) return null;
+    const n = res < 4 ? 24 : 6, pts = [];
+    const corners = [[sq.x, sq.y], [sq.x + sq.w, sq.y], [sq.x + sq.w, sq.y - sq.w], [sq.x, sq.y - sq.w]];
+    const shrink = sq.w * 1e-9;        // stay a hair inside, so edge points invert into this face
+    const cx = sq.x + sq.w / 2, cy = sq.y - sq.w / 2;
+    for (let k = 0; k < 4; k++) {
+      const a = corners[k], b = corners[(k + 1) % 4];
+      for (let i = 0; i < n; i++) {
+        const t = i / n;
+        let px = a[0] + (b[0] - a[0]) * t, py = a[1] + (b[1] - a[1]) * t;
+        px += Math.sign(cx - px) * shrink; py += Math.sign(cy - py) * shrink;
+        const ll = rhpInverse(px, py);
+        if (ll) pts.push(ll);
+      }
+    }
+    if (!pts.length) return null;
+    pts.push(pts[0].slice());
+    for (let i = 1; i < pts.length; i++) {
+      const d = pts[i][1] - pts[i - 1][1];
+      if (d > 180) pts[i][1] -= 360; else if (d < -180) pts[i][1] += 360;
+    }
+    return pts;
   }
 
   const OLC_LENGTHS = [2, 4, 6, 8, 10, 11, 12, 13, 14, 15];
@@ -719,7 +924,22 @@ const GISGrids = (function () {
       cellRing: (lat, lon, it) => h3Ring(lat, lon, Math.max(1, Math.min(15, it))),
       // The level a pasted or linked index names, so the card shows it back unchanged.
       levelOf: str => { const h = H3(), c = String(str).trim().toLowerCase();
-        if (!h || !h.isValidCell(c)) return null; const r = h.getResolution(c); return r >= 1 ? r : null; }
+        if (!h || !h.isValidCell(c)) return null; const r = h.getResolution(c); return r >= 1 ? r : null; },
+      passphrase: true
+    },
+    rhealpix: {
+      name: 'rHEALPix',
+      link: 'https://www.opengis.net/def/dggrs/OGC/1.0/rHEALPix',
+      defaultIterations: 12, minIterations: 1, maxIterations: RHP_MAXRES,
+      iterLabel: i => `res ${i}`,
+      encode: (lat, lon, it) => rhpEncode(lat, lon, Math.max(1, Math.min(RHP_MAXRES, it))),
+      decode: rhpDecode,
+      // Every cell at a resolution has the same area: a square of this side.
+      cellMetres: it => { const w = RHP_W0 / Math.pow(3, Math.max(0, Math.min(RHP_MAXRES, it))); return { w, h: w }; },
+      cellRing: (lat, lon, it) => rhpRing(lat, lon, Math.max(1, Math.min(RHP_MAXRES, it))),
+      levelOf: str => { const sq = rhpSquare(str); return sq && sq.res >= 1 ? sq.res : null; },
+      exactArea: true,
+      passphrase: true
     },
     localgrid: {
       name: 'Local Grid',
@@ -746,17 +966,42 @@ const GISGrids = (function () {
 
   // ── Card-facing API ───────────────────────────────────────
 
-  function encode(schemeKey, lat, lon, iterations) {
+  // ── Passphrases (H3 and rHEALPix only) ──────────────────────
+  // opt = { pass, shuffleFn }: shuffleFn is card-renderer's frozen
+  // shuffleGridAndOrder. A keyed request never falls back to the public
+  // code: if the passphrase can't be used, the card says so instead.
+  const PASS_UNUSABLE = '— this passphrase can’t key this grid —';
+  const PASS_MISSING = '— passphrase code not loaded —';
+  function gisPass() { return (typeof GisPass !== 'undefined' && GisPass) || null; }
+  function passphraseCapable(schemeKey) { return !!(SCHEMES[schemeKey] && SCHEMES[schemeKey].passphrase); }
+  // Can this passphrase key these grids? (Unassigned code points and lone
+  // surrogates are refused rather than normalised differently later.)
+  function passphraseUsable(pass) { const gp = gisPass(); return !!gp && gp.passUsable(pass); }
+  function keyed(opt, s) { return !!(opt && opt.pass && s.passphrase); }
+
+  function encode(schemeKey, lat, lon, iterations, opt) {
     const s = SCHEMES[schemeKey];
     if (!s || lat === undefined) return '';
-    try { return s.encode(lat, lon, iterations) || ''; }
+    let code;
+    try { code = s.encode(lat, lon, iterations) || ''; }
     catch (e) { console.warn('[gis-grids] encode failed:', schemeKey, e); return ''; }
+    if (!code || !keyed(opt, s) || /—/.test(code)) return code;
+    const gp = gisPass();
+    if (!gp || typeof opt.shuffleFn !== 'function') return PASS_MISSING;
+    if (!gp.passUsable(opt.pass)) return PASS_UNUSABLE;
+    try { return gp.encode(schemeKey, code, opt.pass, opt.shuffleFn); }
+    catch (e) { console.warn('[gis-grids] keyed encode failed:', schemeKey, e); return PASS_UNUSABLE; }
   }
 
-  function decode(schemeKey, str) {
+  function decode(schemeKey, str, opt) {
     const s = SCHEMES[schemeKey];
     if (!s || !str) return null;
     try {
+      if (keyed(opt, s)) {
+        const gp = gisPass();
+        if (!gp || typeof opt.shuffleFn !== 'function' || !gp.passUsable(opt.pass)) return null;
+        str = gp.decode(schemeKey, String(str).trim(), opt.pass, opt.shuffleFn);
+      }
       const r = s.decode(str);
       if (r && isFinite(r[0]) && isFinite(r[1]) &&
           Math.abs(r[0]) <= 90 && Math.abs(r[1]) <= 180) return r;
@@ -802,7 +1047,7 @@ const GISGrids = (function () {
       return (m * 1e6).toFixed(1) + ' µm';
     };
     // H3's hexagons vary in size: quote the square with the mean cell's area.
-    return s.cellRing ? `${f(d.h)} × ${f(d.w)} (mean)` : `${f(d.h)} × ${f(d.w)}`;
+    return s.cellRing && !s.exactArea ? `${f(d.h)} × ${f(d.w)} (mean)` : `${f(d.h)} × ${f(d.w)}`;
   }
 
   /**
@@ -820,13 +1065,14 @@ const GISGrids = (function () {
     bng: 'OS National Grid. Letters name a 100 km square; figures refine 10× per pair — hierarchical, like a geosonify code in disguise. Datum shift here is Helmert (±~3 m vs OSTN15).',
     mga: 'GDA2020 / UTM for Australia. The stepper changes rounding.',
     h3: "Uber's hexagonal grid, built for grouping and joining data: each cell has six edge-sharing neighbours, and each resolution is 1/7 the area. A finer cell only approximately sits inside its parent, and areas vary by about 2:1 across the globe.",
+    rhealpix: "The OGC-registered rHEALPix grid (WGS84 ellipsoid, prime meridian 50° E): 6 cube faces N, O, P, Q, R, S, each square split into 9 again and again. Every cell has exactly the same area, and dropping digits gives the cell that contains the point.",
     localgrid: 'Automatically shows the national grid for wherever the pin is: NZTM in NZ, OS grid in Britain, MGA in Australia, UTM elsewhere.'
   };
 
   // Which schemes enumerate a finite, countable set of cells (so a
   // "1 of N locations" coverage figure is meaningful). Continuous
   // easting/northing schemes are just rounded coordinates — no count.
-  const ENUMERABLE = { pluscode: true, geohash: true, mgrs: true, bng: true, h3: true };
+  const ENUMERABLE = { pluscode: true, geohash: true, mgrs: true, bng: true, h3: true, rhealpix: true };
 
   function fmtMetricFull(m) {
     if (typeof CardRenderer !== 'undefined' && CardRenderer.formatLength) return CardRenderer.formatLength(m);
@@ -869,6 +1115,9 @@ const GISGrids = (function () {
     }
     if (schemeKey === 'geohash') {
       return Math.pow(2, iterations * 5);           // 5 bits per char
+    }
+    if (schemeKey === 'rhealpix') {
+      return 6 * Math.pow(9, iterations);           // 6 faces, ×9 per level
     }
     if (schemeKey === 'h3') {
       return 2 + 120 * Math.pow(7, iterations);     // 12 pentagons + hexagons
@@ -1010,7 +1259,9 @@ const GISGrids = (function () {
     for (let it = s.minIterations; it <= s.maxIterations; it++) {
       levels.push({
         label: s.iterLabel(it),
-        code: encode(schemeKey, coord.lat, coord.lon, it),
+        // The card's own privacy state: keyed codes under a passphrase (H3,
+        // rHEALPix), blanks where the card itself is redacted.
+        code: options.redact ? '████████' : encode(schemeKey, coord.lat, coord.lon, it, options.codeOpt),
         dims: precisionText(schemeKey, it, coord),
         here: it === currentIterations
       });
@@ -1070,13 +1321,14 @@ const GISGrids = (function () {
 
   return {
     SCHEMES, encode, decode, precisionText, cellCorners, showInfo, renderResolutionPopup, cardDefs, localScheme,
-    libraryFor, libraryReady, loadLibrary, onLibraryReady,
+    libraryFor, libraryReady, loadLibrary, onLibraryReady, passphraseCapable, passphraseUsable,
     // exposed for tests
     _tm: { NZTM, BNG_TM, utmTM, wgs84ToUTM },
     _datum: { wgs84ToOSGB36, osgb36ToWGS84 },
     _mgrs: { encode: mgrsEncode, decode: mgrsDecode },
     _olc: { encode: olcEncode, decode: olcDecode },
     _geohash: { encode: geohashEncode, decode: geohashDecode },
+    _rhealpix: { encode: rhpEncode, decode: rhpDecode, forward: rhpForward, inverse: rhpInverse, ring: rhpRing, square: rhpSquare, RA: RHP_RA },
     _bng: { encode: bngEncode, decode: bngDecode, letters: bngLettersFromEN }
   };
 })();
