@@ -18,6 +18,8 @@
 //               OSGB36 via Helmert — ±~3 m vs OSTN15, fine for
 //               everything short of survey work)
 //   mga       — Map Grid of Australia 2020 (UTM on GDA2020)
+//   h3        — Uber's H3 hexagonal grid, global; its own 15-digit
+//               hex index (h3-js 4.5.0, loaded on demand)
 //   localgrid — auto-selects the national grid for the current
 //               location (NZTM / BNG / MGA), falling back to UTM
 //
@@ -33,6 +35,7 @@
 //   pluscode  → code length steps (2,4,6,8,10,11,12,…)
 //   mgrs      → 100 km square … 1 m (digit pairs)
 //   geohash   → characters
+//   h3        → H3 resolution (1–15, ÷7 area per step)
 //   bng       → letters-only … 12-figure (100 km … 0.1 m)
 //   utm/nztm/mga/localgrid → rounding (10 km … 1 mm)
 // ============================================================
@@ -538,6 +541,67 @@ const GISGrids = (function () {
     };
   }
 
+  // ── H3 (Uber's hexagonal grid) ────────────────────────────
+  // The card shows H3's own index (the 15-hex-digit form every H3 tool
+  // reads, e.g. 8cda94b45a049ff) and takes one pasted. The math is h3-js
+  // 4.5.0, vendored and loaded only when an H3 card or an ?h3= link needs
+  // it, so first load is unchanged. Until it arrives, encode() returns a
+  // "— loading H3 —" placeholder and asks for a re-render when it lands.
+  //
+  // The stepper is H3's resolution (1–15; each step is 1/7 the area). H3
+  // children only approximately nest in their parent, so this is a plain
+  // GIS card (truncation, Match by prefix, obfuscation and passphrases
+  // stay off, as for every gis card); the stepper simply re-encodes.
+  // Mean hexagon areas per resolution, m² (h3-js getHexagonAreaAvg).
+  const H3_AREA_M2 = [4357450000000, 609788000000, 86801800000, 12393400000, 1770350000,
+    252904000, 36129100, 5161290, 737328, 105333, 15047.5, 2149.64, 307.092, 43.8703,
+    6.26718, 0.895312];
+  const H3_SRC = 'js/lib/vendor/h3-js-4.5.0.umd.js?v=20261203';
+  const LIBS = { h3: { src: H3_SRC, global: 'h3' } };
+  const libPromise = {};
+  const readyListeners = [];
+  const g = (typeof window !== 'undefined') ? window : (typeof globalThis !== 'undefined' ? globalThis : {});
+  function libraryFor(schemeKey) { return LIBS[schemeKey] || null; }
+  function libraryReady(schemeKey) { const L = LIBS[schemeKey]; return !L || !!g[L.global]; }
+  function loadLibrary(schemeKey) {
+    const L = LIBS[schemeKey];
+    if (!L || g[L.global]) return Promise.resolve();
+    if (libPromise[schemeKey]) return libPromise[schemeKey];
+    if (typeof LazyLoad === 'undefined') return Promise.reject(new Error('LazyLoad missing'));
+    libPromise[schemeKey] = LazyLoad.script(L.src, { global: L.global }).then(() => {
+      readyListeners.forEach(fn => { try { fn(schemeKey); } catch (e) {} });
+    }, e => { delete libPromise[schemeKey]; throw e; });
+    return libPromise[schemeKey];
+  }
+  // index.html registers a re-render here, so a card drawn before the library
+  // arrived fills itself in.
+  function onLibraryReady(fn) { if (typeof fn === 'function') readyListeners.push(fn); }
+  function H3() { return g.h3 || null; }
+  const H3_LOADING = '— loading H3 —';
+  function h3Encode(lat, lon, res) {
+    const h = H3();
+    if (!h) { loadLibrary('h3').catch(() => {}); return H3_LOADING; }
+    return h.latLngToCell(lat, lon, res);
+  }
+  function h3Decode(str) {
+    const h = H3();
+    const s = String(str).trim().toLowerCase();
+    if (!h || !/^[0-9a-f]{15,16}$/.test(s) || !h.isValidCell(s)) return null;
+    return h.cellToLatLng(s);
+  }
+  // The cell's true hexagon (or pentagon), closed, kept on one world copy.
+  function h3Ring(lat, lon, res) {
+    const h = H3();
+    if (!h) return null;
+    const ring = h.cellToBoundary(h.latLngToCell(lat, lon, res)).map(p => p.slice());
+    ring.push(ring[0].slice());
+    for (let i = 1; i < ring.length; i++) {
+      const d = ring[i][1] - ring[i - 1][1];
+      if (d > 180) ring[i][1] -= 360; else if (d < -180) ring[i][1] += 360;
+    }
+    return ring;
+  }
+
   const OLC_LENGTHS = [2, 4, 6, 8, 10, 11, 12, 13, 14, 15];
 
   const SCHEMES = {
@@ -643,6 +707,20 @@ const GISGrids = (function () {
       },
       cellMetres: it => { const r = enRes(it); return { w: r, h: r }; }
     },
+    h3: {
+      name: 'H3',
+      link: 'https://h3geo.org/',
+      defaultIterations: 12, minIterations: 1, maxIterations: 15,
+      iterLabel: i => `res ${i}`,
+      encode: (lat, lon, it) => h3Encode(lat, lon, Math.max(1, Math.min(15, it))),
+      decode: h3Decode,
+      // Square-equivalent size of the mean hexagon at this resolution.
+      cellMetres: it => { const s = Math.sqrt(H3_AREA_M2[Math.max(0, Math.min(15, it))]); return { w: s, h: s }; },
+      cellRing: (lat, lon, it) => h3Ring(lat, lon, Math.max(1, Math.min(15, it))),
+      // The level a pasted or linked index names, so the card shows it back unchanged.
+      levelOf: str => { const h = H3(), c = String(str).trim().toLowerCase();
+        if (!h || !h.isValidCell(c)) return null; const r = h.getResolution(c); return r >= 1 ? r : null; }
+    },
     localgrid: {
       name: 'Local Grid',
       link: 'https://en.wikipedia.org/wiki/Easting_and_northing',
@@ -698,6 +776,8 @@ const GISGrids = (function () {
     if (!s) return null;
     const code = encode(schemeKey, lat, lon, iterations);
     if (!code || /outside|—/.test(code)) return null;
+    // Schemes whose cells aren't lat/lon boxes (H3's hexagons) give their true ring.
+    if (s.cellRing) return s.cellRing(lat, lon, iterations);
     const center = decode(schemeKey, code);
     if (!center) return null;
     const dims = s.cellMetres(iterations, center[0], center[1]); // {w,h} metres
@@ -721,7 +801,8 @@ const GISGrids = (function () {
       if (m >= 0.001) return (m * 1000).toFixed(1) + ' mm';
       return (m * 1e6).toFixed(1) + ' µm';
     };
-    return `${f(d.h)} × ${f(d.w)}`;
+    // H3's hexagons vary in size: quote the square with the mean cell's area.
+    return s.cellRing ? `${f(d.h)} × ${f(d.w)} (mean)` : `${f(d.h)} × ${f(d.w)}`;
   }
 
   /**
@@ -738,13 +819,14 @@ const GISGrids = (function () {
     nztm: 'EPSG:2193 — the standard NZ projection (Topo50 maps, LINZ data). The stepper changes rounding.',
     bng: 'OS National Grid. Letters name a 100 km square; figures refine 10× per pair — hierarchical, like a geosonify code in disguise. Datum shift here is Helmert (±~3 m vs OSTN15).',
     mga: 'GDA2020 / UTM for Australia. The stepper changes rounding.',
+    h3: "Uber's hexagonal grid, built for grouping and joining data: each cell has six edge-sharing neighbours, and each resolution is 1/7 the area. A finer cell only approximately sits inside its parent, and areas vary by about 2:1 across the globe.",
     localgrid: 'Automatically shows the national grid for wherever the pin is: NZTM in NZ, OS grid in Britain, MGA in Australia, UTM elsewhere.'
   };
 
   // Which schemes enumerate a finite, countable set of cells (so a
   // "1 of N locations" coverage figure is meaningful). Continuous
   // easting/northing schemes are just rounded coordinates — no count.
-  const ENUMERABLE = { pluscode: true, geohash: true, mgrs: true, bng: true };
+  const ENUMERABLE = { pluscode: true, geohash: true, mgrs: true, bng: true, h3: true };
 
   function fmtMetricFull(m) {
     if (typeof CardRenderer !== 'undefined' && CardRenderer.formatLength) return CardRenderer.formatLength(m);
@@ -787,6 +869,9 @@ const GISGrids = (function () {
     }
     if (schemeKey === 'geohash') {
       return Math.pow(2, iterations * 5);           // 5 bits per char
+    }
+    if (schemeKey === 'h3') {
+      return 2 + 120 * Math.pow(7, iterations);     // 12 pentagons + hexagons
     }
     return null;
   }
@@ -837,7 +922,7 @@ const GISGrids = (function () {
     if (d.corners) {
       detailRows.push(`
         <div style="margin-bottom:12px;">
-          <div style="font-size:12px;color:#888;margin-bottom:4px;">Cell corners (NW→NE→SE→SW)</div>
+          <div style="font-size:12px;color:#888;margin-bottom:4px;">${d.corners.length === 4 ? 'Cell corners (NW→NE→SE→SW)' : 'Cell corners (' + d.corners.length + ', in order round the cell)'}</div>
           <div style="font-family:'SF Mono',Menlo,monospace;font-size:12px;line-height:1.5;background:#2c2c2e;padding:9px;border-radius:8px;">
             ${d.corners.map(c => `${c[0].toFixed(6)}, ${c[1].toFixed(6)}`).join('<br>')}
           </div>
@@ -943,9 +1028,9 @@ const GISGrids = (function () {
       const dLat = (cLat - coord.lat) * 111319.9;
       const dLon = (cLon - coord.lon) * 111319.9 * Math.cos(coord.lat * D2R);
       const errorM = Math.sqrt(dLat * dLat + dLon * dLon);
-      // corners ring is NW,NE,SE,SW,NW — drop the closing point for display
+      // corners ring is closed (NW,NE,SE,SW,NW, or a hexagon's six) — drop the closing point
       detail = {
-        corners: corners.slice(0, 4),
+        corners: corners.slice(0, -1),
         widthM: dims.w, heightM: dims.h,
         centroid: [cLat, cLon],
         errorM,
@@ -985,6 +1070,7 @@ const GISGrids = (function () {
 
   return {
     SCHEMES, encode, decode, precisionText, cellCorners, showInfo, renderResolutionPopup, cardDefs, localScheme,
+    libraryFor, libraryReady, loadLibrary, onLibraryReady,
     // exposed for tests
     _tm: { NZTM, BNG_TM, utmTM, wgs84ToUTM },
     _datum: { wgs84ToOSGB36, osgb36ToWGS84 },

@@ -1660,7 +1660,7 @@
     if (gridConfig && gridConfig.gis && typeof GISGrids !== 'undefined') {
       const corners = GISGrids.cellCorners(gridConfig.gis, lat, lon, iterations);
       if (corners) {
-        const ring = corners.slice(0, 4); // drop the repeated closing point for L.polygon
+        const ring = corners.slice(0, -1); // drop the repeated closing point for L.polygon (4 corners, or H3's 6)
         const layer = L.polygon(ring, {
           color: '#ff4444',
           fillColor: '#ff4444',

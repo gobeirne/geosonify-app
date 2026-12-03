@@ -570,7 +570,7 @@
   function registerGISCards() {
     if (typeof GISGrids === 'undefined') return;
     const defs = GISGrids.cardDefs();
-    const order = ['pluscode', 'mgrs', 'geohash', 'utm', 'nztm', 'bng', 'mga', 'localgrid'];
+    const order = ['pluscode', 'mgrs', 'geohash', 'h3', 'utm', 'nztm', 'bng', 'mga', 'localgrid'];
     for (const key of order) {
       if (!defs[key]) continue;
       CARD_GRIDS[key] = defs[key];
@@ -2111,7 +2111,7 @@
     hpbip39chinesesimplified: 4, hpbip39chinesetraditional: 4,
     hpbip39german: 4,
     // GIS — each standard's ~1–2 m level
-    pluscode: 6, mgrs: 6, geohash: 9, utm: 5, nztm: 5, bng: 6, mga: 5, localgrid: 5
+    pluscode: 6, mgrs: 6, geohash: 9, h3: 15, utm: 5, nztm: 5, bng: 6, mga: 5, localgrid: 5
   };
 
   // A card is ADJUSTABLE if it has a max and is not fixed. ChromaCoord

@@ -41,7 +41,7 @@ const PAGE_KEY = '/index.html';
 // CDNs the app loads libraries from (pinned versions only are kept).
 const CDN_HOSTS = ['unpkg.com', 'cdn.jsdelivr.net', 'cdnjs.cloudflare.com'];
 // Loaded at run time by other scripts, so not named in index.html: the sound
-// engine's library, the barcode libraries and the sky's ephemerides. Kept so
+// engine's library, the barcode libraries, the sky's ephemerides and H3. Kept so
 // sounds, barcodes and planet positions work offline too. A version changed in
 // the code is simply fetched and kept on first use.
 const EXTRA = [
@@ -49,7 +49,8 @@ const EXTRA = [
   'https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js',
   'https://cdn.jsdelivr.net/npm/bwip-js@4.3.0/dist/bwip-js-min.js',
   'https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js',
-  'js/lib/vendor/astronomy-engine-2.1.19.browser.min.js'
+  'js/lib/vendor/astronomy-engine-2.1.19.browser.min.js',
+  'js/lib/vendor/h3-js-4.5.0.umd.js?v=20261203'
 ];
 
 const scopePath = new URL(self.registration.scope).pathname;          // e.g. '/'
