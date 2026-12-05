@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Geosonify: can this browser load press pictures for the sky?</title>
+<!--
+  tools/sky-picture-cors-test.html (5 Dec 2026), for the roadmap's "show one
+  picture by itself" step. Open it on the phone from geosonify.org/tools/...
+  so the test runs from Geosonify's own address.
+
+  For each candidate source it asks: can a page on another site read the
+  picture's bytes (CORS)? Does the file carry AVM position tags? Then
+  "Place it" asks the pinned Aladin Lite (3.9.0-beta, as the app uses) to put
+  the first readable AVM picture on the sky over DSS2. The URL patterns are
+  guesses from each observatory's site; a 404 means the guess was wrong, not
+  that the source cannot work.
+-->
+<style>
+  body { font: 15px/1.4 -apple-system, system-ui, sans-serif; margin: 12px; color: #111; }
+  h1 { font-size: 18px; }
+  table { border-collapse: collapse; width: 100%; font-size: 13px; }
+  td, th { border-bottom: 1px solid #ddd; padding: 6px 4px; text-align: left; vertical-align: top; word-break: break-all; }
+  .ok { color: #166534; font-weight: 600; } .bad { color: #b91c1c; font-weight: 600; } .wait { color: #92400e; }
+  button { font-size: 15px; padding: 8px 14px; border-radius: 10px; border: 1px solid #999; background: #f4f4f5; margin: 8px 8px 8px 0; }
+  #sky { width: 100%; height: 360px; margin-top: 8px; display: none; }
+  #log { font-size: 12px; color: #555; white-space: pre-wrap; }
+</style>
+</head>
+<body>
+<h1>Can this browser load press pictures for the sky?</h1>
+<p>Each row tries to read one picture from another site. "Readable" means the site allows it (CORS); "AVM" means the file says where it goes on the sky. Tap <b>Run</b>, then <b>Place it</b>. Send Claude a screenshot of the table.</p>
+<button id="run">Run</button><button id="place" disabled>Place it</button>
+<table><thead><tr><th>Source</th><th>Readable</th><th>AVM</th></tr></thead><tbody id="rows"></tbody></table>
+<div id="sky"></div>
+<p id="log"></p>
+<script>
+  var CANDIDATES = [
+    ['ESA/Hubble large JPEG', 'https://cdn.esahubble.org/archives/images/large/heic1501a.jpg'],
+    ['ESA/Hubble screen JPEG', 'https://cdn.esahubble.org/archives/images/screen/heic1501a.jpg'],
+    ['ESA/Webb large JPEG', 'https://cdn.esawebb.org/archives/images/large/weic2216b.jpg'],
+    ['ESO large JPEG', 'https://cdn.eso.org/images/large/eso0142a.jpg'],
+    ['AstroPix copy (1024 px)', 'https://www.astropix.org/archive/esahubble/heic1501a/esahubble_heic1501a_1024.jpg'],
+    ['IPAC image server (1024 px)', 'https://images.ipac.caltech.edu/esahubble/heic1501a/esahubble_heic1501a_1024.jpg'],
+    ['WWT thumbnail', 'https://data1.wwtassets.org/packages/2022/10_jwst/weic2216b/thumb.jpg'],
+    ['WWT tile (Webb Pillars, level 0)', 'https://data1.wwtassets.org/packages/2022/10_jwst/weic2216b/0/0/0_0.png'],
+    ['CDS Hubble layer properties', 'https://alasky.cds.unistra.fr/HST-outreach/CDS_P_HST_EPO/properties'],
+    ['CDS Webb layer properties', 'https://alasky.cds.unistra.fr/JWST-outreach/CDS_P_JWST_EPO/properties'],
+    ['CDS ESO layer properties', 'https://alasky.cds.unistra.fr/ESO-outreach/CDS_P_ESO_EPO/properties']
+  ];
+  var rows = document.getElementById('rows'), log = document.getElementById('log');
+  var firstAvm = null;
+  function cell(t, c) { var td = document.createElement('td'); td.textContent = t; if (c) td.className = c; return td; }
+  function test(i) {
+    var c = CANDIDATES[i];
+    var tr = document.createElement('tr');
+    var a = document.createElement('td'); a.innerHTML = '<b></b><br><small></small>';
+    a.querySelector('b').textContent = c[0]; a.querySelector('small').textContent = c[1];
+    var r = cell('…', 'wait'), v = cell('', '');
+    tr.appendChild(a); tr.appendChild(r); tr.appendChild(v); rows.appendChild(tr);
+    var t0 = Date.now();
+    return fetch(c[1], { mode: 'cors' }).then(function (res) {
+      if (!res.ok) { r.textContent = 'HTTP ' + res.status; r.className = 'bad'; return; }
+      return res.arrayBuffer().then(function (buf) {
+        r.textContent = 'yes, ' + Math.round(buf.byteLength / 1024) + ' KB in ' + (Date.now() - t0) + ' ms'; r.className = 'ok';
+        var head = new TextDecoder('latin1').decode(new Uint8Array(buf.slice(0, Math.min(buf.byteLength, 400000))));
+        if (/properties$/.test(c[1])) {
+          var m = /hips_release_date\s*=\s*(\S+)/.exec(head);
+          v.textContent = m ? 'built ' + m[1] : 'no date'; v.className = m ? 'ok' : '';
+          return;
+        }
+        var avm = /avm:Spatial\.ReferenceValue|Spatial\.ReferenceValue/.test(head);
+        v.textContent = avm ? 'yes' : 'no'; v.className = avm ? 'ok' : 'bad';
+        if (avm && !firstAvm && /\.jpe?g$/i.test(c[1])) { firstAvm = c; document.getElementById('place').disabled = false; }
+      });
+    }).catch(function (e) { r.textContent = 'blocked (' + (e && e.message || e) + ')'; r.className = 'bad'; });
+  }
+  document.getElementById('run').onclick = function () {
+    rows.innerHTML = ''; firstAvm = null; document.getElementById('place').disabled = true;
+    log.textContent = 'Page: ' + location.origin + '\n' + navigator.userAgent;
+    CANDIDATES.reduce(function (p, c, i) { return p.then(function () { return test(i); }); }, Promise.resolve());
+  };
+  document.getElementById('place').onclick = function () {
+    if (!firstAvm) return;
+    var box = document.getElementById('sky'); box.style.display = 'block';
+    log.textContent += '\nLoading Aladin Lite 3.9.0-beta and placing: ' + firstAvm[0];
+    var s = document.createElement('script');
+    s.src = 'https://unpkg.com/aladin-lite@3.9.0-beta/dist/aladin.js';
+    s.onload = function () {
+      A.init.then(function () {
+        var al = A.aladin('#sky', { survey: 'P/DSS2/color', fov: 0.5, showReticle: false });
+        al.setOverlayImageLayer(A.image(firstAvm[1], {
+          name: 'test',
+          successCallback: function (ra, dec, fov) {
+            al.gotoRaDec(ra, dec); al.setFoV(fov * 1.3);
+            log.textContent += '\nPlaced at RA ' + ra.toFixed(4) + '°, Dec ' + dec.toFixed(4) + '°, field ' + (fov * 60).toFixed(1) + '′.';
+          },
+          errorCallback: function (e) { log.textContent += '\nAladin could not place it: ' + (e && e.message || e); }
+        }));
+      });
+    };
+    s.onerror = function () { log.textContent += '\nAladin Lite did not load.'; };
+    document.head.appendChild(s);
+  };
+</script>
+</body>
+</html>

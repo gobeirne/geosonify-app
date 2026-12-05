@@ -28,6 +28,14 @@
   Earth with the same animation as the Earth button, with the chosen imagery
   already loading underneath, so the ground arrives in it.
 
+  v1.27 (5 Dec 2026): PICTURES HERE. Under the "Sky, here" list, a button
+  lists the press pictures in the current sky view (GeosonifySkyPictures,
+  loaded on first tap): which observatory's picture each patch probably is,
+  its credit, year and page, and a Centre button. The Webb, Hubble and ESO
+  imagery are single layers built by CDS, so the list is how a viewer finds
+  out what a patch is; pictures from observatories without a layer here are
+  listed separately. The layer's build date is read from its properties file.
+
   v1.26 (3 Dec 2026): LINZ BASEMAPS LAYERS. Every call that loads the imagery
   catalogue now says what it is for (the map's centre, or the imagery URL a
   link opens on), so in New Zealand the catalogue also brings in the LINZ
@@ -179,7 +187,7 @@
 (function(global) {
   'use strict';
 
-  const __FAQ_UI_VER__ = 'v1.26';
+  const __FAQ_UI_VER__ = 'v1.27';
   try { console.log('[geosonify] faq-ui ' + __FAQ_UI_VER__ + ' loaded'); } catch(e) {}
 
   const SUBTAB_KEY = 'geosonify_faq_subtab';
@@ -453,6 +461,27 @@
   }
   .basemap-sky-about { margin: 6px 0 0; font-size: 12px; line-height: 1.4; color: var(--ios-secondary, #3C3C43); }
   .basemap-sky-about:empty { display: none; }
+  /* v1.27: Pictures here */
+  .basemap-sky-pics { margin: 8px 0 0; }
+  .basemap-sky-pics-btn {
+    padding: 7px 12px; border-radius: 10px; font-size: 13.5px; cursor: pointer;
+    border: 1.5px solid var(--ios-separator, #C6C6C8);
+    background: var(--ios-card, #fff); color: var(--ios-text, #000);
+  }
+  .basemap-sky-pics-out { font-size: 12.5px; line-height: 1.4; color: var(--ios-secondary, #3C3C43); }
+  .basemap-sky-pics-out:empty { display: none; }
+  .basemap-sky-pics-out p { margin: 8px 0 4px; }
+  .basemap-sky-pics-out h4 { margin: 10px 0 2px; font-size: 13px; color: var(--ios-text, #000); }
+  .sky-pic-list { list-style: none; margin: 0; padding: 0; }
+  .sky-pic { display: flex; gap: 8px; align-items: flex-start; padding: 6px 0; border-top: 0.5px solid var(--ios-separator, #C6C6C8); }
+  .sky-pic img { width: 48px; height: 48px; object-fit: cover; border-radius: 6px; flex: 0 0 48px; background: #0b0f19; }
+  .sky-pic .sky-pic-body { flex: 1 1 auto; min-width: 0; }
+  .sky-pic a { font-weight: 600; color: var(--kereru-teal, #325756); text-decoration: none; word-break: break-word; }
+  .sky-pic .sky-pic-meta { display: block; font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; }
+  .sky-pic .sky-pic-tag { display: inline-block; margin-left: 4px; padding: 0 5px; border-radius: 6px; font-size: 10.5px; background: rgba(251,191,36,0.2); }
+  .sky-pic button { flex: 0 0 auto; padding: 4px 8px; font-size: 12px; border-radius: 8px; cursor: pointer;
+    border: 1px solid var(--ios-separator, #C6C6C8); background: var(--ios-card, #fff); color: var(--ios-text, #000); }
+  @media (prefers-color-scheme: dark) { .sky-pic a { color: #7dd3c0; } }
   .basemap-forget {
     padding: 9px 12px; border-radius: 10px; font-size: 14px; cursor: pointer;
     border: 1.5px solid var(--ios-separator, #C6C6C8);
@@ -632,6 +661,10 @@
       <select id="basemapSkySelect"><option value="best">Best</option></select>
     </div>
     <p class="basemap-sky-about" id="basemapSkyAbout"></p>
+    <div class="basemap-sky-pics" id="basemapSkyPics" style="display:none;">
+      <button type="button" class="basemap-sky-pics-btn" id="basemapSkyPicsBtn">🖼 Pictures here</button>
+      <div class="basemap-sky-pics-out" id="basemapSkyPicsOut"></div>
+    </div>
     <p class="basemap-warn" id="basemapWarn"></p>`;
   }
 
@@ -1346,7 +1379,104 @@
       try { global.dispatchEvent(new CustomEvent('geosonify:skyimagery', { detail: { mode: sel.value } })); } catch (e) {}
       _syncSkyRow();
     });
+    const picsBtn = scope.querySelector('#basemapSkyPicsBtn');
+    if (picsBtn) picsBtn.addEventListener('click', _showSkyPictures);
     _hookSkyView();
+  }
+
+  // ── v1.27: Pictures here ─────────────────────────────────────────────────
+  const SKY_PICS_SRC = 'js/lib/geosonify-sky-pictures.js?v=20261205';
+  const SKY_LAYER_FROM = { jwst: 'ESA/Webb', hst: 'ESA/Hubble', eso: 'ESO' };
+  let _skyPicsP = null;
+  function _skyPicturesLib() {
+    if (global.GeosonifySkyPictures) return Promise.resolve(global.GeosonifySkyPictures);
+    if (_skyPicsP) return _skyPicsP;
+    _skyPicsP = new Promise((resolve, reject) => {
+      const sc = document.createElement('script');
+      sc.src = SKY_PICS_SRC;
+      sc.onload = () => global.GeosonifySkyPictures ? resolve(global.GeosonifySkyPictures) : reject(new Error('not loaded'));
+      sc.onerror = () => { _skyPicsP = null; reject(new Error('could not load')); };
+      document.head.appendChild(sc);
+    });
+    return _skyPicsP;
+  }
+  function _skySize(deg) {
+    if (deg >= 1) return deg.toFixed(deg >= 10 ? 0 : 1) + '\u00b0';
+    const m = deg * 60;
+    if (m >= 1) return m.toFixed(m >= 10 ? 0 : 1) + '\u2032';
+    return Math.round(m * 60) + '\u2033';
+  }
+  function _skyPicItem(p, i, layerYear) {
+    const newer = layerYear && p.year && p.year > layerYear;
+    const credit = p.credit.length > 90 ? p.credit.slice(0, 88) + '\u2026' : p.credit;
+    return '<li class="sky-pic">' +
+      (p.thumb ? '<img src="' + _esc(p.thumb) + '" alt="" loading="lazy" onerror="this.remove()">' : '') +
+      '<div class="sky-pic-body">' +
+        (p.page ? '<a href="' + _esc(p.page) + '" target="_blank" rel="noopener">' + _esc(p.name || 'Untitled') + '</a>'
+                : '<strong>' + _esc(p.name || 'Untitled') + '</strong>') +
+        '<span class="sky-pic-meta" title="' + _esc(p.credit) + '">' + _esc(credit) +
+          (p.year ? ' \u00b7 <span title="Year from the picture\u2019s ID">' + p.year + '</span>' : '') +
+          ' \u00b7 up to ' + _skySize(p.sizeDeg) +
+          (newer ? '<span class="sky-pic-tag" title="Released after the layer was built">newer than the layer</span>' : '') +
+        '</span>' +
+      '</div>' +
+      '<button type="button" data-skypic="' + i + '" title="Centre the view on this picture">Centre</button>' +
+    '</li>';
+  }
+  // The sky view's own "Pictures here" button: open the Map imagery card on
+  // the home tab and fill the list there.
+  if (global.addEventListener) global.addEventListener('geosonify:skypictures', () => {
+    try { if (typeof global.switchToTab === 'function') global.switchToTab('home'); } catch (e) {}
+    const mount = document.getElementById(IMAGERY_MOUNT_ID);
+    const card = mount && mount.closest ? mount.closest('.collapsible-card') : null;
+    if (card) card.classList.remove('is-collapsed');
+    _syncSkyRow();
+    _showSkyPictures();
+    const pics = document.getElementById('basemapSkyPics');
+    if (pics && pics.scrollIntoView) setTimeout(() => pics.scrollIntoView({ behavior: 'smooth', block: 'start' }), 60);
+  });
+
+  function _showSkyPictures() {
+    const V = _skyView();
+    const out = document.getElementById('basemapSkyPicsOut');
+    const btn = document.getElementById('basemapSkyPicsBtn');
+    if (!V || !out) return;
+    out.textContent = 'Looking up the pictures here\u2026';
+    _skyPicturesLib().then(P => P.load().then(cat => {
+      const c = V.getCentre(), fov = V.getFovDeg() || 1;
+      const list = P.here(cat, c[0], c[1], fov, 40);
+      const st = V.getImagery() || {};
+      const shown = (st.sources || []).filter(s => s.showing && SKY_LAYER_FROM[s.key])[0] || null;
+      const mine = shown ? list.filter(p => p.family === shown.key) : [];
+      const others = shown ? list.filter(p => p.family !== shown.key) : list;
+      const render = layerDate => {
+        const layerYear = layerDate ? +layerDate.slice(0, 4) : 0;
+        let h = '';
+        if (shown) {
+          h += '<p>The ' + _esc(shown.label) + ' picture layer is built by CDS (Strasbourg) from ' +
+               SKY_LAYER_FROM[shown.key] + '\u2019s press pictures, averaged where they overlap' +
+               (layerDate ? ', and was last built on ' + _esc(layerDate) : '') +
+               '. It cannot switch single pictures on or off. ' +
+               (mine.length ? 'Its pictures at this spot are most likely these:' : 'None of its pictures in this list is at this spot.') + '</p>';
+          if (mine.length) h += '<ul class="sky-pic-list">' + mine.map(p => _skyPicItem(p, list.indexOf(p), layerYear)).join('') + '</ul>';
+          if (others.length) h += '<h4>Other pictures of this spot</h4><p>Not shown on this map: open them on their pages.</p>';
+        } else {
+          h += '<p>' + (list.length ? 'Press pictures of this spot (none is shown on this map; open them on their pages):'
+                                     : 'No press picture in the list is at this spot. Zoom in on an object and try again.') + '</p>';
+        }
+        if (others.length) h += '<ul class="sky-pic-list">' + others.map(p => _skyPicItem(p, list.indexOf(p), 0)).join('') + '</ul>';
+        h += '<p style="font-size:11px;">From the AAS WorldWide Telescope catalogue (MIT licence; ' +
+             cat.p.length.toLocaleString() + ' pictures). Sizes and footprints are approximate, and a layer may hold pictures this list lacks. The list is for the view when you tapped.</p>';
+        out.innerHTML = h;
+        out.querySelectorAll('button[data-skypic]').forEach(b => b.addEventListener('click', () => {
+          const p = list[+b.getAttribute('data-skypic')];
+          if (p && V.goTo) V.goTo(p.ra, p.dec, { fovDeg: Math.max(p.sizeDeg * 1.1, 0.002) });
+        }));
+        if (btn) btn.textContent = '\u21bb Pictures here';
+      };
+      render(null);
+      if (shown) P.layerDate(shown.key).then(d => { if (d) render(d); });
+    })).catch(e => { out.textContent = 'The picture list could not be loaded (' + (e && e.message || e) + ').'; });
   }
 
   function _syncSkyRow() {
@@ -1358,6 +1488,15 @@
     const V = _skyView();
     const show = !!V && skyIsOpen();
     row.style.display = show ? 'flex' : 'none';
+    const pics = document.getElementById('basemapSkyPics');
+    if (pics) {
+      pics.style.display = show ? '' : 'none';
+      if (!show) {
+        const o = document.getElementById('basemapSkyPicsOut'), b = document.getElementById('basemapSkyPicsBtn');
+        if (o) o.innerHTML = '';
+        if (b) b.textContent = '\ud83d\uddbc Pictures here';
+      }
+    }
     if (!show) { if (about) about.textContent = ''; return; }
     const st = V.getImagery();
     // Before the photographic renderer is attached there is nothing to list

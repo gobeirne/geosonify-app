@@ -1,6 +1,11 @@
 /*
   geosonify-sky-view.js  v0.13  — the in-app sky view
 
+  v0.17 (2026-12-05): PICTURES HERE. A small "🖼 Pictures here" button in the
+  footer, there from the first draw (so the canvas never shifts), asks the app
+  which press pictures are in view: it fires 'geosonify:skypictures' on
+  window, and faq-ui v1.27 opens the Map imagery card on the list.
+
   v0.14 (2026-11-29): A VIEW FRAMED ON A MOC STAYS FRAMED. setMoc(…, {frame})
   now counts as framing on a shape, so Aladin's arrival no longer re-matches
   the zoom to the Earth map's cell (which zoomed far in or far out).
@@ -539,10 +544,18 @@
     hearBtn.addEventListener('click', function (ev) { ev.stopPropagation(); hearCell(); });
     var mocTxt = el('span', mono + ' color:#94a3b8;');
     var sizeTxt = el('span', 'font-size:11.5px; color:#94a3b8;');
+    var picsBtn = el('button', 'font-size:12px; line-height:16px; height:18px; padding:0 7px; border-radius:6px; ' +
+                     'border:1px solid #334155; background:#111827; color:#e5e7eb; cursor:pointer; vertical-align:baseline;');
+    picsBtn.type = 'button'; picsBtn.textContent = '\ud83d\uddbc Pictures here';
+    picsBtn.title = 'Which press pictures are in this view, whose they are, and where to see them';
+    picsBtn.addEventListener('click', function (ev) {
+      ev.stopPropagation();
+      try { global.dispatchEvent(new CustomEvent('geosonify:skypictures')); } catch (e) {}
+    });
     var legTxt = el('span', 'font-size:11.5px; color:#94a3b8; flex-basis:100%;');
     var cardTxt = el('span', 'font-size:11.5px; color:' + CARD_ACCENT + '; flex-basis:100%;');
     var provTxt = el('span', 'font-size:11.5px; flex-basis:100%;');
-    [posTxt, quadTxt, hearBtn, mocTxt, sizeTxt, legTxt, cardTxt, provTxt].forEach(function (n) { foot.appendChild(n); });
+    [posTxt, quadTxt, hearBtn, mocTxt, sizeTxt, picsBtn, legTxt, cardTxt, provTxt].forEach(function (n) { foot.appendChild(n); });
     host.appendChild(foot);
 
     if (!host.parentNode) document.body.appendChild(host);
