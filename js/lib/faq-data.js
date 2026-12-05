@@ -187,6 +187,14 @@
 </table>
 <p>When a link brings imagery from somewhere other than the built-in choices, Geosonify names the source as it opens. Loading imagery means your browser asks that server for it, as it would for any picture on a web page.</p>
 <p>A note on imagery rights: the built-in aerial (including its dated editions) and topographic layers come from Esri's public basemap services, free for this kind of use with attribution shown on the map. Anything you paste carries its own provider's terms - worth a glance if you're publishing widely.</p>
+
+<h4>A picture lined up on the map</h4>
+<p>A single picture - a scanned plan, an old map, a drone photo - can sit on the map where it belongs, rotated and stretched to fit, with a slider to fade it against the map beneath. The picture stays where it is on the web; the link carries only its address and where three of its corners go:</p>
+<ul>
+  <li><code>pic=</code> - the picture: <code>commons:</code> and a Wikimedia Commons file name, or any <code>https://</code> address.</li>
+  <li><code>picfit=</code> - where its top-left, top-right and bottom-left corners go, as three nine-character Base64 grid codes joined by <code>~</code> (each about 0.2 m). Three corners fix the position, size, rotation and any skew.</li>
+</ul>
+<p>To line up a picture someone has already placed, load or paste a KML file holding a <strong>GroundOverlay</strong> (the format Google Earth uses, and Wikimedia Commons' overlay tools) on the Import tab: the picture goes on the map and into the link. The bar over the map names the picture and links to its page; <strong>KML</strong> on the bar writes the alignment back out as a GroundOverlay, and <strong>✕</strong> takes the picture off. Because the picture is drawn as an ordinary image, any picture a web page could show will work, and its server sees who opens the link, as it would for any picture on a web page. See <em>Pictures lined up on the map</em> in the Examples.</p>
 </div>
 </details>`
           },
@@ -1330,6 +1338,13 @@ AES URL encryption → standard authenticated encryption, recommended for sensit
           { label: "Ghent: today | Ferraris map 1771–1778", href: "?r=51.05430,3.71740&basemap=https%3A%2F%2Fgeo.api.vlaanderen.be%2Fhistcart%2Fwms%3Flayers%3Dferraris&cmp=aerial&swipe=v50&zoom=16", code: "cmp=aerial" },
           { label: "St Paul's, London: today | OS five-foot plan 1893–1896", href: "?r=51.51381,-0.09841&basemap=https%3A%2F%2Fapi.maptiler.com%2Ftiles%2Fuk-oslondon1k1893%2F%7Bz%7D%2F%7Bx%7D%2F%7By%7D.jpg&cmp=aerial&swipe=v50&zoom=17", code: "cmp=aerial" },
           { label: "Christchurch: today | Black Maps 1848–c.1870", href: "?r=-43.53100,172.63710&basemap=https%3A%2F%2Fgis.ecan.govt.nz%2Farcgis%2Frest%2Fservices%2FPublic%2FBlackMaps_Originals%2FMapServer&cmp=aerial&swipe=v50&zoom=16", code: "cmp=aerial" },
+        ]
+      },
+      {
+        category: 'Pictures lined up on the map',
+        intro: "A picture from anywhere on the web, placed, rotated and stretched to fit, all from the link itself.",
+        items: [
+          { label: "Christchurch: the 1906 Exhibition plan over Hagley Park", href: "?r=-43.52661,172.62652&basemap=aerial&zoom=16&pic=commons:NewZealandInternationalExhibitionBuildings_Plan.jpg&picfit=v-d0gVCp7~v-d0YVZH4~v-d0hQCe7", code: "pic=commons" },
         ]
       },
       {

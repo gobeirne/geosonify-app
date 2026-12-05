@@ -606,7 +606,7 @@ window.GeosonifyGeoHack = (function () {
           
           <!-- Paste panel (WP2.4): GeoJSON or WKT text -->
           <div id="importPanel_paste" style="display:none;">
-            <textarea id="pasteShapeText" rows="5" placeholder="Paste GeoJSON or WKT, e.g. POLYGON ((172.60 -43.50, 172.70 -43.50, 172.70 -43.55, 172.60 -43.50))" spellcheck="false" autocapitalize="off" style="width:100%; box-sizing:border-box; padding:6px 8px; border:1px solid #ccc; border-radius:4px; font:12px/1.4 ui-monospace,Menlo,monospace; margin-bottom:6px;"></textarea>
+            <textarea id="pasteShapeText" rows="5" placeholder="Paste GeoJSON, WKT or KML (a GroundOverlay puts its picture on the map), e.g. POLYGON ((172.60 -43.50, 172.70 -43.50, 172.70 -43.55, 172.60 -43.50))" spellcheck="false" autocapitalize="off" style="width:100%; box-sizing:border-box; padding:6px 8px; border:1px solid #ccc; border-radius:4px; font:12px/1.4 ui-monospace,Menlo,monospace; margin-bottom:6px;"></textarea>
             <div style="display:flex; gap:8px; align-items:center; margin-bottom:8px;">
               <button id="pasteShapeLoad" class="btn btn-secondary" style="padding:6px 12px; font-size:13px;">Load</button>
               <span style="font-size:12px; color:#888;">GeoJSON or WKT (longitude latitude, WGS84)</span>
@@ -1293,7 +1293,7 @@ window.GeosonifyGeoHack = (function () {
 -->
 <script>
 (function () {
-  var PACK = ["js/lib/geosonify-sky-panel.js?v=20260730", "js/lib/geosonify-sky-renderer.js?v=20260731", "js/lib/geosonify-sky-shapes.js?v=20260731", "js/lib/geosonify-sky-aladin.js?v=20261115f", "js/lib/geosonify-sky-zoom.js?v=20260801", "js/lib/geosonify-sky-view.js?v=20261205", "js/lib/geosonify-sky-lookup.js?v=20261115a", "js/lib/geosonify-sky-track.js?v=20260801"];
+  var PACK = ["js/lib/geosonify-sky-panel.js?v=20260730", "js/lib/geosonify-sky-renderer.js?v=20260731", "js/lib/geosonify-sky-shapes.js?v=20260731", "js/lib/geosonify-sky-aladin.js?v=20261206", "js/lib/geosonify-sky-zoom.js?v=20260801", "js/lib/geosonify-sky-view.js?v=20261206", "js/lib/geosonify-sky-lookup.js?v=20261115a", "js/lib/geosonify-sky-track.js?v=20260801"];
   var real = null, loading = null, queue = [];
   function load() {
     if (loading) return loading;
@@ -1378,6 +1378,14 @@ window.GeosonifyGeoHack = (function () {
     setMoc: active('setMoc', null),
     setCompare: active('setCompare', false),
     getCompare: answer('getCompare', null),
+    // One press picture (skypic=, 6 Dec 2026): checked here so a bad value is
+    // refused at once; a good one loads the sky like setCompare.
+    setPicture: function (v) {
+      if (real) return fwd('setPicture', arguments);
+      if (v && !(typeof v === 'object' || /^(esahubble|esawebb|eso):[a-z0-9_-]{2,40}$/i.test(String(v).trim()))) return false;
+      queue.push({ name: 'setPicture', args: [].slice.call(arguments) }); load(); return true;
+    },
+    getPicture: answer('getPicture', null),
     hasMoc: answer('hasMoc', false),
     frameOn: active('frameOn', false)
   };
@@ -1402,6 +1410,8 @@ window.GeosonifyGeoHack = (function () {
 <script src="js/lib/geosonify-healpix-lattice.js?v=20261130a"></script>
 <script src="js/lib/geosonify-sky-flip.js?v=20261119b"></script>
 <script src="js/lib/geosonify-annotations.js?v=20261014c"></script>
+<!-- pic= / picfit=: a picture lined up on the Earth map, carried in the link (WP3.10). -->
+<script src="js/lib/geosonify-picture.js?v=20261206"></script>
 <!-- ?wander=: the Sun, Moon and planets as paths. Astronomy Engine loads only when one is asked for. -->
 <script src="js/lib/geosonify-wanderers.js?v=20261129a"></script>
 <script src="js/lib/geosonify-moc.js?v=20261129b"></script>
@@ -1419,8 +1429,8 @@ window.GeosonifyGeoHack = (function () {
 <script src="js/lib/geosonify-bip39-entry.js?v=20261115a"></script>
 <script src="js/lib/geosonify-hpwords-entry.js?v=20261115a"></script>
 <!-- The FAQ and Examples text (70 KB) loads when its tab first opens (WP1.3). -->
-<script>window.GEOSONIFY_FAQ_SRC = 'js/lib/faq-data.js?v=20261205b';</script>
-<script src="js/ui/faq-ui.js?v=20261205"></script>
+<script>window.GEOSONIFY_FAQ_SRC = 'js/lib/faq-data.js?v=20261206';</script>
+<script src="js/ui/faq-ui.js?v=20261206"></script>
 <script src="js/ui/tour.js?v=20261202a"></script>
   <script>
     // ============== GeoMath Module Compatibility ==============
@@ -3957,6 +3967,8 @@ var randominitiallocation = randominitiallocations[Math.floor((randominitialloca
             let _zt = null;
             // A sky survey comparison changes what a share link carries.
             GeosonifySkyView.on('compare', () => { try { updateCompactOutputs(); } catch (e) {} });
+            // A press picture shown by itself travels in links too (skypic=, 6 Dec 2026).
+            GeosonifySkyView.on('picture', () => { try { updateCompactOutputs(); } catch (e) {} });
             GeosonifySkyView.on('view', () => {
               if (!toggle.checked) return;
               clearTimeout(_zt);
@@ -4596,6 +4608,28 @@ var randominitiallocation = randominitiallocations[Math.floor((randominitialloca
         if (/^(best|jwst|hst|eso|ps1|dss)$/.test(sc) && typeof GeosonifySkyView !== 'undefined' && GeosonifySkyView.setCompare) {
           GeosonifySkyView.setCompare(sc, urlParams.get('swipe'));
         }
+        // 6 Dec 2026 (WP3.9 step 2): one press picture by itself over the sky,
+        // skypic=<site>:<id> (esahubble, esawebb or eso), read from the
+        // picture's own position tags. A viewing choice: it never touches a
+        // code, and a value that is not one is ignored.
+        const sp = urlParams.get('skypic');
+        if (sp && typeof GeosonifySkyView !== 'undefined' && GeosonifySkyView.setPicture) {
+          if (!GeosonifySkyView.setPicture(sp)) {
+            setTimeout(() => showToast('Unknown sky picture \u201c' + sp + '\u201d; not shown.'), 250);
+          }
+        }
+      }
+
+      // ── A picture on the Earth map (?pic= & ?picfit=, 6 Dec 2026, WP3.10) ──
+      // pic= is the picture's address (commons:<File name> or an https URL);
+      // picfit= is where its top-left, top-right and bottom-left corners go, as
+      // three Base64 grid codes joined by ~. A viewing layer like basemap=: it
+      // never changes the place or the shape, so a bad value is reported and
+      // ignored rather than aborting the link.
+      if (typeof GeosonifyPicture !== 'undefined' && (urlParams.has('pic') || urlParams.has('picfit'))) {
+        if (GeosonifyPicture.fromUrlParams(urlParams) !== true) {
+          setTimeout(() => showToast('That picture link needs pic= (commons:<file> or https://\u2026) and picfit= (three codes); not shown.'), 250);
+        }
       }
 
       /*
@@ -5116,7 +5150,7 @@ var randominitiallocation = randominitiallocations[Math.floor((randominitialloca
         if (window.DISPLAY_MODE) {
           // Keep display/area/context/zoom/fixzoom/gps/export; the viewer
           // reads them and they're not sensitive.
-          const keep = ['display', 'area', 'context', 'zoom', 'fixzoom', 'gps', 'export', 'lattice', 'basemap', 'frame', 'epoch', 'skyimg', 'cmp', 'swipe'];
+          const keep = ['display', 'area', 'context', 'zoom', 'fixzoom', 'gps', 'export', 'lattice', 'basemap', 'frame', 'epoch', 'skyimg', 'cmp', 'swipe', 'skypic'];
           const kept = keep.filter(k => urlParams.has(k))
             .flatMap(k => (k === 'export' ? urlParams.getAll(k) : [urlParams.get(k)])
               .map(v => v === '' || v === null ? k : `${k}=${v}`))
@@ -6256,6 +6290,9 @@ var randominitiallocation = randominitiallocations[Math.floor((randominitialloca
           // A survey comparison travels with it (30 Nov 2026).
           const cp = GeosonifySkyView.getCompare ? GeosonifySkyView.getCompare() : null;
           if (cp && cp.key) params.push('cmp=' + encodeURIComponent(cp.key), 'swipe=' + encodeURIComponent(cp.swipe));
+          // One press picture by itself (6 Dec 2026), unless it failed.
+          const pic = GeosonifySkyView.getPicture ? GeosonifySkyView.getPicture() : null;
+          if (pic && pic.skypic && pic.state !== 'failed') params.push('skypic=' + encodeURIComponent(pic.skypic).replace('%3A', ':'));
         }
         return params;
       } catch (e) {
@@ -8517,6 +8554,8 @@ function encodeRaw(sol) {
       try { s = (typeof GeosonifyAnnotations !== 'undefined') ? GeosonifyAnnotations.querySuffix() : ''; }
       catch (e) { s = ''; }
       try { const lin = linParamValue(); if (lin) s += '&lin=' + lin; } catch (e) {}
+      // pic= / picfit=: a picture lined up on the map travels with the shape (WP3.10).
+      try { if (typeof GeosonifyPicture !== 'undefined') s += GeosonifyPicture.queryParams(); } catch (e) {}
       return s;
     }
     function annotationShareParams() {
@@ -11724,11 +11763,12 @@ function encodeRaw(sol) {
             showToast('Failed to parse GeoJSON: ' + err.message, 'error');
           }
         } else if (ext === 'kml') {
+          const pictured = importGroundOverlay(text);
           try {
             const result = ShapeImport.parseKMLText(text);
             processLoadedShape(result.coords, file.name);
           } catch (err) {
-            showToast('Failed to parse KML: ' + err.message, 'error');
+            if (!pictured) showToast('Failed to parse KML: ' + err.message, 'error');
           }
         } else {
           // Default: GPX
@@ -13015,6 +13055,11 @@ function encodeRaw(sol) {
           }
           if (trimmed.includes('<kml') || trimmed.includes('<KML')) {
             // Looks like KML
+            if (importGroundOverlay(text)) {
+              try { const r = ShapeImport.parseKMLText(text); processLoadedShape(r.coords, 'KML'); } catch (e) {}
+              loadingEl.style.display = 'none';
+              return;
+            }
             try {
               const result = ShapeImport.parseKMLText(text);
               processLoadedShape(result.coords, 'KML');
@@ -13775,10 +13820,42 @@ function encodeRaw(sol) {
 
     document.getElementById('exportGeoJsonBtn').addEventListener('click', downloadGeoJSON);
 
+    /*
+      A KML GroundOverlay (a picture with its LatLonBox and rotation, or a
+      gx:LatLonQuad) puts the picture on the map and into the link as pic= and
+      picfit= (WP3.10). Returns true if there was one. Placemarks in the same
+      file still import as shapes.
+    */
+    function importGroundOverlay(text) {
+      if (typeof GeosonifyPicture === 'undefined') return false;
+      let go = null;
+      try { go = GeosonifyPicture.parseGroundOverlay(text); } catch (e) { go = null; }
+      if (!go) return false;
+      if (!GeosonifyPicture.resolve(go.pic)) {
+        showToast('The overlay\u2019s picture must be an https address to go in a link', 'error');
+        return false;
+      }
+      GeosonifyPicture.set(go.pic, go.corners, { fit: true });
+      showToast('Picture placed: ' + (GeosonifyPicture.get().name || 'overlay'));
+      return true;
+    }
+    // A picture put on, moved or taken off changes what links carry.
+    window.addEventListener('geosonify:picture', () => { try { updateCompactOutputs(); } catch (e) {} });
+
     // ── WP2.4: paste GeoJSON or WKT; export WKT; round-trip report ───────
     document.getElementById('pasteShapeLoad').addEventListener('click', function () {
       const text = document.getElementById('pasteShapeText').value.trim();
-      if (!text) { showToast('Paste GeoJSON or WKT first'); return; }
+      if (!text) { showToast('Paste GeoJSON, WKT or KML first'); return; }
+      if (/<kml|<GroundOverlay|<Placemark/i.test(text)) {
+        const pictured = importGroundOverlay(text);
+        try {
+          const result = ShapeImport.parseKMLText(text);
+          processLoadedShape(result.coords, 'pasted KML');
+        } catch (err) {
+          if (!pictured) showToast('Could not read that KML: ' + err.message, 'error');
+        }
+        return;
+      }
       try {
         let gjText = text, label = 'pasted GeoJSON';
         if (typeof GeosonifyWKT !== 'undefined' && GeosonifyWKT.looksLikeWKT(text)) {

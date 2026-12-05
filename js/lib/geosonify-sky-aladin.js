@@ -16,6 +16,15 @@
   Callers must test for them (the built-in renderer cannot rotate and has
   neither) and must MEASURE the result rather than assume the sign convention.
 
+  v0.10 (2026-12-06): ONE PRESS PICTURE OVER THE SKY (WP3.9 step 2). Optional
+  showPicture({ blobUrl, wcs, name }) draws a single picture (a same-origin
+  blob: URL and its WCS, from GeosonifySkyPictures.loadPicture) as an image
+  layer above the survey imagery; setPictureOpacity(0..1) and hidePicture().
+  A survey layer added later would go on top of it, so the picture is lifted
+  back above each time one is (removed and added again from the same blob).
+  Aladin's own A.image(url) on a remote JPEG is not used: on an iPhone it hung
+  in its proxy fallback; given a blob, imgFormat and wcs it fetches nothing.
+
   v0.9: CDS DOWN, SAID ONCE. All four overlays and the MocServer are hosted by
   CDS in Strasbourg, which has been unreachable since about 29 October 2026
   (DSS2 keeps working from its mirrors). No other host carries these four:
@@ -142,7 +151,7 @@
 (function (global) {
   'use strict';
 
-  var VERSION = 'v0.9';
+  var VERSION = 'v0.10';
   var SVGNS = 'http://www.w3.org/2000/svg';
 
   // The second copy is the same pinned npm file from unpkg (it was the CDS
@@ -670,10 +679,38 @@
           }
         });
         c.layer = aladin.setOverlayImageLayer(hips, c.name) || hips;
+        liftPicture();
       } catch (e) {
         failOverlay(c, 'could not be added (' + (e && e.message) + ')');
       }
       return c;
+    }
+
+    // ── v0.10: one press picture, above everything ──────────────────────
+    var pic = null;        // { spec, name, layer, opacity, seq }
+    var picSeq = 0;
+    function addPictureLayer(done) {
+      if (!pic || !aladin || !A || typeof A.image !== 'function') { if (done) done(new Error('the sky viewer cannot draw pictures')); return; }
+      var mine = pic;
+      mine.name = 'gs-picture-' + (++picSeq);
+      try {
+        var img = A.image(mine.spec.blobUrl, {
+          name: mine.spec.name || 'Picture', imgFormat: 'jpeg', wcs: mine.spec.wcs,
+          successCallback: function () {
+            if (pic !== mine) return;
+            try { if (mine.layer && typeof mine.layer.setOpacity === 'function') mine.layer.setOpacity(mine.opacity); } catch (e) {}
+            if (done) done(null);
+          },
+          errorCallback: function (e) { if (done) done(e instanceof Error ? e : new Error(String(e && e.message || e || 'error'))); }
+        });
+        mine.layer = aladin.setOverlayImageLayer(img, mine.name) || img;
+      } catch (e) { if (done) done(e); }
+    }
+    function liftPicture() {
+      if (!pic || !pic.layer) return;
+      try { aladin.removeImageLayer(pic.name); } catch (e) {}
+      pic.layer = null;
+      addPictureLayer(null);
     }
 
     // Removing a layer frees its GPU texture store (about 128 MB in Aladin
@@ -1010,6 +1047,32 @@
         };
       },
       redrawChrome: function () { syncOverlaySize(); },
+      /*
+        OPTIONAL (v0.10): one press picture over the sky. spec = { blobUrl, wcs,
+        name }. Resolves when Aladin has placed it; rejects with the reason.
+      */
+      showPicture: function (spec) {
+        var self = this;
+        self.hidePicture();
+        pic = { spec: spec, name: null, layer: null, opacity: 1 };
+        var mine = pic;
+        return new Promise(function (res, rej) {
+          addPictureLayer(function (err) {
+            if (pic !== mine) return rej(new Error('replaced'));
+            if (err) { self.hidePicture(); rej(err); } else res(true);
+          });
+        });
+      },
+      hidePicture: function () {
+        if (!pic) return;
+        if (pic.name) { try { aladin && aladin.removeImageLayer(pic.name); } catch (e) {} }
+        pic = null;
+      },
+      setPictureOpacity: function (x) {
+        if (!pic) return;
+        pic.opacity = Math.max(0, Math.min(1, +x));
+        try { if (pic.layer && typeof pic.layer.setOpacity === 'function') pic.layer.setOpacity(pic.opacity); } catch (e) {}
+      },
       _aladin: function () { return aladin; }    // escape hatch, for debugging only
     };
   }

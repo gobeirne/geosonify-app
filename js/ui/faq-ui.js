@@ -28,6 +28,11 @@
   Earth with the same animation as the Earth button, with the chosen imagery
   already loading underneath, so the ground arrives in it.
 
+  v1.28 (6 Dec 2026): SHOW ONE PICTURE. A picture from ESA/Hubble, ESA/Webb or
+  ESO gets a Show button (and its thumbnail does the same): the sky view draws
+  that picture by itself, framed, with its own bar (GeosonifySkyView.
+  setPicture). Other observatories' pictures keep Centre, which only frames.
+
   v1.27 (5 Dec 2026): PICTURES HERE. Under the "Sky, here" list, a button
   lists the press pictures in the current sky view (GeosonifySkyPictures,
   loaded on first tap): which observatory's picture each patch probably is,
@@ -187,7 +192,7 @@
 (function(global) {
   'use strict';
 
-  const __FAQ_UI_VER__ = 'v1.27';
+  const __FAQ_UI_VER__ = 'v1.28';
   try { console.log('[geosonify] faq-ui ' + __FAQ_UI_VER__ + ' loaded'); } catch(e) {}
 
   const SUBTAB_KEY = 'geosonify_faq_subtab';
@@ -1385,7 +1390,7 @@
   }
 
   // ── v1.27: Pictures here ─────────────────────────────────────────────────
-  const SKY_PICS_SRC = 'js/lib/geosonify-sky-pictures.js?v=20261205';
+  const SKY_PICS_SRC = 'js/lib/geosonify-sky-pictures.js?v=20261206';
   const SKY_LAYER_FROM = { jwst: 'ESA/Webb', hst: 'ESA/Hubble', eso: 'ESO' };
   let _skyPicsP = null;
   function _skyPicturesLib() {
@@ -1406,11 +1411,12 @@
     if (m >= 1) return m.toFixed(m >= 10 ? 0 : 1) + '\u2032';
     return Math.round(m * 60) + '\u2033';
   }
-  function _skyPicItem(p, i, layerYear) {
+  function _skyPicItem(p, i, layerYear, canShow) {
     const newer = layerYear && p.year && p.year > layerYear;
     const credit = p.credit.length > 90 ? p.credit.slice(0, 88) + '\u2026' : p.credit;
     return '<li class="sky-pic">' +
-      (p.thumb ? '<img src="' + _esc(p.thumb) + '" alt="" loading="lazy" onerror="this.remove()">' : '') +
+      (p.thumb ? '<img src="' + _esc(p.thumb) + '" alt="" loading="lazy" onerror="this.remove()"' +
+                 (canShow ? ' data-skyshow="' + i + '" style="cursor:pointer;" title="Show this picture on the sky"' : '') + '>' : '') +
       '<div class="sky-pic-body">' +
         (p.page ? '<a href="' + _esc(p.page) + '" target="_blank" rel="noopener">' + _esc(p.name || 'Untitled') + '</a>'
                 : '<strong>' + _esc(p.name || 'Untitled') + '</strong>') +
@@ -1420,7 +1426,9 @@
           (newer ? '<span class="sky-pic-tag" title="Released after the layer was built">newer than the layer</span>' : '') +
         '</span>' +
       '</div>' +
-      '<button type="button" data-skypic="' + i + '" title="Centre the view on this picture">Centre</button>' +
+      (canShow
+        ? '<button type="button" data-skyshow="' + i + '" title="Draw this picture by itself on the sky">Show</button>'
+        : '<button type="button" data-skypic="' + i + '" title="Centre the view on this picture (its observatory has no layer here)">Centre</button>') +
     '</li>';
   }
   // The sky view's own "Pictures here" button: open the Map imagery card on
@@ -1456,21 +1464,29 @@
           h += '<p>The ' + _esc(shown.label) + ' picture layer is built by CDS (Strasbourg) from ' +
                SKY_LAYER_FROM[shown.key] + '\u2019s press pictures, averaged where they overlap' +
                (layerDate ? ', and was last built on ' + _esc(layerDate) : '') +
-               '. It cannot switch single pictures on or off. ' +
+               '. It cannot switch single pictures on or off, but <b>Show</b> draws one picture by itself. ' +
                (mine.length ? 'Its pictures at this spot are most likely these:' : 'None of its pictures in this list is at this spot.') + '</p>';
-          if (mine.length) h += '<ul class="sky-pic-list">' + mine.map(p => _skyPicItem(p, list.indexOf(p), layerYear)).join('') + '</ul>';
-          if (others.length) h += '<h4>Other pictures of this spot</h4><p>Not shown on this map: open them on their pages.</p>';
+          if (mine.length) h += '<ul class="sky-pic-list">' + mine.map(p => _skyPicItem(p, list.indexOf(p), layerYear, !!P.pictureRef(p.page))).join('') + '</ul>';
+          if (others.length) h += '<h4>Other pictures of this spot</h4><p>Not in this layer. <b>Show</b> draws one by itself where its observatory allows it; otherwise open it on its page.</p>';
         } else {
-          h += '<p>' + (list.length ? 'Press pictures of this spot (none is shown on this map; open them on their pages):'
+          h += '<p>' + (list.length ? 'Press pictures of this spot. <b>Show</b> draws one by itself on the sky (ESA/Hubble, ESA/Webb and ESO pictures); the others open on their pages:'
                                      : 'No press picture in the list is at this spot. Zoom in on an object and try again.') + '</p>';
         }
-        if (others.length) h += '<ul class="sky-pic-list">' + others.map(p => _skyPicItem(p, list.indexOf(p), 0)).join('') + '</ul>';
+        if (others.length) h += '<ul class="sky-pic-list">' + others.map(p => _skyPicItem(p, list.indexOf(p), 0, !!P.pictureRef(p.page))).join('') + '</ul>';
         h += '<p style="font-size:11px;">From the AAS WorldWide Telescope catalogue (MIT licence; ' +
              cat.p.length.toLocaleString() + ' pictures). Sizes and footprints are approximate, and a layer may hold pictures this list lacks. The list is for the view when you tapped.</p>';
         out.innerHTML = h;
         out.querySelectorAll('button[data-skypic]').forEach(b => b.addEventListener('click', () => {
           const p = list[+b.getAttribute('data-skypic')];
           if (p && V.goTo) V.goTo(p.ra, p.dec, { fovDeg: Math.max(p.sizeDeg * 1.1, 0.002) });
+        }));
+        out.querySelectorAll('[data-skyshow]').forEach(b => b.addEventListener('click', () => {
+          const p = list[+b.getAttribute('data-skyshow')];
+          const ref = p && P.pictureRef(p.page);
+          if (!ref || !V.setPicture) return;
+          V.setPicture(ref, p);
+          const hostEl = V.getHost && V.getHost();
+          if (hostEl && hostEl.scrollIntoView) hostEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
         }));
         if (btn) btn.textContent = '\u21bb Pictures here';
       };

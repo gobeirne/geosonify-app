@@ -1,6 +1,15 @@
 /*
   geosonify-sky-view.js  v0.13  — the in-app sky view
 
+  v0.18 (2026-12-06): ONE PRESS PICTURE (WP3.9 step 2). setPicture(skypic)
+  ('esahubble:heic1501a', or a reference from GeosonifySkyPictures) reads the
+  picture's screen JPEG once, places it from its AVM tags, and draws it over
+  the sky (Aladin renderer only), framed. A small bar over the top of the sky
+  names it, with an opacity slider (slide down to see the survey layer under
+  it), a link to its page and ✕. getPicture() for links (skypic=). The
+  built-in renderer cannot draw pictures: the bar says so, and the picture
+  appears once the imagery renderer takes over.
+
   v0.17 (2026-12-05): PICTURES HERE. A small "🖼 Pictures here" button in the
   footer, there from the first draw (so the canvas never shifts), asks the app
   which press pictures are in view: it fires 'geosonify:skypictures' on
@@ -511,6 +520,32 @@
       '<span>Earth</span>';
     canvasWrap.appendChild(earthBtn);
 
+    // v0.18: the shown press picture's bar, over the top of the sky.
+    var picBar = el('div',
+      'position:absolute; left:56px; right:8px; top:8px; z-index:11; display:none; align-items:center; gap:8px; ' +
+      'padding:5px 6px 5px 10px; border-radius:10px; background:rgba(11,15,25,.82); color:#e5e7eb; ' +
+      'font:12.5px/1.3 ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif; box-shadow:0 1px 5px rgba(0,0,0,.5);');
+    var picName = el('a', 'flex:1 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:#e5e7eb; text-decoration:none;');
+    picName.target = '_blank'; picName.rel = 'noopener';
+    var picOp = el('input', 'flex:0 0 76px; width:76px; accent-color:#fbbf24;');
+    picOp.type = 'range'; picOp.min = '0'; picOp.max = '100'; picOp.value = '100';
+    picOp.title = 'Opacity: slide down to see the sky layer under the picture';
+    picOp.setAttribute('aria-label', 'Picture opacity');
+    var picX = el('button', 'flex:0 0 auto; width:28px; height:28px; border-radius:8px; border:1px solid #334155; ' +
+      'background:#111827; color:#e5e7eb; cursor:pointer; font-size:14px; line-height:1;');
+    picX.type = 'button'; picX.textContent = '\u2715'; picX.title = 'Take the picture off';
+    [picName, picOp, picX].forEach(function (n) { picBar.appendChild(n); });
+    ['pointerdown', 'touchstart', 'mousedown', 'wheel'].forEach(function (t) {
+      picBar.addEventListener(t, function (ev) { ev.stopPropagation(); }, { passive: true });
+    });
+    picOp.addEventListener('input', function () {
+      if (!picWanted) return;
+      picWanted.opacity = (+picOp.value || 0) / 100;
+      if (renderer && typeof renderer.setPictureOpacity === 'function') renderer.setPictureOpacity(picWanted.opacity);
+    });
+    picX.addEventListener('click', function (ev) { ev.stopPropagation(); setPicture(null); });
+    canvasWrap.appendChild(picBar);
+
     /*
       Scale bar, in angle on the sky: this is the sky, so sky distances only.
       Measured from the renderer, like the cells, so it cannot disagree with
@@ -566,8 +601,10 @@
       cardTxt: cardTxt,
       provTxt: provTxt, attrib: attrib,
       minus: minus, plus: plus, close: close, zIn: zIn, zOut: zOut,
-      earthBtn: earthBtn, scaleTxt: scaleTxt, scaleBar: scaleBar
+      earthBtn: earthBtn, scaleTxt: scaleTxt, scaleBar: scaleBar,
+      picBar: picBar, picName: picName, picOp: picOp
     };
+    syncPicBar();
 
     // Display links are read-only: no way to change the cell, no way out.
     if (readOnly()) {
@@ -947,6 +984,119 @@
     var pct = m ? Math.max(5, Math.min(95, parseInt(m[2], 10))) : 50;
     return { o: m ? m[1] : 'v', pct: pct };
   }
+  // ── v0.18: one press picture ─────────────────────────────────────────
+  var picWanted = null;   // { ref, rec, state: 'loading'|'shown'|'failed'|'waiting', loaded, opacity, why }
+  var PICS_SRC = 'js/lib/geosonify-sky-pictures.js?v=20261206';
+  var _picsLibP = null;
+  function _picsLib() {
+    if (global.GeosonifySkyPictures) return Promise.resolve(global.GeosonifySkyPictures);
+    if (_picsLibP) return _picsLibP;
+    _picsLibP = new Promise(function (res, rej) {
+      var sc = document.createElement('script');
+      sc.src = PICS_SRC;
+      sc.onload = function () { global.GeosonifySkyPictures ? res(global.GeosonifySkyPictures) : rej(new Error('not loaded')); };
+      sc.onerror = function () { _picsLibP = null; rej(new Error('could not load the picture code')); };
+      document.head.appendChild(sc);
+    });
+    return _picsLibP;
+  }
+  function _picLabel() {
+    if (!picWanted) return '';
+    var r = picWanted.rec, L = picWanted.loaded;
+    var name = (r && r.name) || (L && L.title) || picWanted.ref.id;
+    var who = (r && r.credit) || (L && L.credit) || '';
+    return name + (who ? ' \u00b7 ' + who : '') + (r && r.year ? ' \u00b7 ' + r.year : '');
+  }
+  function syncPicBar() {
+    if (!els || !els.picBar) return;
+    if (!picWanted) { els.picBar.style.display = 'none'; return; }
+    els.picBar.style.display = 'flex';
+    var st = picWanted.state;
+    var label = st === 'loading' ? 'Loading picture\u2026 ' + picWanted.ref.id
+              : st === 'failed' ? 'Picture not shown: ' + (picWanted.why || 'it could not be loaded')
+              : st === 'waiting' ? _picLabel() + ' (shown once the sky imagery is on)'
+              : '\ud83d\uddbc ' + _picLabel();
+    els.picName.textContent = label;
+    els.picName.title = label + ' \u2014 open its page';
+    els.picName.href = picWanted.ref.page;
+    els.picOp.style.display = st === 'shown' ? '' : 'none';
+    els.picOp.value = String(Math.round((picWanted.opacity == null ? 1 : picWanted.opacity) * 100));
+  }
+  // The picture's centre and a field that frames it, from its WCS.
+  function _picFrame(w) {
+    var D = Math.PI / 180, cr = (w.CROTA2 || 0) * D;
+    var dx = (w.NAXIS1 / 2 + 0.5) - w.CRPIX1, dy = (w.NAXIS2 / 2 + 0.5) - w.CRPIX2;
+    var x = (w.CDELT1 * Math.cos(cr) * dx - w.CDELT2 * Math.sin(cr) * dy) * D;
+    var y = (w.CDELT1 * Math.sin(cr) * dx + w.CDELT2 * Math.cos(cr) * dy) * D;
+    var a0 = w.CRVAL1 * D, d0 = w.CRVAL2 * D;            // gnomonic (TAN) inverse
+    var den = Math.cos(d0) - y * Math.sin(d0);
+    var ra = a0 + Math.atan2(x, den);
+    var dec = Math.atan2(Math.sin(d0) + y * Math.cos(d0), Math.sqrt(x * x + den * den));
+    var size = Math.max(Math.abs(w.CDELT1) * w.NAXIS1, Math.abs(w.CDELT2) * w.NAXIS2);
+    return { ra: ((ra / D) % 360 + 360) % 360, dec: dec / D, fovDeg: size * 1.15 };
+  }
+  function applyPicture(frame) {
+    if (!picWanted || !picWanted.loaded) return;
+    if (!renderer || rendererKind !== 'aladin' || typeof renderer.showPicture !== 'function') {
+      picWanted.state = 'waiting'; syncPicBar(); return;
+    }
+    var mine = picWanted;
+    if (frame) {
+      var f = _picFrame(mine.loaded.wcs);
+      try { renderer.setCenter(f.ra, f.dec); renderer.setFovDeg(f.fovDeg); } catch (e) {}
+    }
+    renderer.showPicture({ blobUrl: mine.loaded.blobUrl, wcs: mine.loaded.wcs, name: _picLabel() }).then(function () {
+      if (picWanted !== mine) return;
+      mine.state = 'shown';
+      if (typeof renderer.setPictureOpacity === 'function') renderer.setPictureOpacity(mine.opacity);
+      syncPicBar(); emit('picture', getPicture());
+    }, function (e) {
+      if (picWanted !== mine || (e && e.message === 'replaced')) return;
+      mine.state = 'failed'; mine.why = 'the sky viewer could not place it (' + (e && e.message || e) + ')';
+      syncPicBar(); emit('picture', getPicture());
+    });
+  }
+  /*
+    setPicture(v, rec): v is 'site:id' (a skypic= value) or a reference from
+    GeosonifySkyPictures.pictureRef; null takes the picture off. rec, the
+    catalogue entry, names it (looked up when not given). Returns false for
+    something that is not a picture we can fetch.
+  */
+  function setPicture(v, rec) {
+    if (picWanted) {
+      if (renderer && typeof renderer.hidePicture === 'function') renderer.hidePicture();
+      if (picWanted.loaded && picWanted.loaded.blobUrl) { try { URL.revokeObjectURL(picWanted.loaded.blobUrl); } catch (e) {} }
+      picWanted = null;
+    }
+    if (!v) { syncPicBar(); emit('picture', null); return true; }
+    if (typeof v === 'string' && !/^(esahubble|esawebb|eso):[a-z0-9_-]{2,40}$/i.test(v.trim())) return false;
+    var mine = picWanted = { ref: typeof v === 'string' ? { id: v.split(':')[1], page: '#' } : v, rec: rec || null,
+                             state: 'loading', loaded: null, opacity: 1, why: '' };
+    syncPicBar();
+    _picsLib().then(function (P) {
+      if (picWanted !== mine) return;
+      if (typeof v === 'string') mine.ref = P.parseSkypic(v);
+      syncPicBar();
+      if (!mine.rec) P.load().then(function (cat) { if (picWanted === mine) { mine.rec = P.findRef(cat, mine.ref); syncPicBar(); } }, function () {});
+      return P.loadPicture(mine.ref.jpeg).then(function (loaded) {
+        if (picWanted !== mine) { try { URL.revokeObjectURL(loaded.blobUrl); } catch (e) {} return; }
+        mine.loaded = loaded;
+        applyPicture(true);
+      });
+    }).catch(function (e) {
+      if (picWanted !== mine) return;
+      mine.state = 'failed'; mine.why = (e && e.message) || String(e);
+      syncPicBar(); emit('picture', getPicture());
+    });
+    emit('picture', getPicture());
+    return true;
+  }
+  function getPicture() {
+    if (!picWanted || !picWanted.ref || !picWanted.ref.skypic) return null;
+    return { skypic: picWanted.ref.skypic, state: picWanted.state, page: picWanted.ref.page, label: _picLabel(),
+             opacity: picWanted.opacity, why: picWanted.why };
+  }
+
   function setCompare(key, swipe) {
     if (!SKY_SWIPE) return false;
     var k = key == null ? null : String(key).toLowerCase();
@@ -1834,6 +1984,8 @@
         if (old) { try { old.destroy(); } catch (e) {} }
         if (cmpWanted) buildCompare();                       // v0.16
         syncCmpButton();
+        if (picWanted && picWanted.loaded) applyPicture(picWanted.state === 'waiting');   // v0.18
+        syncPicBar();
         return afterSwap();
       });
     }).catch(function (err) {
@@ -2153,6 +2305,8 @@
     getImagery: getImagery,
     setCompare: setCompare,
     getCompare: getCompare,
+    setPicture: setPicture,
+    getPicture: getPicture,
     _compareRenderer: function () { return cmp && cmp.ready ? cmp.r2 : null; },   // for tests
     getHost: function () { return host; },
     getCanvasWrap: function () { return els ? els.canvasWrap : null; },
