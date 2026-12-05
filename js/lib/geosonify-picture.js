@@ -1,5 +1,5 @@
 /*
-  geosonify-picture.js v1.0 — a picture lined up on the Earth map, carried in the link
+  geosonify-picture.js v1.1 — a picture lined up on the Earth map, carried in the link
 
   WP3.10 (6 Dec 2026). Any picture on the web (an old plan, a scanned map, a
   drone photo) drawn on the map where it belongs, rotated and stretched, with
@@ -25,7 +25,14 @@
   reading; over the few kilometres an overlay covers, the choice of plane
   changes corners by well under the 0.2 m the link keeps.
 
-  The picture is drawn as an ordinary <img> with a CSS transform, so its
+  Between its corners the picture is LINEAR IN LATITUDE AND LONGITUDE, as a
+  KML GroundOverlay is (and a world file in degrees). The map is Mercator, so
+  a picture spanning more than a few kilometres north to south is drawn in
+  horizontal strips, each its own affine fit, enough of them that no row is
+  more than half a screen pixel from where it belongs (at most 48). Without
+  this a 500 km satellite picture would sit 1.8 km off in its middle.
+
+  The picture is drawn as ordinary <img>s with CSS transforms, so its
   server need not allow cross-site reading (CORS): anything a web page can
   show, this can. Its server does see who opens the link.
 
@@ -43,7 +50,8 @@
 (function (global) {
   'use strict';
 
-  var VERSION = 'v1.0';
+  var VERSION = 'v1.1';
+  var MAX_STRIPS = 48;
   var A64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
   var LEVELS = 9;
   var COMMONS_WIDTH = 2560;           // a phone-sized copy; smaller originals come whole
@@ -80,6 +88,10 @@
   }
   function picFromUrl(url) {
     var n = commonsName(url);
+    if (!n) {                                         // a Commons file page or Special:FilePath
+      var m = /^https?:\/\/commons\.(?:m\.)?wikimedia\.org\/wiki\/(?:File:|Special:FilePath\/)([^?#]+)/i.exec(String(url || ''));
+      if (m) n = decodeURIComponent(m[1]);
+    }
     return n ? 'commons:' + n.replace(/ /g, '_') : String(url || '').replace(/^http:\/\//i, 'https://');
   }
   function resolve(pic) {
@@ -89,7 +101,7 @@
       var name = m[1].replace(/ /g, '_');
       return { url: 'https://commons.wikimedia.org/wiki/Special:FilePath/' + encodeURIComponent(name) + '?width=' + COMMONS_WIDTH,
                page: 'https://commons.wikimedia.org/wiki/File:' + encodeURIComponent(name),
-               name: name.replace(/_/g, ' ').replace(/\.[a-z0-9]+$/i, '') };
+               name: name.replace(/_/g, ' ').replace(/\.[a-z0-9]+$/i, '').replace(/([a-z])([A-Z])/g, '$1 $2') };
     }
     if (/^https:\/\/[^\s]+$/i.test(p)) {
       return { url: p, page: p, name: decodeURIComponent(p.split(/[?#]/)[0].split('/').pop() || 'Picture') };
@@ -164,43 +176,81 @@
   var state = null;      // { pic, corners, url, page, name, opacity, layer, map }
   var bar = null, barName = null, barOp = null, barKml = null;
 
+  /*
+    The picture's pixel (u, v) is at TL + (TR-TL)·u/W + (BL-TL)·v/H in
+    latitude and longitude. Each strip of rows [r0, r1] gets the affine fit
+    that is exact at its own three corners after projection; a wrapper div
+    carries the opacity, so the strips' half-pixel overlaps leave no seams.
+  */
   function makeLayer(L, url, corners, opacity) {
+    function at(u, v, W, H) {   // [lat, lon] of picture pixel (u, v)
+      var tl = corners.tl, tr = corners.tr, bl = corners.bl;
+      return [tl[0] + (tr[0] - tl[0]) * u / W + (bl[0] - tl[0]) * v / H,
+              tl[1] + (tr[1] - tl[1]) * u / W + (bl[1] - tl[1]) * v / H];
+    }
     var Layer = L.Layer.extend({
       onAdd: function (map) {
         this._map = map;
-        var img = this._img = L.DomUtil.create('img', 'leaflet-image-layer leaflet-zoom-hide gs-picture');
-        img.alt = '';
-        img.style.position = 'absolute';
-        img.style.transformOrigin = '0 0';
-        img.style.opacity = String(opacity);
-        img.style.pointerEvents = 'none';
-        img.style.maxWidth = 'none';
-        img.onload = L.Util.bind(this._place, this);
-        img.onerror = function () { if (state && state.onError) state.onError(); };
-        img.src = url;
-        map.getPanes().overlayPane.appendChild(img);
+        var box = this._box = L.DomUtil.create('div', 'leaflet-zoom-hide gs-picture-layer');
+        box.style.position = 'absolute'; box.style.left = '0px'; box.style.top = '0px';
+        box.style.pointerEvents = 'none';
+        box.style.opacity = String(opacity);
+        this._strips = [];
+        var probe = this._probe = new Image();         // one load; strips reuse the cached picture
+        probe.onload = L.Util.bind(this._place, this);
+        probe.onerror = function () { if (state && state.onError) state.onError(); };
+        probe.src = url;
+        map.getPanes().overlayPane.appendChild(box);
         map.on('zoomend viewreset moveend resize', this._place, this);
         this._place();
       },
       onRemove: function (map) {
         map.off('zoomend viewreset moveend resize', this._place, this);
-        if (this._img && this._img.parentNode) this._img.parentNode.removeChild(this._img);
-        this._img = null;
+        if (this._box && this._box.parentNode) this._box.parentNode.removeChild(this._box);
+        this._box = null; this._strips = []; this._probe = null;
       },
-      setOpacity: function (x) { if (this._img) this._img.style.opacity = String(x); },
+      setOpacity: function (x) { if (this._box) this._box.style.opacity = String(x); },
+      _strip: function (i) {
+        var img = this._strips[i];
+        if (img) return img;
+        img = this._strips[i] = L.DomUtil.create('img', 'gs-picture', this._box);
+        img.alt = '';
+        img.style.position = 'absolute'; img.style.left = '0px'; img.style.top = '0px';
+        img.style.transformOrigin = '0 0'; img.style.maxWidth = 'none'; img.style.pointerEvents = 'none';
+        img.src = this._probe.src;
+        return img;
+      },
       _place: function () {
-        var img = this._img, map = this._map;
-        if (!img || !map || !img.naturalWidth) return;
-        var W = img.naturalWidth, H = img.naturalHeight;
-        var p0 = map.latLngToLayerPoint(corners.tl), p1 = map.latLngToLayerPoint(corners.tr), p2 = map.latLngToLayerPoint(corners.bl);
-        // Pixel (0,0) → top-left, (W,0) → top-right, (0,H) → bottom-left.
-        var a = (p1.x - p0.x) / W, b = (p1.y - p0.y) / W, c = (p2.x - p0.x) / H, d = (p2.y - p0.y) / H;
-        img.style.left = '0px'; img.style.top = '0px';
-        img.style.width = W + 'px'; img.style.height = H + 'px';
-        img.style.transform = 'matrix(' + [a, b, c, d, p0.x, p0.y].join(',') + ')';
+        var map = this._map, pr = this._probe;
+        if (!map || !pr || !pr.naturalWidth) return;
+        var W = pr.naturalWidth, H = pr.naturalHeight;
+        function pt(ll) { return map.latLngToLayerPoint(ll); }
+        // How far the middle row would sit from the straight affine, in pixels.
+        var top = pt(at(W / 2, 0, W, H)), bot = pt(at(W / 2, H, W, H)), mid = pt(at(W / 2, H / 2, W, H));
+        var bow = Math.hypot(mid.x - (top.x + bot.x) / 2, mid.y - (top.y + bot.y) / 2);
+        var n = Math.max(1, Math.min(MAX_STRIPS, Math.ceil(Math.sqrt(bow / 0.5))));
+        while (this._strips.length > n) { var x = this._strips.pop(); if (x.parentNode) x.parentNode.removeChild(x); }
+        for (var i = 0; i < n; i++) {
+          var img = this._strip(i);
+          var r0 = H * i / n, r1 = H * (i + 1) / n;
+          var q0 = pt(at(0, r0, W, H)), q1 = pt(at(W, r0, W, H)), q2 = pt(at(0, r1, W, H));
+          var a = (q1.x - q0.x) / W, b = (q1.y - q0.y) / W, c = (q2.x - q0.x) / (r1 - r0), d = (q2.y - q0.y) / (r1 - r0);
+          img.style.width = W + 'px'; img.style.height = H + 'px';
+          img.style.transform = 'matrix(' + [a, b, c, d, q0.x - c * r0, q0.y - d * r0].join(',') + ')';
+          img.style.clipPath = n === 1 ? '' : 'inset(' + Math.max(0, r0 - 0.5) + 'px 0 ' + Math.max(0, H - r1 - 0.5) + 'px 0)';
+        }
+        if (state && state.fitPending) { state.fitPending = false; fitTo(map); }
       }
     });
     return new Layer();
+  }
+
+  function fitTo(map) {
+    if (!state || !global.L) return;
+    var k = state.corners;
+    if (state.fitIf && !state.fitIf()) return;
+    var br = [k.tr[0] + k.bl[0] - k.tl[0], k.tr[1] + k.bl[1] - k.tl[1]];
+    try { map.fitBounds(global.L.latLngBounds([k.tl, k.tr, k.bl, br]), { padding: [16, 16], animate: false }); } catch (e) {}
   }
 
   function getMap() {
@@ -297,13 +347,13 @@
     if (!r || !corners || !corners.tl || !corners.tr || !corners.bl) return false;
     clear(true);
     state = { pic: String(pic).trim(), corners: corners, url: r.url, page: opts.page || r.page,
-              name: opts.name || r.name, opacity: opts.opacity == null ? 1 : opts.opacity, layer: null, map: null, failed: false };
+              name: opts.name || r.name, opacity: opts.opacity == null ? 1 : opts.opacity, layer: null, map: null, failed: false,
+              // fit: frame the map on the picture now; fitIf: a test run once the
+              // picture has loaded (a link with no place of its own is framed on it).
+              fitPending: !!(opts.fit || opts.fitIf), fitIf: opts.fitIf || null };
     apply();
-    if (opts.fit) {
-      var map = getMap();
-      var br = [corners.tr[0] + corners.bl[0] - corners.tl[0], corners.tr[1] + corners.bl[1] - corners.tl[1]];
-      if (map && global.L) { try { map.fitBounds(global.L.latLngBounds([corners.tl, corners.tr, corners.bl, br]), { padding: [20, 20] }); } catch (e) {} }
-    }
+    var m = getMap();
+    if (opts.fit && m) fitTo(m);
     changed();
     return true;
   }
@@ -324,12 +374,12 @@
     var enc = /^commons:/i.test(p) ? 'commons:' + encodeURIComponent(p.slice(8)) : encodeURIComponent(p);
     return '&pic=' + enc + '&picfit=' + picfitValue(state.corners);
   }
-  function fromUrlParams(params) {
+  function fromUrlParams(params, opts) {
     var pic = params.get('pic'), fit = params.get('picfit');
     if (!pic && !fit) return false;
     var corners = parsePicfit(fit);
     if (!pic || !corners || !resolve(pic)) return null;           // present but unusable
-    return set(pic, corners, {});
+    return set(pic, corners, { fitIf: opts && opts.fitIf });
   }
   function toKml() {
     if (!state) return '';

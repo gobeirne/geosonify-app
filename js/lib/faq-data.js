@@ -192,9 +192,9 @@
 <p>A single picture - a scanned plan, an old map, a drone photo - can sit on the map where it belongs, rotated and stretched to fit, with a slider to fade it against the map beneath. The picture stays where it is on the web; the link carries only its address and where three of its corners go:</p>
 <ul>
   <li><code>pic=</code> - the picture: <code>commons:</code> and a Wikimedia Commons file name, or any <code>https://</code> address.</li>
-  <li><code>picfit=</code> - where its top-left, top-right and bottom-left corners go, as three nine-character Base64 grid codes joined by <code>~</code> (each about 0.2 m). Three corners fix the position, size, rotation and any skew.</li>
+  <li><code>picfit=</code> - where its top-left, top-right and bottom-left corners go, as three nine-character Base64 grid codes joined by <code>~</code> (each about 0.2 m). Three corners fix the position, size, rotation and any skew. Between them the picture is spread evenly in latitude and longitude, as in KML; a picture covering a large area is drawn in strips so that holds on the map, which uses a different projection.</li>
 </ul>
-<p>To line up a picture someone has already placed, load or paste a KML file holding a <strong>GroundOverlay</strong> (the format Google Earth uses, and Wikimedia Commons' overlay tools) on the Import tab: the picture goes on the map and into the link. The bar over the map names the picture and links to its page; <strong>KML</strong> on the bar writes the alignment back out as a GroundOverlay, and <strong>✕</strong> takes the picture off. Because the picture is drawn as an ordinary image, any picture a web page could show will work, and its server sees who opens the link, as it would for any picture on a web page. See <em>Pictures lined up on the map</em> in the Examples.</p>
+<p>A link need not hold a place or a shape: one with only <code>pic=</code> and <code>picfit=</code> opens framed on the picture, and with <code>display</code> it is just the picture over the map. To line up a picture someone has already placed, load or paste a KML file holding a <strong>GroundOverlay</strong> (the format Google Earth uses, and Wikimedia Commons' overlay tools) on the Import tab: the picture goes on the map and into the link. The bar over the map names the picture and links to its page; <strong>KML</strong> on the bar writes the alignment back out as a GroundOverlay, and <strong>✕</strong> takes the picture off. Because the picture is drawn as an ordinary image, any picture a web page could show will work, and its server sees who opens the link, as it would for any picture on a web page. See <em>Pictures lined up on the map</em> in the Examples.</p>
 </div>
 </details>`
           },
@@ -1342,9 +1342,21 @@ AES URL encryption → standard authenticated encryption, recommended for sensit
       },
       {
         category: 'Pictures lined up on the map',
-        intro: "A picture from anywhere on the web, placed, rotated and stretched to fit, all from the link itself.",
+        intro: "Old maps, plans and photographs from Wikimedia Commons, each placed, rotated and stretched over today's map by its link alone. Fade them with the slider.",
         items: [
-          { label: "Christchurch: the 1906 Exhibition plan over Hagley Park", href: "?r=-43.52661,172.62652&basemap=aerial&zoom=16&pic=commons:NewZealandInternationalExhibitionBuildings_Plan.jpg&picfit=v-d0gVCp7~v-d0YVZH4~v-d0hQCe7", code: "pic=commons" },
+          { label: "Christchurch: the 1906 Exhibition plan over Hagley Park", href: "?basemap=aerial&pic=commons:NewZealandInternationalExhibitionBuildings_Plan.jpg&picfit=v-d0gVCp7~v-d0YVZH4~v-d0hQCe7&display", code: "pic=commons" },
+          { label: "London: the first seven Whitechapel murders on the 1894 Ordnance Survey", href: "?pic=commons:Whitechapel_Spitalfields_7_murders.JPG&picfit=Lvvfg0a9N~Lvvfi2c-I~LvvfwkStN&display", code: "pic=commons" },
+          { label: "London: Stockwell station and depot as laid out in 1890", href: "?pic=commons:Original_Stockwell_station_layout.png&picfit=Lvvmtpslj~Lvvm1ACmw~LvvmsfoCs&display", code: "pic=commons" },
+          { label: "London: the City and South London Railway, the first tube, 1890", href: "?pic=commons:City_and_South_London_Railway_Engineering_Drawing.jpg&picfit=Lvvf4EN_9~Lvvm1A6nk~LvvfwgxHv&display", code: "pic=commons" },
+          { label: "Washington: Latrobe's White House site plan", href: "?basemap=aerial&pic=commons:Latrobe_White_House_cropa2.jpg&picfit=SSKT04ow7~SSKTz_rw8~SSKT0wYo7&display", code: "pic=commons" },
+          { label: "Istanbul: Byzantine Constantinople", href: "?pic=commons:Byzantine_Constantinople_eng.png&picfit=UNZQHmveZ~UNZRGnuaZ~UNZYXuvux&display", code: "pic=commons" },
+          { label: "Mumbai: Bombay in 1909", href: "?basemap=aerial&pic=commons:Bombay_1909.jpg&picfit=dMPzXrqk5~dMP1TqMZX~dMXTP7VMu&display", code: "pic=commons" },
+          { label: "Harpers Ferry: Jackson's attack, 12–15 September 1862", href: "?basemap=topo&pic=commons:Attack_on_Harper%27s_Ferrypass5.jpg&picfit=SSBDYx7Bk~SSBDeVTYX~SSBTANwCc&display", code: "pic=commons" },
+          { label: "Siena: the railway yards after Allied bombing, 1944", href: "?basemap=aerial&pic=commons:Italybombing4.jpg&picfit=UCgo_PRUf~UCgwPSGZ_~UCgo2mc1q&display", code: "pic=commons" },
+          { label: "New York: Lower Manhattan from the air, 23 September 2001", href: "?basemap=aerial&pic=commons:Wtc-photo.jpg&picfit=SKmNmw_qw~SKmNW36Mw~SKmN3DsYS&display", code: "pic=commons" },
+          { label: "Belgium: the Waterloo campaign, 15–18 June 1815", href: "?basemap=topo&pic=commons:Waterloo_Campaign_map-alt3.svg&picfit=Mo9C12SAl~Mo_Cx1VAn~MwVCF26I1&display", code: "pic=commons" },
+          { label: "Yellowstone: an 1871 map", href: "?basemap=topo&pic=commons:Yellowstone_1871b.jpg&picfit=J8wvM9Wdx~J80rL5Sa1~REY3s1GdZ&display", code: "pic=commons" },
+          { label: "Gulf of Mexico: sediment off the Yucatán, from space", href: "?basemap=aerial&pic=commons:Sediment_off_the_Yucatan_Peninsula.jpg&picfit=ZHBotscr_~aABpuvfp7~ZPpgNEMrv&display", code: "pic=commons" },
         ]
       },
       {

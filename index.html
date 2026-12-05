@@ -1411,7 +1411,7 @@ window.GeosonifyGeoHack = (function () {
 <script src="js/lib/geosonify-sky-flip.js?v=20261119b"></script>
 <script src="js/lib/geosonify-annotations.js?v=20261014c"></script>
 <!-- pic= / picfit=: a picture lined up on the Earth map, carried in the link (WP3.10). -->
-<script src="js/lib/geosonify-picture.js?v=20261206"></script>
+<script src="js/lib/geosonify-picture.js?v=20261206b"></script>
 <!-- ?wander=: the Sun, Moon and planets as paths. Astronomy Engine loads only when one is asked for. -->
 <script src="js/lib/geosonify-wanderers.js?v=20261129a"></script>
 <script src="js/lib/geosonify-moc.js?v=20261129b"></script>
@@ -1429,7 +1429,7 @@ window.GeosonifyGeoHack = (function () {
 <script src="js/lib/geosonify-bip39-entry.js?v=20261115a"></script>
 <script src="js/lib/geosonify-hpwords-entry.js?v=20261115a"></script>
 <!-- The FAQ and Examples text (70 KB) loads when its tab first opens (WP1.3). -->
-<script>window.GEOSONIFY_FAQ_SRC = 'js/lib/faq-data.js?v=20261206';</script>
+<script>window.GEOSONIFY_FAQ_SRC = 'js/lib/faq-data.js?v=20261206b';</script>
 <script src="js/ui/faq-ui.js?v=20261206"></script>
 <script src="js/ui/tour.js?v=20261202a"></script>
   <script>
@@ -2674,11 +2674,15 @@ window.GeosonifyGeoHack = (function () {
       // formats only on Earth and sky formats only in the sky, so a link
       // never offers a file that would describe the wrong sphere.
       const skyFormats = (typeof GeosonifySkyExport !== 'undefined') ? GeosonifySkyExport.FORMATS : {};
-      const wanted = (opts.exports && opts.exports.length) ? opts.exports : (opts.export ? [opts.export] : []);
+      // A link with nothing of its own to export (only a picture, pic=) offers
+      // no Export; the picture's bar has its own KML.
+      const _nothingToExport = !(typeof lastSolution !== 'undefined' && lastSolution) &&
+                               !(typeof currentCardCoord !== 'undefined' && currentCardCoord);
+      const wanted = _nothingToExport ? [] : (opts.exports && opts.exports.length) ? opts.exports : (opts.export ? [opts.export] : []);
       const inSky = isSkyFrameNow();
       // WP2.3: with no export= in the link, one quiet "↓ Export" button offers
       // every format that fits this sphere, in a small menu.
-      const _offer = wanted.length ? null
+      const _offer = (wanted.length || _nothingToExport) ? null
         : (inSky ? Object.keys(skyFormats) : ['gpx', 'kml', 'geojson', 'wkt']);
       wanted.forEach(fmt => {
         let label = null, run = null;
@@ -4627,7 +4631,11 @@ var randominitiallocation = randominitiallocations[Math.floor((randominitialloca
       // never changes the place or the shape, so a bad value is reported and
       // ignored rather than aborting the link.
       if (typeof GeosonifyPicture !== 'undefined' && (urlParams.has('pic') || urlParams.has('picfit'))) {
-        if (GeosonifyPicture.fromUrlParams(urlParams) !== true) {
+        // A link with no place or shape of its own opens framed on the picture
+        // (checked once the picture has loaded, after the link's place is drawn).
+        const fitIf = () => !(typeof lastSolution !== 'undefined' && lastSolution) &&
+                            !(typeof currentCardCoord !== 'undefined' && currentCardCoord);
+        if (GeosonifyPicture.fromUrlParams(urlParams, { fitIf }) !== true) {
           setTimeout(() => showToast('That picture link needs pic= (commons:<file> or https://\u2026) and picfit= (three codes); not shown.'), 250);
         }
       }
