@@ -1,5 +1,10 @@
 /*
-  linz-catalogue-core.js v1.0 — LINZ Basemaps layers as Geosonify catalogue entries
+  linz-catalogue-core.js v1.1 — LINZ Basemaps layers as Geosonify catalogue entries
+
+  v1.1 (2026-12-05): topographic maps (NZ Topo50/Topo250, NZOI and Pacific
+  Islands Topo25/Topo50, gridless or not) go under Topographic (g: 'relief'),
+  not the Aerial list; and the "all" layer is skipped: it is the virtual set
+  that lists every layer, and as a tile address it drew nothing.
 
   Used by tools/linz-catalogue-builder.html (browser) and testable in Node:
     node tools/linz-catalogue-core.js --selftest
@@ -37,7 +42,7 @@
   if (typeof window !== 'undefined') window.LinzCatalogueCore = api;
 })(typeof self !== 'undefined' ? self : this, function () {
 
-  const VERSION = 'v1.0';
+  const VERSION = 'v1.1';
   const TILE_BASE = 'https://basemaps.linz.govt.nz/v1/tiles/';
   const ATTRIBUTION_PAGE = 'https://www.linz.govt.nz/products-services/data/licensing-and-using-data/attributing-linz-basemaps-data';
   const BASEMAPS_SITE = 'https://basemaps.linz.govt.nz/';
@@ -96,6 +101,16 @@
     const yr = /^(\d{4})(?:\s*[-–]\s*(\d{4}))?$/.exec(m[4].trim());
     return { region: m[1].trim(), gsd: +m[2], desc: m[3].trim(),
              years: yr ? [+yr[1], +(yr[2] || yr[1])] : null };
+  }
+
+  // v1.1: a topographic map's title, "NZ Topo250 New Zealand Mainland Gridless",
+  // as { series: 'NZ Topo250 gridless', area: 'New Zealand Mainland' }; null
+  // for anything else. The list then reads "NZ Topo250 · New Zealand Mainland
+  // (LINZ)" instead of the whole title twice.
+  function topoTitle(title) {
+    const m = /^(.*?\bTopo\d+)\s+(.*?)(\s+Gridless)?\s*$/i.exec(String(title || '').trim());
+    if (!m || !m[2]) return null;
+    return { series: m[1] + (m[3] ? ' gridless' : ''), area: m[2] };
   }
 
   // A short description for the list: "urban", "rural", "satellite", or the
@@ -221,11 +236,13 @@
   // ── Categories ─────────────────────────────────────────────────────────────
   // The "all" set already leaves out charts and elevation. Anything still not
   // photography is routed the way the app routes it: an old map goes under
-  // Standard (g: 'map'); relief under Topographic (g: 'relief').
+  // Standard (g: 'map'); a topographic map under Topographic (g: 'relief',
+  // v1.1). Elevation and hillshade are left out ('skip').
   function groupFor(category, title) {
     const t = (category || '') + ' ' + (title || '');
-    if (/elevation|\bdem\b|\bdsm\b|hillshade|bathymetr/i.test(t)) return 'relief';
-    if (/topo(graphic)?\s*(raster|map)|\bmap\b|chart/i.test(t)) return 'map';
+    if (/elevation|\bdem\b|\bdsm\b|hillshade|bathymetr/i.test(t)) return 'skip';
+    if (/\btopo\s*\d+|topo(graphic)?\s*(raster|map)/i.test(t)) return 'relief';
+    if (/\bmap\b|chart/i.test(t)) return 'map';
     return null;
   }
 
@@ -259,8 +276,10 @@
       const row = { id: L.id, title: L.title, category: L.category || '', status: '', boxes: 0 };
       report.push(row);
       if (L.tms.indexOf('WebMercatorQuad') < 0) { row.status = 'skipped: no Web Mercator tiles'; return; }
+      // v1.1: the virtual "all" layer draws nothing as a tile address.
+      if (L.id === 'all') { row.status = 'skipped: the all-layers set'; return; }
       const g = groupFor(L.category, L.title);
-      if (g === 'relief') { row.status = 'skipped: elevation/relief'; return; }
+      if (g === 'skip') { row.status = 'skipped: elevation/relief'; return; }
       const pt = parseTitle(L.title);
       const f = byTitle.get(L.title);
       const col = f ? colById.get(f.collection) : null;
@@ -303,6 +322,8 @@
         linz: L.id
       };
       if (g) entry.g = g;
+      const tt = g === 'relief' ? topoTitle(L.title) : null;
+      if (tt) { entry.r = tt.area + ' (LINZ)'; entry.l = tt.series; }
       if (!entry.y) delete entry.y;
       entries.push(entry);
       row.boxes = boxes.length;
@@ -345,7 +366,7 @@
     };
   }
 
-  return { VERSION, parseWmtsLayers, parseTitle, shortDesc, maxZoomFor, footprintBoxes, groupFor, build,
+  return { VERSION, parseWmtsLayers, parseTitle, topoTitle, shortDesc, maxZoomFor, footprintBoxes, groupFor, build,
            TILE_BASE, ATTRIBUTION_PAGE };
 });
 
@@ -443,6 +464,25 @@ if (typeof require !== 'undefined' && typeof module !== 'undefined' && require.m
   check('build: NZTM-only layer skipped', !E.some(e => e.linz === 'chatham-islands-satellite-2014-2019-0.5m'));
   const comp = E.find(e => e.linz === 'aerial');
   check('build: LINZ composite entry', !!comp && comp.l === 'latest aerial basemap' && comp.b.length === 2);
+  // v1.1: topographic maps under Topographic; the "all" layer skipped.
+  check('group: NZ Topo50 → relief', C.groupFor('', 'NZ Topo50 New Zealand Mainland Gridless') === 'relief');
+  check('group: PI Topo25 → relief', C.groupFor('', 'PI Topo25 Cook Islands Zone 3') === 'relief');
+  check('group: hillshade skipped', C.groupFor('Elevation', 'Wellington Hillshade') === 'skip');
+  check('group: aerial photos → none', C.groupFor('Urban Aerial Photos', 'Banks Peninsula 0.075m Urban Aerial Photos (2019-2020)') === null);
+  const wmts2 = wmts.replace('</Contents>', `
+    <Layer><ows:Title>All Imagery</ows:Title><ows:Identifier>all</ows:Identifier>
+      <ows:WGS84BoundingBox><ows:LowerCorner>-180 -85</ows:LowerCorner><ows:UpperCorner>180 85</ows:UpperCorner></ows:WGS84BoundingBox>
+      <TileMatrixSetLink><TileMatrixSet>WebMercatorQuad</TileMatrixSet></TileMatrixSetLink></Layer>
+    <Layer><ows:Title>NZ Topo50 New Zealand Mainland</ows:Title><ows:Identifier>nz-topo50-new-zealand-mainland</ows:Identifier>
+      <ows:WGS84BoundingBox><ows:LowerCorner>166 -47.5</ows:LowerCorner><ows:UpperCorner>179 -34</ows:UpperCorner></ows:WGS84BoundingBox>
+      <TileMatrixSetLink><TileMatrixSet>WebMercatorQuad</TileMatrixSet></TileMatrixSetLink></Layer></Contents>`);
+  const E2 = C.build(wmts2, attr, { built: '2026-12-05' }).catalogue.entries;
+  check('build: "all" layer skipped', !E2.some(e => e.linz === 'all'));
+  const topo = E2.find(e => e.linz === 'nz-topo50-new-zealand-mainland');
+  check('build: Topo50 kept, under Topographic', !!topo && topo.g === 'relief');
+  check('build: Topo50 listed by series and area', topo && topo.l === 'NZ Topo50' && topo.r === 'New Zealand Mainland (LINZ)', topo && (topo.l + ' | ' + topo.r));
+  const tg = C.topoTitle('NZOI Topo25 Antipodes Islands Gridless');
+  check('title: gridless topo', tg && tg.series === 'NZOI Topo25 gridless' && tg.area === 'Antipodes Islands');
   check('build: report rows', out.report.length === 3 && out.report.filter(r => /^added/.test(r.status)).length === 1, out.report.map(r => r.status).join('; '));
 
   console.log(fail ? '\nself-test: FAIL (' + fail + ')' : '\nself-test: PASS');

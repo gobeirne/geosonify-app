@@ -38,13 +38,19 @@
   load() with no argument behaves as before. needsLoad(hint) says whether
   load(hint) would fetch anything.
 
+  v1.5 (2026-12-05): the LINZ file's topographic maps (Topo50, Topo250 and the
+  outlying and Pacific islands' Topo25/Topo50) are marked g: 'relief', so the
+  app lists them under Topographic, not Aerial; LINZ's "All Imagery" (the
+  virtual all-layers set, which drew nothing) is gone. Data only, rebuilt by
+  tools/linz-catalogue-core.js v1.1.
+
   Nothing is fetched until the Aerial date list (or a link carrying one of these
   URLs) needs it. Nothing here touches a code or a frozen format.
 */
 (function (global) {
   'use strict';
 
-  var VERSION = 'v1.4';
+  var VERSION = 'v1.5';
   // The JSON sits next to this script; work out where that is once, now.
   var SRC = (function () {
     try {
@@ -56,7 +62,7 @@
   var CACHE_BUST = '20261130a';
   // v1.4: the LINZ Basemaps layers, a separate file beside the main one.
   var LINZ_SRC = SRC.replace(/geosonify-imagery-catalogue\.json$/, 'geosonify-imagery-linz.json');
-  var LINZ_CACHE_BUST = '20261203a';
+  var LINZ_CACHE_BUST = '20261205a';
   var LINZ_HOST = 'basemaps.linz.govt.nz';
 
   var entries = null, byKey = null, loading = null;

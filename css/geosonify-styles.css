@@ -321,6 +321,16 @@ select {
 
 .btn-row .btn { flex: 1; }
 
+/* Export buttons: as many equal columns as fit, so on a phone they wrap into
+   rows instead of running off the side of the card (5 Dec 2026). */
+.btn-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 8px;
+  margin-top: 12px;
+}
+.btn-grid .btn { min-width: 0; }
+
 /* Results */
 .result-box {
   background: var(--ios-light-gray);

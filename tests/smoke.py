@@ -9,7 +9,7 @@ Serves the repo locally and checks, in headless Chromium at phone size:
   1. the home page loads with its cards and no script errors;
   2. every point and path vector of the core profile decodes in the app to the
      same place as spec/core-profile-v1-reference.js (the app and the spec agree);
-  3. the Wikipedia landing (?r=) appears;
+  3. the Wikipedia landing appears for ?geohack=, not for a plain ?r= link;
   4. a display link of a route shows its length;
   5. the introductory tour finds and highlights every control it points at.
 Libraries load from their CDNs, so this needs the network (GitHub Actions has it).
@@ -82,9 +82,13 @@ def main():
             check('vector %s: app matches the spec' % v['q'][:40], ok, {'app': got and [len(got), got[0]], 'spec': [v['n'], v['first']]})
             ctx.close()
 
-        # 3. Wikipedia landing
+        # 3. Wikipedia landing: for ?geohack= (the GeoTemplate form), or ?r= with a
+        #    Wikimedia or GeoHack referrer; a plain ?r= link is an ordinary link.
+        ctx, pg, errs = page('geohack=-41.2865_174.7762_type:city')
+        check('landing: shown for ?geohack=', pg.evaluate("gsLanding.classList.contains('on')"))
+        ctx.close()
         ctx, pg, errs = page('r=-41.2865,174.7762')
-        check('landing: shown for ?r=', pg.evaluate("gsLanding.classList.contains('on')"))
+        check('landing: not shown for a plain ?r= link', not pg.evaluate("gsLanding.classList.contains('on')"))
         ctx.close()
         # 6. paste WKT -> import -> link, with a round-trip report (WP2.4)
         ctx, pg, errs = page('b64=v-dzcFN-')
