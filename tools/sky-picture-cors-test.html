@@ -90,25 +90,79 @@
     log.textContent = 'Page: ' + location.origin + '\n' + navigator.userAgent;
     CANDIDATES.reduce(function (p, c, i) { return p.then(function () { return test(i); }); }, Promise.resolve());
   };
+  /*
+    "Place it" (v3, 6 Dec): the way step 2 will work, not Aladin's own loader.
+    Aladin's A.image(url) on a remote JPEG first tries it as FITS, then loads it
+    again as an <img>, falls back to CDS's proxy if that fails, and scans the
+    whole file byte by byte for AVM; on the iPhone it hung ("fetching:
+    https://alasky..."). Here: read the bytes once (proven readable above), find
+    the AVM tags ourselves, turn them into a WCS, and hand Aladin a same-origin
+    blob: URL with imgFormat and wcs given, so it fetches nothing more.
+  */
+  function avmValues(xmp, tag) {
+    // Attribute form: avm:Spatial.Scale="..."; element form: <avm:Tag>text or <rdf:li>…</rdf:li>…</avm:Tag>
+    var a = new RegExp('avm:' + tag.replace(/\./g, '\\.') + '="([^"]*)"').exec(xmp);
+    if (a) return [a[1]];
+    var e = new RegExp('<avm:' + tag.replace(/\./g, '\\.') + '>([\\s\\S]*?)</avm:' + tag.replace(/\./g, '\\.') + '>').exec(xmp);
+    if (!e) return null;
+    var li = e[1].match(/<rdf:li[^>]*>([^<]*)<\/rdf:li>/g);
+    if (li) return li.map(function (x) { return x.replace(/<[^>]+>/g, '').trim(); });
+    return [e[1].replace(/<[^>]+>/g, '').trim()];
+  }
+  function wcsFromAvm(xmp) {
+    function n(tag, i) { var v = avmValues(xmp, tag); return v && v[i || 0] !== undefined ? +v[i || 0] : undefined; }
+    var frame = (avmValues(xmp, 'Spatial.CoordinateFrame') || ['ICRS'])[0];
+    var proj = (avmValues(xmp, 'Spatial.CoordsystemProjection') || ['TAN'])[0];
+    var w = {
+      NAXIS: 2, NAXIS1: n('Spatial.ReferenceDimension', 0), NAXIS2: n('Spatial.ReferenceDimension', 1),
+      CTYPE1: (frame === 'GAL' ? 'GLON-' : 'RA---') + proj, CTYPE2: (frame === 'GAL' ? 'GLAT-' : 'DEC--') + proj,
+      CRVAL1: n('Spatial.ReferenceValue', 0), CRVAL2: n('Spatial.ReferenceValue', 1),
+      CRPIX1: n('Spatial.ReferencePixel', 0), CRPIX2: n('Spatial.ReferencePixel', 1),
+      CDELT1: n('Spatial.Scale', 0), CDELT2: n('Spatial.Scale', 1)
+    };
+    var rot = n('Spatial.Rotation'); if (rot !== undefined) w.CROTA2 = rot;
+    var eq = n('Spatial.Equinox'); if (eq) w.EQUINOX = eq;
+    return (isFinite(w.CRVAL1) && isFinite(w.CRVAL2) && isFinite(w.CDELT1)) ? w : null;
+  }
+  function say(t) { log.textContent += '\n[' + ((Date.now() - say.t0) / 1000).toFixed(1) + ' s] ' + t; }
   document.getElementById('place').onclick = function () {
     if (!firstAvm) return;
     var box = document.getElementById('sky'); box.style.display = 'block';
-    log.textContent += '\nLoading Aladin Lite 3.9.0-beta and placing: ' + firstAvm[0];
-    // 3.9.0-beta is an ES module (the app imports it the same way), not a classic script.
-    import('https://unpkg.com/aladin-lite@3.9.0-beta/dist/aladin.js').then(function (mod) {
+    say.t0 = Date.now();
+    say('Placing ' + firstAvm[0] + ' (' + Math.round(firstAvm.bytes / 1024) + ' KB)');
+    var watchdog = setTimeout(function () { say('Still not placed after 30 s.'); }, 30000);
+    var wcs, blobUrl;
+    fetch(firstAvm[1], { mode: 'cors' }).then(function (r) { return r.arrayBuffer(); }).then(function (buf) {
+      var text = new TextDecoder('latin1').decode(new Uint8Array(buf.slice(0, Math.min(buf.byteLength, 600000))));
+      var i = text.indexOf('<x:xmpmeta'), j = text.indexOf('</x:xmpmeta>');
+      if (i < 0 || j < 0) throw new Error('no XMP block found');
+      wcs = wcsFromAvm(text.slice(i, j));
+      if (!wcs) throw new Error('XMP has no usable AVM position');
+      blobUrl = URL.createObjectURL(new Blob([buf], { type: 'image/jpeg' }));
+      return new Promise(function (res, rej) { var im = new Image(); im.onload = function () { res(im); }; im.onerror = function () { rej(new Error('picture would not decode')); }; im.src = blobUrl; });
+    }).then(function (im) {
+      // AVM describes the picture at ReferenceDimension; this file may be a smaller copy.
+      var fx = wcs.NAXIS1 ? im.naturalWidth / wcs.NAXIS1 : 1, fy = wcs.NAXIS2 ? im.naturalHeight / wcs.NAXIS2 : 1;
+      wcs.CDELT1 /= fx; wcs.CDELT2 /= fy; wcs.CRPIX1 *= fx; wcs.CRPIX2 *= fy;
+      wcs.NAXIS1 = im.naturalWidth; wcs.NAXIS2 = im.naturalHeight;
+      say('AVM read: centre RA ' + wcs.CRVAL1.toFixed(4) + '°, Dec ' + wcs.CRVAL2.toFixed(4) + '°, ' + im.naturalWidth + ' × ' + im.naturalHeight + ' px, rotation ' + (wcs.CROTA2 || 0).toFixed(1) + '°');
+      return import('https://unpkg.com/aladin-lite@3.9.0-beta/dist/aladin.js');
+    }).then(function (mod) {
       var A = mod.default || mod.A || mod;
+      say('Aladin loaded');
       return A.init.then(function () {
-        var al = A.aladin('#sky', { survey: 'P/DSS2/color', fov: 0.5, showReticle: false });
-        al.setOverlayImageLayer(A.image(firstAvm[1], {
-          name: 'test',
+        var al = A.aladin('#sky', { survey: 'P/DSS2/color', fov: 0.5, showReticle: false, target: wcs.CRVAL1 + ' ' + wcs.CRVAL2 });
+        al.setOverlayImageLayer(A.image(blobUrl, {
+          name: 'test', imgFormat: 'jpeg', wcs: wcs,
           successCallback: function (ra, dec, fov) {
+            clearTimeout(watchdog);
             al.gotoRaDec(ra, dec); al.setFoV(fov * 1.3);
-            log.textContent += '\nPlaced at RA ' + ra.toFixed(4) + '\u00b0, Dec ' + dec.toFixed(4) + '\u00b0, field ' + (fov * 60).toFixed(1) + '\u2032.';
+            say('Placed at RA ' + ra.toFixed(4) + '°, Dec ' + dec.toFixed(4) + '°, field ' + (fov * 60).toFixed(1) + '′. Pinch out: it should sit on the same stars as DSS2.');
           },
-          errorCallback: function (e) { log.textContent += '\nAladin could not place it: ' + (e && e.message || e); }
+          errorCallback: function (e) { clearTimeout(watchdog); say('Aladin could not place it: ' + (e && e.message || e)); }
         }));
       });
-    }).catch(function (e) { log.textContent += '\nAladin Lite did not load: ' + (e && e.message || e); });
+    }).catch(function (e) { clearTimeout(watchdog); say('Stopped: ' + (e && e.message || e)); });
   };
 </script>
 </body>
