@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /*
   core-profile-v1-reference.js — reference decoder for spec/CORE-PROFILE-V1.md
-  (Base64 and HEALPix points, paths, groups, holes, shape suffixes and annotations; core profile v1.1). Independent of the app:
+  (Base64 and HEALPix points, paths, groups, holes, linear segments, shape suffixes and annotations; core profile v1.3). Independent of the app:
   no app code is loaded. Run:  node spec/core-profile-v1-reference.js --selftest
   The vectors below were produced by the live app (15 Nov 2026).
 */
@@ -177,6 +177,37 @@ function groupsOf(value, decodeOne) {
   return out;
 }
 
+// §3.4 linear segments (v1.3): lin=* (every segment) or lin=<i>[-j](,<i>[-j])*,
+// where segment i leaves vertex i; vertices count from 0 in decode order
+// straight through ~~~ groups (holes already dropped). Applied whole or not at
+// all: a malformed value, or one naming anything but a segment, is ignored.
+function parseLinear(query) {
+  for (const kv of queryOf(query).split('&')) {
+    if (kv.slice(0, 4) !== 'lin=') continue;
+    let v; try { v = decodeURIComponent(kv.slice(4)).trim(); } catch (e) { return null; }
+    if (v === '*') return { all: true };
+    if (!/^\d{1,6}(-\d{1,6})?(,\d{1,6}(-\d{1,6})?)*$/.test(v)) return null;
+    const idx = new Set();
+    for (const part of v.split(',')) {
+      const ab = part.split('-').map(Number), a = ab[0], b = ab.length > 1 ? ab[1] : ab[0];
+      if (b < a || b - a > 100000) return null;
+      for (let i = a; i <= b; i++) idx.add(i);
+    }
+    return { all: false, idx };
+  }
+  return null;
+}
+function applyLinear(groups, spec) {
+  if (!spec) return groups;
+  const starts = new Set(); let base = 0;
+  for (const g of groups) { for (let i = 0; i + 1 < g.pts.length; i++) starts.add(base + i); base += g.pts.length; }
+  if (!starts.size) return groups;
+  if (!spec.all) for (const i of spec.idx) if (!starts.has(i)) return groups;
+  base = 0;
+  for (const g of groups) { g.modes = g.modes.map((m, i) => (spec.all || spec.idx.has(base + i)) ? 'L' : m); base += g.pts.length; }
+  return groups;
+}
+
 function decodeLink(query) {                      // §1
   const q = queryOf(query), eq = q.indexOf('=');   // a whole link (either form) or just its query
   const name = q.slice(0, eq), value = decodeURIComponent(q.slice(eq + 1).split('&')[0]);
@@ -185,12 +216,12 @@ function decodeLink(query) {                      // §1
     if (/[oj]/.test(hp[2])) throw new Error('obfuscated: outside the core profile');
     const first = value.split('~')[0];
     const one = c => decodeHealpix(c, hp[1]);
-    if (hp[2].includes('d')) return { groups: groupsOf(value, g => decodePath(g, hp[2].includes('r'), one)) };
+    if (hp[2].includes('d')) return { groups: applyLinear(groupsOf(value, g => decodePath(g, hp[2].includes('r'), one)), parseLinear(q)) };
     return { point: one(value) };
   }
   const m = name.match(/^b64([odrc]*)$/); if (!m) throw new Error('not a core parameter');
   if (m[1].includes('o')) throw new Error('obfuscated: outside the core profile');
-  if (m[1].includes('d')) return { groups: groupsOf(value, g => decodePath(g, m[1].includes('r'))) };
+  if (m[1].includes('d')) return { groups: applyLinear(groupsOf(value, g => decodePath(g, m[1].includes('r'))), parseLinear(q)) };
   const t = value.indexOf('~');
   if (t < 0) return { point: decodeCode(value) };
   const rest = value.slice(t + 1), grat = rest.startsWith('~');
@@ -230,6 +261,15 @@ const VECTORS = [
   ['https://geosonify.org/?b64=MqSvSsWo#?b64=v-dzcFN-', { point: [-43.522505164, 172.581106424] }],
   ['https://geosonify.org/#?b64d=v-dzcFN-~4=dA8r&lbl=0:Start', { ann: { labels: { 0: 'Start' }, styles: 0 } }],
   ['b64d=v-dzcFN-~4=dA8r&lbl=0:Start&lbl=1:%E2%80%AEEnd&sty=s0:y,w3,dash&sty=p0-1:ff0000&sty=s0:q', { ann: { labels: { 0: 'Start', 1: 'End' }, styles: 2 } }],
+  // §3.4 linear segments (v1.3, 5 December 2026): lin= beside the code.
+  ['b64d=THlmfTNW~8=UBatitSFMxjk5yhnMozrKjNwL3xTtCbITHlmfTNW&lin=*', { n: 6, modes: 'LLLLLL' }],   // the app's GeoJSON import
+  ['b64dr=MqSvSsWo~d6Th4BPvTxc2LJSvSsWo&lin=*', { n: 4, modes: 'LLLL' }],                         // lin= wins over r
+  ['b64d=v-dr27bv~egtwv~RLWjLn~V-AVgf&lin=0', { n: 4, modes: 'LRGG' }],                           // with a rhumb segment
+  ['b64d=v-dzcFN-~4=dA8rdpn8lcKRl3Ot&lin=1-2', { n: 5, modes: 'GLLGG' }],
+  ['b64d=v-dzcFN-~4=dA8rdpn8lcKRl3Ot&lin=4', { n: 5, modes: 'GGGGG' }],                         // 4 starts no segment: ignored
+  ['b64d=v-dzcFN-~4=dA8rdpn8lcKRl3Ot&lin=1-', { n: 5, modes: 'GGGGG' }],                        // malformed: ignored
+  ['b64d=v-dzcFN-~4=dA8r~~~MqSvSsWo~d6Th4BPv&lin=2', { groups: 2, gmodes: 'GG|LG' }],            // counted through groups
+  ['b64dr=v-dr27bv~d5s38ar8P0yz7Ozz3r27bv~~~:v-d0Rhi1~d4Umj10Or1xJq1Rhi1&lin=*', { groups: 2, holes: 1, gmodes: 'LLLLL|LLLLL' }],
 ];
 if (process.argv.includes('--selftest')) {
   let bad = 0;
@@ -241,6 +281,7 @@ if (process.argv.includes('--selftest')) {
       if (want.last) ok = ok && Math.abs(g.pts[want.n - 1][0] - want.last[0]) < 1e-8 && Math.abs(g.pts[want.n - 1][1] - want.last[1]) < 1e-8;
       if (want.modes) ok = ok && g.modes.join('') === want.modes; }
     if (want.groups) ok = got.groups.length === want.groups && (want.holes == null || got.groups.filter(g => g.hole).length === want.holes);
+    if (want.gmodes) ok = ok && got.groups.map(g => g.modes.join('')).join('|') === want.gmodes;
     if (want.shape) ok = Object.keys(want.shape).every(k => got.shape[k] === want.shape[k]);
     if (want.ann) { const a = parseAnnotations(q); ok = JSON.stringify(a.labels) === JSON.stringify(want.ann.labels) && a.styles.length === want.ann.styles; }
     if (!ok) { bad++; console.log('FAIL', q, JSON.stringify(got)); }
@@ -248,4 +289,4 @@ if (process.argv.includes('--selftest')) {
   console.log(bad ? `self-test: FAIL (${bad})` : `self-test: PASS (${VECTORS.length} vectors)`);
   process.exit(bad ? 1 : 0);
 }
-module.exports = { decodeCode, decodePath, decodeShape, decodeLink, decodeHealpix, healpixCentre, parseAnnotations, queryOf, VECTORS };
+module.exports = { decodeCode, decodePath, decodeShape, decodeLink, decodeHealpix, healpixCentre, parseAnnotations, parseLinear, queryOf, VECTORS };

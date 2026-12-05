@@ -1,6 +1,6 @@
-# Geosonify core profile v1.2 — points, paths, holes, shapes and annotations
+# Geosonify core profile v1.3 — points, paths, holes, shapes and annotations
 
-Status: stable, part of Geosonify specification v1.0 (28 November 2026; see `spec/README.md`). First drafted 15 November 2026; v1.1 added holes (22 November), v1.2 the fragment carrier (§1.1, 28 November). Describes the live code with the B13 (segment modes) and B14 (shape suffixes) fixes. Reference decoder: `spec/core-profile-v1-reference.js` (`node spec/core-profile-v1-reference.js --selftest`), which loads no app code. Everything in this document is covered by the reference decoder's vectors.
+Status: stable, part of Geosonify specification v1.0 (28 November 2026; see `spec/README.md`). First drafted 15 November 2026; v1.1 added holes (22 November), v1.2 the fragment carrier (§1.1, 28 November), v1.3 linear segments (§3.4, 5 December). Describes the live code with the B13 (segment modes) and B14 (shape suffixes) fixes. Reference decoder: `spec/core-profile-v1-reference.js` (`node spec/core-profile-v1-reference.js --selftest`), which loads no app code. Everything in this document is covered by the reference decoder's vectors.
 
 The `?enc=` carrier is already specified, byte for byte, in FROZEN-AES-URL-V1.md; the core profile adopts it unchanged. Obfuscation, grid passphrases, BIP39 words and the other grids are outside the core profile.
 
@@ -68,12 +68,14 @@ The payload form is decided by the first payload part p (after removing a global
 
 ### 3.1 Segment modes
 
-Segment i joins vertex i to vertex i + 1. It is a geodesic on the WGS84 ellipsoid unless marked as a rhumb line:
+Segment i joins vertex i to vertex i + 1. It is a geodesic on the WGS84 ellipsoid unless marked as a rhumb line, or as linear (§3.4):
 
 - all segments, by the `r` flag or a global `R`;
 - one segment, by an `R` before a delta in the variable form: **the `R` on the delta for vertex k marks segment k − 1 → k, the segment arriving at that vertex.** This is how the encoder has always written it. Until 15 November 2026 the app's decoder applied it one segment later (B13); links decode as their creator drew them from that date.
 
 The encoder uses the variable form whenever a path mixes geodesic and rhumb segments, because the fixed and gear forms have no per-segment flag.
+
+A rhumb line is straight on Mercator: it is straight in isometric latitude ψ and longitude, on the WGS84 ellipsoid.
 
 ### 3.2 Polygons and groups
 
@@ -82,6 +84,19 @@ A path whose last vertex is within 1 m of its first is a polygon (a closed ring)
 ### 3.3 Holes (v1.1, 22 November 2026)
 
 A group that begins with `:` is a **hole** in the nearest outer group before it (`…~~~:CODE~deltas`). An outer ring may have any number of holes; the next group without `:` starts a new outer ring. A hole must be a closed ring and should lie wholly inside its outer ring (it may touch it at a point, never cross it); a decoder drops a `:` group that is not closed, or that follows no closed outer ring (for example the first group, or one after a line). `:` appears in no grid's output and nowhere else in the path grammar. A v1.0 decoder sees `:` as an invalid code and keeps only the outer rings, so a holed shape degrades to its outline. In GeoJSON and WKT a hole is an interior ring, wound clockwise.
+
+### 3.4 Linear segments (v1.3, 5 December 2026)
+
+A **linear** segment is straight in latitude and longitude: the point a fraction t along it, from (φ₁, λ₁) to (φ₂, λ₂), is (φ₁ + t(φ₂ − φ₁), λ₁ + tΔλ), where Δλ = λ₂ − λ₁ reduced to (−180°, 180°], so it takes the short way round. This is how GeoJSON (RFC 7946 §3.1.1), WKT and shapefiles in EPSG:4326 read an edge, so a shape imported from them keeps its edges. On a 141 km diagonal at 47° N a linear segment and a rhumb line are about 200 m apart; along a parallel or a meridian they coincide.
+
+Linear segments are listed in one parameter beside the code, never in it:
+
+    lin=*            every segment of the value is linear
+    lin=0-4,9        segments 0 to 4, and 9
+
+Segment i leaves vertex i. Vertices are numbered as in §8: from 0, in decode order, straight through `~~~` groups, after dropping holes that §3.3 rejects; the last vertex of each group starts no segment. The value is `*` or comma-separated indices and ranges `i-j` (i ≤ j, up to 6 digits each, a range spanning at most 100,000 indices). The first `lin` parameter is read. It applies whole or not at all: a malformed value, or one naming an index that starts no segment, is ignored, and so is `lin=*` on a value with no segments. A linear segment overrides `r`, a global `R` or a per-delta `R` (the encoder never writes both for one segment).
+
+Because `lin=` never changes the code, it moves no vertex, and a decoder that predates it draws the same vertices with geodesic segments (or rhumb, where the code says so). It travels like `lbl=` and `sty=`: inside `?enc=` when a link is encrypted.
 
 ## 4. Shape suffixes
 
@@ -138,7 +153,7 @@ Vector 2 decodes to: -43.522505164, 172.581106424; -43.522998691, 172.584990263;
 Vector 3 decodes to: -43.499996066, 172.600010633; -43.400003314, 172.799996138; -43.299999833, 172.600010633; -43.199996352, 172.799996138 — segment modes GRGG
 Vector 4 decodes to: 52.499998212, 13.299990892; 52.519996762, 13.450001478; 52.450001836, 13.499997854; 52.499998212, 13.299990892 — segment modes RRRR
 
-Decoded values are cell centres, given to 9 decimal places. A decoder written from this document alone reproduced all four (to 5 × 10⁻¹⁰°, the rounding of this table) before it was published. The reference decoder carries these and 15 more: a legacy gear path (checked against the app's own `DeltaGear`), two `~~~` groups, every circle form including the older ones and the D7 tie (`~1I` reads as Base64url, 856 m), Base36 and Base64url rectangles, and Base64url and raw graticules.
+Decoded values are cell centres, given to 9 decimal places. A decoder written from this document alone reproduced all four (to 5 × 10⁻¹⁰°, the rounding of this table) before it was published. The reference decoder carries these and more: a legacy gear path (checked against the app's own `DeltaGear`), two `~~~` groups, every circle form including the older ones and the D7 tie (`~1I` reads as Base64url, 856 m), Base36 and Base64url rectangles, and Base64url and raw graticules, and (v1.3) eight `lin=` vectors: all linear, with `r`, beside a per-delta `R`, a range, through `~~~` groups and holes, and two that must be ignored.
 
 ## 6. Compatibility policy
 

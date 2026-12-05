@@ -1,6 +1,6 @@
 # Geosonify gis-pass-v1 — FROZEN FORMAT SPECIFICATION
 
-**Status: DRAFT 3, 4 December 2026. Not frozen until Greg approves it and it ships.**
+**Status: FROZEN, 5 December 2026** (draft 3 of 4 December, approved unchanged after it shipped in the app on 4 December). Vectors: `spec/gis-pass-v1-vectors.json`, SHA-256 45a5143dcd8e1985a20937ae54d5b68e369d01d36c9133d8aa5d7fc6681e1dd3.
 Two formats: `rhealpix-pass-v1` and `h3-pass-v1`.
 
 **Purpose.** A passphrase turns an rHEALPix cell identifier, or an H3 cell

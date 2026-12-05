@@ -6,12 +6,13 @@ Published 28 November 2026. This folder is the specification of what a Geosonify
 
 | Document | What it specifies | Status | Check |
 |---|---|---|---|
-| [CORE-PROFILE-V1.md](CORE-PROFILE-V1.md) | The core profile, v1.2: Base64-grid and HEALPix points and paths, segment modes, `~~~` groups, holes, circle, rectangle and graticule suffixes, `lbl=`/`sty=` annotations, and the two link forms (`?…` and `#?…`) | Stable | `node spec/core-profile-v1-reference.js --selftest` (30 vectors); `spec/core-profile-v1-vectors.json` |
+| [CORE-PROFILE-V1.md](CORE-PROFILE-V1.md) | The core profile, v1.3: Base64-grid and HEALPix points and paths, segment modes (geodesic, rhumb, and linear from `lin=`), `~~~` groups, holes, circle, rectangle and graticule suffixes, `lbl=`/`sty=` annotations, and the two link forms (`?…` and `#?…`) | Stable | `node spec/core-profile-v1-reference.js --selftest` (38 vectors); `spec/core-profile-v1-vectors.json` |
 | [FROZEN-AES-URL-V1.md](FROZEN-AES-URL-V1.md) | The `?enc=` carrier: AES-256 encryption of a whole link | Frozen | `node spec/aes-url-v1-reference.js --selftest` |
 | [FROZEN-FORMAT-SPEC.md](FROZEN-FORMAT-SPEC.md) | The grid passphrase (keyed grid shuffle), v1 | Frozen | `node spec/grid-passphrase-v1-reference.js --selftest` |
 | [FROZEN-GEOCODEC-OBFUSCATION.md](FROZEN-GEOCODEC-OBFUSCATION.md) | GeoCodec obfuscation (the `o` flag on grid codes) | Frozen | `node spec/geocodec-obfuscation-reference.js --selftest` |
 | [FROZEN-HEALPIX-PASS-V1.md](FROZEN-HEALPIX-PASS-V1.md) | healpix-pass-v1: passphrase-keyed HEALPix codes | Frozen | `node spec/healpix-pass-v1-reference.js --selftest` |
 | [HEALPIX-OBF-V2.md](HEALPIX-OBF-V2.md) | healpix-obf-v2 and healpix-bip39-obf-v1: HEALPix obfuscation | Frozen | `node spec/healpix-obf-v2-reference.js --selftest` |
+| [FROZEN-GIS-PASS-V1.md](FROZEN-GIS-PASS-V1.md) | rhealpix-pass-v1 and h3-pass-v1: passphrase-keyed rHEALPix and H3 codes (frozen 5 December 2026) | Frozen | `node spec/gis-pass-v1-reference.js --selftest`; `python3 spec/gis-pass-v1-reference.py --selftest` |
 | [HEALPIX-BIP39-V1-SPEC.md](HEALPIX-BIP39-V1-SPEC.md) | healpix-bip39-v1: HEALPix addresses as BIP39 words | Frozen (sections 2–7 and 9; each section is marked) | the vectors in the document |
 
 Outside the formats, the sky area MOCs Geosonify reads and writes follow IVOA MOC 2.0 (space, ICRS) in canonical form, as ASCII, JSON and FITS (written as MOCPy writes it, `ORDERING = 'RANGE'`; read in RANGE or NUNIQ ordering); `js/lib/geosonify-moc.js --selftest` checks them against `spec/moc-vectors.json`, generated once with MOCPy by `spec/moc-vectors-generate.py`, including MOCPy's own FITS files.
@@ -33,10 +34,13 @@ The specification as a whole is versioned (this is v1.0); each document also car
 
 - 29 November 2026, an added link parameter outside the core profile: `smoc=` carries an area of sky as a MOC 2.0 space MOC in its ASCII form (spaces as `+` or `%20`), parsed and checked like any MOC (`js/lib/geosonify-moc.js`); it implies the sky (ICRS) and opens on the area's centre with the area drawn. The single-cell `moc=` is unchanged.
 
+- 5 December 2026, core profile v1.3: linear segments (§3.4), straight in latitude and longitude as in GeoJSON and WKT, listed in an added parameter `lin=` beside the code; 8 vectors added.
+- 5 December 2026, a new frozen document: FROZEN-GIS-PASS-V1.md (rhealpix-pass-v1 and h3-pass-v1), marked in links by `&pass` on `?rhealpix=` and `?h3=`.
+
 ## Implementations
 
-- `spec/core-profile-v1-reference.js`: the reference decoder for the core profile; `packages/js/geosonify-decode/index.js` is the same file, byte for byte (npm package `geosonify-decode`, version 1.2.0).
-- `packages/python/geosonify-decode`: a dependency-free Python port (PyPI package `geosonify-decode`, version 1.2.0), passing the same vectors.
+- `spec/core-profile-v1-reference.js`: the reference decoder for the core profile; `packages/js/geosonify-decode/index.js` is the same file, byte for byte (npm package `geosonify-decode`, version 1.3.0).
+- `packages/python/geosonify-decode`: a dependency-free Python port (PyPI package `geosonify-decode`, version 1.3.0), passing the same vectors.
 - `tests/packages.test.js` fails if the npm copy, any copy of the vectors, or the vectors file itself drifts from the reference; `node tools/make-core-vectors.js` regenerates the vectors file.
 
 ## Running every check

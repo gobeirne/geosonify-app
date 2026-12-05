@@ -762,6 +762,10 @@ window.GeosonifyGeoHack = (function () {
                 <input type="radio" name="lineType" value="rhumb" style="margin:0;" />
                 <span title="Constant bearing — straight on Mercator maps">Rhumb</span>
               </label>
+              <label style="display:flex; align-items:center; gap:3px; font-size:13px; cursor:pointer;">
+                <input type="radio" name="lineType" value="linear" style="margin:0;" />
+                <span title="Straight in latitude and longitude, as in GeoJSON, WKT and shapefiles (imported shapes use this)">Linear</span>
+              </label>
             </div>
           </div>
           
@@ -1232,7 +1236,7 @@ window.GeosonifyGeoHack = (function () {
 <script src="js/features/cell-outline.js?v=20261029a"></script>
 <script src="js/features/gps-tracking.js?v=20260109"></script>
 <script src="js/features/shape-import.js?v=20261122c"></script>
-<script src="js/features/geojson-export.js?v=20261122b"></script>
+<script src="js/features/geojson-export.js?v=20261205"></script>
 <script src="js/features/wkt.js?v=20261119a"></script>
 <script src="js/features/property-import.js?v=20260616a"></script>
 <script src="js/pocket-mode.js"></script>
@@ -1403,7 +1407,7 @@ window.GeosonifyGeoHack = (function () {
 <script src="js/lib/geosonify-bip39-entry.js?v=20261115a"></script>
 <script src="js/lib/geosonify-hpwords-entry.js?v=20261115a"></script>
 <!-- The FAQ and Examples text (70 KB) loads when its tab first opens (WP1.3). -->
-<script>window.GEOSONIFY_FAQ_SRC = 'js/lib/faq-data.js?v=20261204';</script>
+<script>window.GEOSONIFY_FAQ_SRC = 'js/lib/faq-data.js?v=20261205';</script>
 <script src="js/ui/faq-ui.js?v=20261203a"></script>
 <script src="js/ui/tour.js?v=20261202a"></script>
   <script>
@@ -4032,29 +4036,12 @@ var randominitiallocation = randominitiallocations[Math.floor((randominitialloca
         });
       });
       
-      // Line type toggle (geodesic/rhumb): re-render existing shape when changed
+      // Line type toggle (geodesic/rhumb/linear): re-render existing shape when changed
       document.querySelectorAll('input[name="lineType"]').forEach(radio => {
         radio.addEventListener('change', function() {
           if (!lastSolution || (lastSolution.type !== 'path' && lastSolution.type !== 'polygon')) return;
-          
-          const isRhumb = this.value === 'rhumb';
-          const n = lastSolution.points ? lastSolution.points.length : 0;
-          lastSolution.segmentModes = isRhumb ? new Array(n).fill('R') : null;
-          
-          // Re-render
-          const isClosed = lastSolution.type === 'polygon';
-          const hasMultiGroups = lastSolution.groups && lastSolution.groups.length > 1;
-          
-          if (hasMultiGroups) {
-            const groupTypes = lastSolution.groups.map(g => {
-              if (g.length === 1) return 'point';
-              if (isClosedPolygon(g)) return 'polygon';
-              return 'path';
-            });
-            drawMultiPathPolyOnMap(lastSolution.groups, lastSolution.centroid, groupTypes, true, true, lastSolution.segmentModes);
-          } else {
-            drawPathPolyOnMap(lastSolution.points, lastSolution.centroid, isClosed, true, true, lastSolution.segmentModes);
-          }
+          lastSolution.segmentModes = lineModesFor(lastSolution.points ? lastSolution.points.length : 0);
+          redrawSolutionShape();
           updateCompactOutputs();
         });
       });
@@ -4562,6 +4549,10 @@ var randominitiallocation = randominitiallocations[Math.floor((randominitialloca
         try { GeosonifyAnnotations.set(GeosonifyAnnotations.parseParams(urlParams)); }
         catch (e) { GeosonifyAnnotations.clear(); }
       }
+      // Linear segments (?lin=, WP2.11): read the same way, bound to the shape
+      // this link draws by applyPendingLinear().
+      _pendingLin = parseLinParam(urlParams.get('lin'));
+      if (_pendingLin && _pendingLin.all) setLineType('linear');
 
       // ── Sky frame (?frame=, ?epoch=) ─────────────────────────────────
       // Absent frame ALWAYS means earth, forever: every URL already issued is
@@ -7009,6 +7000,22 @@ var randominitiallocation = randominitiallocations[Math.floor((randominitialloca
       return result;
     }
 
+    // Densify a single LINEAR segment (WP2.11): straight in latitude and
+    // longitude, the way GeoJSON, WKT and shapefiles read an edge. Longitudes
+    // arrive unwrapped, so it takes the short way round, as the GeoJSON export
+    // does. Leaflet draws straight on Mercator, so long edges get midpoints.
+    function densifySegmentLinear(p1, p2, maxSegmentKm = 10) {
+      const result = [];
+      const distM = geodesicDistance(p1, p2);
+      if (!(distM > maxSegmentKm * 1000)) return result;
+      const steps = Math.ceil(distM / (maxSegmentKm * 1000));
+      for (let j = 1; j < steps; j++) {
+        const t = j / steps;
+        result.push([p1[0] + t * (p2[0] - p1[0]), p1[1] + t * (p2[1] - p1[1])]);
+      }
+      return result;
+    }
+
     // Densify a single segment along a rhumb line (constant bearing).
     // Rhumb lines follow constant latitude for east-west segments,
     // constant longitude for north-south, and loxodromes for diagonal.
@@ -7053,7 +7060,7 @@ var randominitiallocation = randominitiallocations[Math.floor((randominitialloca
     }
 
     // Densify a path along great circles using Karney's algorithm.
-    // segmentModes: optional array of 'G' (geodesic) or 'R' (rhumb) per segment.
+    // segmentModes: optional array of 'G' (geodesic), 'R' (rhumb) or 'L' (linear) per segment.
     // segmentModes[i] controls the segment from point i to point i+1.
     // If not provided, all segments are geodesic.
     function densifyPathGreatCircle(coords, maxSegmentKm = 10, segmentModes = null) {
@@ -7072,8 +7079,10 @@ var randominitiallocation = randominitiallocations[Math.floor((randominitialloca
           const p2 = unwrapped[i + 1];
           const isRhumb = segmentModes && segmentModes[i] === 'R';
           
-          if (isRhumb) {
-            // Rhumb line: linear interpolation in lat/lon
+          if (segmentModes && segmentModes[i] === 'L') {
+            result.push(...densifySegmentLinear(p1, p2, maxSegmentKm));
+          } else if (isRhumb) {
+            // Rhumb line: straight on Mercator
             const intermediates = densifySegmentRhumb(p1, p2, maxSegmentKm);
             result.push(...intermediates);
           } else {
@@ -7119,7 +7128,9 @@ var randominitiallocation = randominitiallocations[Math.floor((randominitialloca
         const p2 = unwrapped[(i + 1) % n]; // wrap to first point
         const isRhumb = segmentModes && segmentModes[i] === 'R';
         
-        if (isRhumb) {
+        if (segmentModes && segmentModes[i] === 'L') {
+          result.push(...densifySegmentLinear(p1, p2, maxSegmentKm));
+        } else if (isRhumb) {
           const intermediates = densifySegmentRhumb(p1, p2, maxSegmentKm);
           result.push(...intermediates);
         } else {
@@ -7557,7 +7568,7 @@ var randominitiallocation = randominitiallocations[Math.floor((randominitialloca
           alert('Please enter at least 2 coordinates for path/polygon mode');
           return;
         }
-        createPathPoly(coords, getLineType() === 'rhumb' ? new Array(coords.length).fill('R') : null);
+        createPathPoly(coords, lineModesFor(coords.length));
       } else if (mode === 'points') {
         if (coords.length < 1) {
           alert('Please enter at least 1 coordinate for points mode');
@@ -8137,11 +8148,125 @@ var randominitiallocation = randominitiallocations[Math.floor((randominitialloca
     function qPrecision() { return parseFloat(document.getElementById('precisionSelector').value); }
     function getLineType() { 
       const el = document.querySelector('input[name="lineType"]:checked');
-      return el ? el.value : 'geodesic'; // 'geodesic' or 'rhumb'
+      return el ? el.value : 'geodesic'; // 'geodesic', 'rhumb' or 'linear'
     }
     function setLineType(type) {
       const el = document.querySelector(`input[name="lineType"][value="${type}"]`);
       if (el) el.checked = true;
+    }
+    // The segment mode the toggle stands for: 'R' rhumb, 'L' linear (WP2.11:
+    // straight in latitude and longitude, as GeoJSON, WKT and shapefiles mean
+    // an edge), or null for geodesic (the default, which needs no array).
+    function lineModeChar() {
+      const t = getLineType();
+      return t === 'rhumb' ? 'R' : (t === 'linear' ? 'L' : null);
+    }
+    function lineModesFor(n) {
+      const m = lineModeChar();
+      return m ? new Array(n).fill(m) : null;
+    }
+    // The same, per group, in the sparse { gi: { i: mode } } form the
+    // multi-group builders take.
+    function lineModesForGroups(groups) {
+      const m = lineModeChar();
+      if (!m) return null;
+      const out = {};
+      groups.forEach((g, gi) => { out[gi] = {}; for (let i = 0; i < g.length; i++) out[gi][i] = m; });
+      return out;
+    }
+
+    // Redraw lastSolution (one or several groups) with its own segment modes.
+    function redrawSolutionShape() {
+      if (!lastSolution) return;
+      const isClosed = lastSolution.type === 'polygon';
+      const hasMultiGroups = lastSolution.groups && lastSolution.groups.length > 1;
+      if (hasMultiGroups) {
+        const groupTypes = lastSolution.groups.map(g => {
+          if (g.length === 1) return 'point';
+          if (isClosedPolygon(g)) return 'polygon';
+          return 'path';
+        });
+        _drawGroupRoles = lastSolution.groupRoles || null;
+        try {
+          drawMultiPathPolyOnMap(lastSolution.groups, lastSolution.centroid, groupTypes, true, true, lastSolution.segmentModes);
+        } finally { _drawGroupRoles = null; }
+      } else {
+        drawPathPolyOnMap(lastSolution.points, lastSolution.centroid, isClosed, true, true, lastSolution.segmentModes);
+      }
+    }
+
+    /*
+      LINEAR SEGMENTS IN A LINK (WP2.11, lin=). A linear segment is written
+      into the code exactly as a geodesic one (no R), and listed in a separate,
+      add-only parameter beside the code, like lbl= and sty=, so it can never
+      move a vertex and an app that predates it draws geodesics instead:
+        lin=*            every segment of the shape is linear
+        lin=0-4,9        segments 0 to 4 and 9; segment i leaves point i
+      Points count from 0 in decode order straight through ~~~ groups, as in
+      sty=s…; the last point of a group starts no segment.
+    */
+    let _pendingLin = null;        // parsed lin= waiting for the shape it describes
+    function parseLinParam(v) {
+      if (v == null) return null;
+      v = String(v).trim();
+      if (v === '*') return { all: true };
+      if (!/^\d{1,6}(-\d{1,6})?(,\d{1,6}(-\d{1,6})?)*$/.test(v)) return null;   // malformed: ignored
+      const idx = new Set();
+      for (const part of v.split(',')) {
+        const m = part.split('-').map(Number);
+        const a = m[0], b = m.length > 1 ? m[1] : m[0];
+        if (b < a || b - a > 100000) return null;
+        for (let i = a; i <= b; i++) idx.add(i);
+      }
+      return { all: false, idx };
+    }
+    // Segment-start indices of the live shape, by group.
+    function _segmentStarts() {
+      const out = [];
+      let base = 0;
+      annotationGroups().forEach(g => { for (let i = 0; i + 1 < g.length; i++) out.push(base + i); base += g.length; });
+      return out;
+    }
+    // '' or the value of lin= for the live shape.
+    function linParamValue() {
+      const sol = lastSolution;
+      if (!sol || (sol.type !== 'path' && sol.type !== 'polygon') || !Array.isArray(sol.segmentModes)) return '';
+      const starts = _segmentStarts();
+      const lin = starts.filter(i => sol.segmentModes[i] === 'L');
+      if (!lin.length) return '';
+      if (lin.length === starts.length) return '*';
+      const runs = [];
+      for (let k = 0; k < lin.length; k++) {
+        let j = k;
+        while (j + 1 < lin.length && lin[j + 1] === lin[j] + 1) j++;
+        runs.push(j > k ? `${lin[k]}-${lin[j]}` : String(lin[k]));
+        k = j;
+      }
+      return runs.join(',');
+    }
+    // Bind a parsed lin= to the shape the link drew, once: on the first path or
+    // polygon seen. A rectangle, circle or graticule has no segments, so it
+    // drops it; a plain pin (placed while the shape is still loading) does not.
+    function applyPendingLinear() {
+      const spec = _pendingLin;
+      if (!spec || !lastSolution) return;
+      const t = lastSolution.type;
+      if (t === 'point') return;
+      _pendingLin = null;
+      if (t !== 'path' && t !== 'polygon') return;
+      const n = annotationVerts().length;
+      const starts = _segmentStarts();
+      if (!spec.all) {
+        const ok = new Set(starts);
+        for (const i of spec.idx) if (!ok.has(i)) return;      // not this shape's: ignored whole
+      }
+      const modes = Array.isArray(lastSolution.segmentModes) && lastSolution.segmentModes.length === n
+        ? lastSolution.segmentModes.slice() : new Array(n).fill('G');
+      if (spec.all) modes.fill('L');
+      else spec.idx.forEach(i => { modes[i] = 'L'; });
+      lastSolution.segmentModes = modes;
+      if (modes.every(m => m === 'L')) setLineType('linear');
+      redrawSolutionShape();
     }
     function roundedEnabled() { const el = document.getElementById('roundedMode'); return el && el.checked; }
 
@@ -8392,10 +8517,15 @@ function encodeRaw(sol) {
       return v.length ? [v] : [];
     }
 
-    // '' or '&lbl=…&sty=…' for the live annotations (already encoded).
+    // '' or '&lbl=…&sty=…' for the live annotations (already encoded), then
+    // '&lin=…' for linear segments (WP2.11), which travel the same way:
+    // beside the code, and inside ?enc= when the link is encrypted.
     function annotationQuerySuffix() {
-      try { return (typeof GeosonifyAnnotations !== 'undefined') ? GeosonifyAnnotations.querySuffix() : ''; }
-      catch (e) { return ''; }
+      let s = '';
+      try { s = (typeof GeosonifyAnnotations !== 'undefined') ? GeosonifyAnnotations.querySuffix() : ''; }
+      catch (e) { s = ''; }
+      try { const lin = linParamValue(); if (lin) s += '&lin=' + lin; } catch (e) {}
+      return s;
     }
     function annotationShareParams() {
       const s = annotationQuerySuffix();
@@ -8537,6 +8667,9 @@ function encodeRaw(sol) {
         this function.
       */
       window.__geosonifyLastSolution = lastSolution;
+
+      // lin= from the link: linear segments of the shape it drew (WP2.11).
+      try { applyPendingLinear(); } catch (e) { console.warn('[geosonify] lin=:', e); }
 
       // lbl= / sty= follow the shape: bound on first sight, remapped on
       // reverse, dropped when their vertex is gone (geosonify-annotations.js).
@@ -10200,14 +10333,8 @@ function encodeRaw(sol) {
       // Collect segment modes from decoded groups, or from UI toggle
       let allSegModes = groups._allSegmentModes || null;
       
-      // If no segment modes from decoding but toggle says rhumb, apply all-rhumb
-      if (!allSegModes && getLineType() === 'rhumb') {
-        allSegModes = {};
-        groups.forEach((g, gi) => {
-          allSegModes[gi] = {};
-          for (let i = 0; i < g.length; i++) allSegModes[gi][i] = 'R';
-        });
-      }
+      // If no segment modes from decoding but the toggle says rhumb or linear, apply it to all
+      if (!allSegModes) allSegModes = lineModesForGroups(groups);
       
       if (isPointsMode) {
         // Points mode — flatten to coordinate array
@@ -10629,9 +10756,9 @@ function encodeRaw(sol) {
                   }
                   // If any are rhumb, set toggle
                   if (segmentModes.some(m => m === 'R')) setLineType('rhumb');
-                } else if (getLineType() === 'rhumb') {
-                  // Toggle was pre-set (e.g. by URL param 'r' flag) — apply all-rhumb
-                  segmentModes = new Array(coords.length).fill('R');
+                } else if (lineModeChar()) {
+                  // Toggle was pre-set (e.g. by URL param 'r' flag) — apply it to all
+                  segmentModes = lineModesFor(coords.length);
                 }
                 
                 lastSolution = {
@@ -11848,8 +11975,10 @@ function encodeRaw(sol) {
         document.getElementById('pointsInfo').style.display = 'none';
         document.getElementById('calcBtn').textContent = 'Create Path/Polygon';
       }
-      // Default to rhumb for imports (source data assumes Mercator/planar rendering)
-      setLineType('rhumb');
+      // Imports default to linear (WP2.11): GeoJSON, WKT, shapefiles and OSM
+      // all mean an edge as straight in latitude and longitude, so the shape
+      // round-trips vertex for vertex. Until 5 Dec 2026 they defaulted to rhumb.
+      setLineType('linear');
       
       setTimeout(() => {
         initGpxPreviewMap();
@@ -12528,6 +12657,9 @@ function encodeRaw(sol) {
               GeosonifyAnnotations.set(ann);
             }
             processLoadedShape(w.coords.map(c => ({ lat: c[0], lon: c[1] })), w.name);   // the import shape is {lat, lon}
+            // A computed track, not GIS data: it keeps the rhumb lines it has
+            // always had (WP2.11 made linear the default for imports).
+            setLineType('rhumb');
             setTimeout(() => showToast(w.note), 1200);
             break;
           }
@@ -12967,18 +13099,8 @@ function encodeRaw(sol) {
         
         const totalPts = coordGroups.reduce((s, g) => s + g.length, 0);
         
-        // Read line type from toggle (default was set to rhumb by processLoadedShape)
-        const isRhumb = getLineType() === 'rhumb';
-        
-        // Build segment modes based on toggle
-        let allSegModes = null;
-        if (isRhumb) {
-          allSegModes = {};
-          coordGroups.forEach((g, gi) => {
-            allSegModes[gi] = {};
-            for (let i = 0; i < g.length; i++) allSegModes[gi][i] = 'R';
-          });
-        }
+        // Line type from the toggle (processLoadedShape sets linear for imports)
+        const allSegModes = lineModesForGroups(coordGroups);
         
         createMultiPathPoly(coordGroups, allSegModes);
         switchToTab('output');
@@ -13002,9 +13124,8 @@ function encodeRaw(sol) {
         document.getElementById('calcBtn').textContent = 'Create Path/Polygon';
       }
       
-      // Read line type from toggle (default was set to rhumb by processLoadedShape)
-      const isRhumb = getLineType() === 'rhumb';
-      const segModes = isRhumb ? new Array(coords.length).fill('R') : null;
+      // Line type from the toggle (processLoadedShape sets linear for imports)
+      const segModes = lineModesFor(coords.length);
       createPathPoly(coords, segModes);
       switchToTab('output');
     });
@@ -13031,17 +13152,8 @@ function encodeRaw(sol) {
           document.getElementById('calcBtn').textContent = 'Create Path/Polygon';
         }
         
-        // Read line type from toggle (default was set to rhumb by processLoadedShape)
-        const isRhumb = getLineType() === 'rhumb';
-        
-        let allSegModes = null;
-        if (isRhumb) {
-          allSegModes = {};
-          coordGroups.forEach((g, gi) => {
-            allSegModes[gi] = {};
-            for (let i = 0; i < g.length; i++) allSegModes[gi][i] = 'R';
-          });
-        }
+        // Line type from the toggle (processLoadedShape sets linear for imports)
+        const allSegModes = lineModesForGroups(coordGroups);
         
         createMultiPathPoly(coordGroups, allSegModes);
         switchToTab('output');
@@ -13063,9 +13175,8 @@ function encodeRaw(sol) {
         document.getElementById('calcBtn').textContent = 'Create Path/Polygon';
       }
       
-      // Read line type from toggle
-      const isRhumb = getLineType() === 'rhumb';
-      const segModes = isRhumb ? new Array(coords.length).fill('R') : null;
+      // Line type from the toggle
+      const segModes = lineModesFor(coords.length);
       createPathPoly(coords, segModes);
       switchToTab('output');
       showToast(`Imported all ${gpxOriginalCoords.length} points`);
@@ -13781,13 +13892,34 @@ function encodeRaw(sol) {
         return;
       }
       
-      // Reverse the points
-      lastSolution.points = lastSolution.points.slice().reverse();
-      
-      // Also reverse groups if present
-      if (lastSolution.groups) {
-        lastSolution.groups = lastSolution.groups.map(g => g.slice().reverse()).reverse();
+      // A shape with holes keeps its group order: a hole must follow its outer
+      // ring (WP2.1), and groupRoles is indexed by group. Reversing the order
+      // put holes first, where they were drawn filled and dropped on re-encode.
+      const keepOrder = Array.isArray(lastSolution.groupRoles) && lastSolution.groupRoles.includes('hole');
+
+      // Segment modes follow their segments: in a group of n points, segment
+      // i (point i to i+1) becomes segment n-2-i, and groups reverse too.
+      // Done before the points move, using the groups as they were.
+      if (Array.isArray(lastSolution.segmentModes)) {
+        const gs = (lastSolution.groups && lastSolution.groups.length > 1) ? lastSolution.groups : [lastSolution.points];
+        const modes = lastSolution.segmentModes;
+        const per = [];
+        let off = 0;
+        for (const g of gs) {
+          const m = modes.slice(off, off + g.length);
+          off += g.length;
+          const segs = m.slice(0, Math.max(0, g.length - 1)).reverse();
+          per.push(segs.concat(m.length ? [m[m.length - 1]] : []));
+        }
+        lastSolution.segmentModes = (keepOrder ? per : per.reverse()).flat();
       }
+
+      // Reverse the points, and the groups if present
+      if (lastSolution.groups) {
+        const rg = lastSolution.groups.map(g => g.slice().reverse());
+        lastSolution.groups = keepOrder ? rg : rg.reverse();
+      }
+      lastSolution.points = (keepOrder && lastSolution.groups) ? lastSolution.groups.flat() : lastSolution.points.slice().reverse();
       
       // Clear cached offsets (they're invalid after reversal)
       delete lastSolution._offsets;
@@ -13802,7 +13934,10 @@ function encodeRaw(sol) {
           if (isClosedPolygon(g)) return 'polygon';
           return 'path';
         });
-        drawMultiPathPolyOnMap(lastSolution.groups, lastSolution.centroid, groupTypes, true, true, lastSolution.segmentModes);
+        _drawGroupRoles = lastSolution.groupRoles || null;
+        try {
+          drawMultiPathPolyOnMap(lastSolution.groups, lastSolution.centroid, groupTypes, true, true, lastSolution.segmentModes);
+        } finally { _drawGroupRoles = null; }
         
         const coordsLines = [];
         for (let gi = 0; gi < lastSolution.groups.length; gi++) {

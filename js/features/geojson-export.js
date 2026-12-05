@@ -11,7 +11,8 @@
     densified: midpoints are inserted until the straight lon/lat chord is
     within `toleranceM` (default 1 m) of the true curve, tested at each
     midpoint, recursively. Edges that are already straight in lon/lat (mode
-    'L': graticule sides, cell outlines that come pre-drawn) are kept as they
+    'L': linear segments (WP2.11, lin=), graticule sides, cell outlines that
+    come pre-drawn) are kept as they
     are. Original vertices are always kept unchanged, so re-importing the file
     puts every vertex exactly where the shape had it.
 

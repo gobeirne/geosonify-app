@@ -4,7 +4,8 @@ geosonify-decode: decode Geosonify links (core profile v1) in Python.
 A faithful port of spec/core-profile-v1-reference.js
 (https://github.com/gobeirne/geosonify-app). It reads the core profile only:
 Base64-grid and HEALPix (hphex, hp64) points and paths in every payload form,
-groups, circle/rectangle/graticule suffixes, and lbl=/sty= annotations.
+groups, holes, linear segments (lin=), circle/rectangle/graticule suffixes, and
+lbl=/sty= annotations.
 Obfuscated, passphrase and encrypted links are outside the core profile and
 raise ValueError. Coordinates are [latitude, longitude] in degrees, WGS84.
 
@@ -17,8 +18,8 @@ import re
 from urllib.parse import unquote
 
 __all__ = ['decode_link', 'query_of', 'decode_code', 'decode_path', 'decode_shape', 'decode_healpix',
-           'healpix_centre', 'parse_annotations']
-__version__ = '1.1.0'
+           'healpix_centre', 'parse_annotations', 'parse_linear']
+__version__ = '1.3.0'
 
 A = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_'
 HEX = '0123456789abcdefABCDEF'
@@ -333,6 +334,49 @@ def _groups_of(value, decode_one):
     return out
 
 
+def parse_linear(query):
+    """lin= (section 3.4, v1.3): {'all': True}, {'all': False, 'idx': set}, or None."""
+    for kv in query_of(query).split('&'):
+        if kv[:4] != 'lin=':
+            continue
+        try:
+            v = _uri_decode(kv[4:]).strip()
+        except (ValueError, UnicodeDecodeError):
+            return None
+        if v == '*':
+            return {'all': True}
+        if not re.match(r'^\d{1,6}(-\d{1,6})?(,\d{1,6}(-\d{1,6})?)*\Z', v):
+            return None
+        idx = set()
+        for part in v.split(','):
+            ab = [int(x) for x in part.split('-')]
+            a = ab[0]; b = ab[1] if len(ab) > 1 else ab[0]
+            if b < a or b - a > 100000:
+                return None
+            idx.update(range(a, b + 1))
+        return {'all': False, 'idx': idx}
+    return None
+
+
+def _apply_linear(groups, spec):
+    """Mark linear segments: whole or not at all (section 3.4)."""
+    if not spec:
+        return groups
+    starts, base = set(), 0
+    for g in groups:
+        starts.update(base + i for i in range(len(g['pts']) - 1))
+        base += len(g['pts'])
+    if not starts:
+        return groups
+    if not spec['all'] and not spec['idx'] <= starts:
+        return groups
+    base = 0
+    for g in groups:
+        g['modes'] = ['L' if (spec['all'] or (base + i) in spec['idx']) else m for i, m in enumerate(g['modes'])]
+        base += len(g['pts'])
+    return groups
+
+
 def decode_link(query):
     """A Geosonify link (or just its query) to a point, groups of paths, or a shape (section 1)."""
     q = query_of(query)
@@ -344,7 +388,7 @@ def decode_link(query):
             raise ValueError('obfuscated: outside the core profile')
         one = lambda c: decode_healpix(c, hp.group(1))
         if 'd' in hp.group(2):
-            return {'groups': _groups_of(value, lambda g: decode_path(g, 'r' in hp.group(2), one))}
+            return {'groups': _apply_linear(_groups_of(value, lambda g: decode_path(g, 'r' in hp.group(2), one)), parse_linear(q))}
         return {'point': one(value)}
     m = re.match(r'^b64([odrc]*)$', name)
     if not m:
@@ -352,7 +396,7 @@ def decode_link(query):
     if 'o' in m.group(1):
         raise ValueError('obfuscated: outside the core profile')
     if 'd' in m.group(1):
-        return {'groups': _groups_of(value, lambda g: decode_path(g, 'r' in m.group(1)))}
+        return {'groups': _apply_linear(_groups_of(value, lambda g: decode_path(g, 'r' in m.group(1))), parse_linear(q))}
     t = value.find('~')
     if t < 0:
         return {'point': decode_code(value)}
