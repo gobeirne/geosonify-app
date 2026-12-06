@@ -24,8 +24,9 @@
   corner handles resize it with the opposite corner fixed (aspect locked by
   default; unlocked, they stretch); the round handle rotates it. Everything
   else is the map's own: pan, wheel zoom, pinch zoom. Match points: tap a
-  place on the picture and a pair of numbered pins appears there; drag the
-  orange one to where that place is on the map, and the picture follows.
+  place on the picture and a pair of pins appears, Pic 1 on it and Map 1
+  beside it; drag Map 1 to where that place is on the map, and the picture
+  follows.
   Both pins stay draggable. One pair shifts the picture; two or more also
   turn and scale it (a similarity, least squares); with the aspect free and
   four or more pairs, it also stretches and skews (an affine), and the panel
@@ -561,7 +562,7 @@
     }];
   }
   function adjustPanel() {
-    showPanel('Drag the picture to move it. Square handles resize' + (lockAspect ? '' : ' and stretch') + ', the round one rotates. Zoom the map as usual.',
+    showPanel('Drag the picture to move it. Square handles resize' + (lockAspect ? '' : ' and stretch') + ', the round one rotates. Zoom the map with the wheel, a pinch, or + and \u2212.',
       [lockButton(), ['📍 Match points', startMatch], ['Done', function () { stopAdjust(); }, true]]);
   }
   function stopAdjust(quiet) {
@@ -657,14 +658,14 @@
 
   /*
     ── Match points (v1.3) ──
-    Tap a place on the picture: a pair of numbered pins appears there, a teal
-    one fixed to the picture and an orange one for the map, on top. Drag the
-    orange pin to where that place really is (the picture fades while you
+    Tap a place on the picture: a pair of pins appears, "Pic 1" (teal) on the
+    tap, fixed to the picture, and "Map 1" (orange) a little to its right.
+    Drag Map 1 to where that place really is (the picture fades while you
     drag, so the map shows); the picture follows at once. Either pin can be
-    dragged again at any time: the teal one to put it more exactly on the
-    picture's feature, the orange one onto the map's. One pair moves the
+    dragged again at any time: Pic to put it more exactly on the picture's
+    feature, Map onto the map's. One pair moves the
     picture; two or more also turn and scale it; with the aspect free, four or
-    more also stretch and skew it. The map pans and zooms as usual throughout.
+    more also stretch and skew it. The map can be panned and zoomed throughout.
   */
   function startMatch() {
     var map = state.map;
@@ -688,7 +689,7 @@
   function matchPanel() {
     var P = matching.pairs, last = P[P.length - 1];
     var text = !P.length ? 'Tap a place on the picture you can also find on the map: a corner, a junction, a building.'
-      : (!last.placed ? 'Drag the orange ' + P.length + ' to where that place is on the map.'
+      : (!last.placed ? 'Drag Map ' + P.length + ' to where that place is on the map. (Pic ' + P.length + ' marks it on the picture.)'
       : 'Tap another place on the picture, or drag any pin to improve it.');
     if (matching.note) text = matching.note + ' ' + text;
     var btns = [lockButton()];
@@ -706,23 +707,35 @@
     var k = state.corners;
     return [k.tl[0] + (k.tr[0] - k.tl[0]) * u + (k.bl[0] - k.tl[0]) * v, k.tl[1] + (k.tr[1] - k.tl[1]) * u + (k.bl[1] - k.tl[1]) * v];
   }
-  function pinIcon(label, colour) {
-    return global.L.divIcon({ className: 'gs-picture-pin', iconSize: [28, 28], iconAnchor: [14, 14],
-      html: '<div style="width:28px;height:28px;border-radius:50%;background:' + colour + ';color:#fff;border:3px solid #fff;box-sizing:border-box;' +
-            'font:bold 12px/22px system-ui,sans-serif;text-align:center;box-shadow:0 1px 4px rgba(0,0,0,.6);cursor:grab;touch-action:none">' + label + '</div>' });
+  /*
+    A pin: a ring on the exact point, with a label tag beside it ("Pic 1"
+    teal, to the left; "Map 1" orange, to the right), so the two of a pair
+    never hide each other and say which is which. The whole pin drags.
+  */
+  function pinIcon(label, colour, side) {
+    var left = side === 'left';
+    var ring = '<div style="position:absolute;' + (left ? 'right:0' : 'left:0') + ';bottom:0;width:16px;height:16px;border-radius:50%;' +
+      'border:3px solid ' + colour + ';background:rgba(255,255,255,.35);box-sizing:border-box;box-shadow:0 0 0 1.5px #fff,0 1px 4px rgba(0,0,0,.6)"></div>';
+    var tag = '<div style="position:absolute;' + (left ? 'right:12px' : 'left:12px') + ';top:0;padding:1px 7px;border-radius:10px;background:' + colour +
+      ';color:#fff;border:2px solid #fff;font:bold 11px/16px system-ui,sans-serif;white-space:nowrap;box-shadow:0 1px 4px rgba(0,0,0,.5)">' + label + '</div>';
+    return global.L.divIcon({ className: 'gs-picture-pin', iconSize: [66, 36], iconAnchor: left ? [58, 28] : [8, 28],
+      html: '<div style="position:relative;width:66px;height:36px;cursor:grab;touch-action:none">' + ring + tag + '</div>' });
   }
   function onMatchClick(e) {
     if (!matching || !state) return;
     var at = [e.latlng.lat, e.latlng.lng], f = fracAt(at);
     if (!(f[0] >= 0 && f[0] <= 1 && f[1] >= 0 && f[1] <= 1)) { matching.note = 'That was off the picture.'; matchPanel(); return; }
     var L = global.L, n = matching.pairs.length + 1;
-    var pr = { u: f[0], v: f[1], at: at, placed: false };
-    pr.line = L.polyline([at, at], { color: '#e0573a', weight: 2, dashArray: '4 4', interactive: false }).addTo(matchLayer);
-    pr.pin = L.marker(at, { draggable: true, icon: pinIcon(n, '#325756'), zIndexOffset: 500, keyboard: false, title: 'On the picture: drag onto the feature' }).addTo(matchLayer);
-    pr.mark = L.marker(at, { draggable: true, icon: pinIcon(n, '#e0573a'), zIndexOffset: 1000, keyboard: false, title: 'On the map: drag to where the feature really is' }).addTo(matchLayer);
+    // The Map pin starts a little to the right, so both of the pair show.
+    var map = state.map, c = map.latLngToContainerPoint(at), m2 = map.containerPointToLatLng([c.x + 40, c.y]);
+    var mat = [m2.lat, m2.lng];
+    var pr = { u: f[0], v: f[1], at: mat, placed: false };
+    pr.line = L.polyline([at, mat], { color: '#e0573a', weight: 2, dashArray: '4 4', interactive: false }).addTo(matchLayer);
+    pr.pin = L.marker(at, { draggable: true, icon: pinIcon('Pic ' + n, '#325756', 'left'), zIndexOffset: 500, keyboard: false, title: 'On the picture: drag onto the feature' }).addTo(matchLayer);
+    pr.mark = L.marker(mat, { draggable: true, icon: pinIcon('Map ' + n, '#e0573a', 'right'), zIndexOffset: 1000, keyboard: false, title: 'On the map: drag to where the feature really is' }).addTo(matchLayer);
     pr.pin.on('dragstart', function () { pr.pinDrag = true; });
-    pr.pin.on('dragend', function () { pr.pinDrag = false; var q = pr.pin.getLatLng(), g = fracAt([q.lat, q.lng]); pr.u = g[0]; pr.v = g[1]; if (!pr.placed) { pr.at = [q.lat, q.lng]; } refit(); matchPanel(); });
-    pr.pin.on('drag', function () { pr.line.setLatLngs([pr.pin.getLatLng(), pr.mark.getLatLng()]); if (!pr.placed) pr.mark.setLatLng(pr.pin.getLatLng()); });
+    pr.pin.on('dragend', function () { pr.pinDrag = false; var q = pr.pin.getLatLng(), g = fracAt([q.lat, q.lng]); pr.u = g[0]; pr.v = g[1]; refit(); matchPanel(); });
+    pr.pin.on('drag', function () { pr.line.setLatLngs([pr.pin.getLatLng(), pr.mark.getLatLng()]); });
     pr.mark.on('dragstart', function () { if (state.layer) state.layer.setOpacity(Math.min(0.3, matching.opacity)); });
     pr.mark.on('drag', function () { pr.line.setLatLngs([pr.pin.getLatLng(), pr.mark.getLatLng()]); });
     pr.mark.on('dragend', function () {
@@ -740,13 +753,13 @@
     matching.note = '';
     refit(); matchPanel();
   }
-  // The teal pins ride on the picture; an orange pin not yet dragged rides with its teal one.
+  // Picture pins ride on the picture; Map pins stay where they were put.
+  // A Map pin not yet dragged does not count in the fit.
   function placeMatchMarks() {
     if (!matching) return;
     matching.pairs.forEach(function (pr) {
       var a = llAtFrac(pr.u, pr.v);
       if (pr.pin && !pr.pinDrag) pr.pin.setLatLng(a);
-      if (!pr.placed) { pr.at = a; if (pr.mark) pr.mark.setLatLng(a); }
       if (pr.line) pr.line.setLatLngs([a, pr.at]);
     });
   }
