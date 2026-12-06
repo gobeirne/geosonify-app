@@ -1,5 +1,5 @@
 /*
-  geosonify-picture.js v1.2 — a picture lined up on the Earth map, carried in the link
+  geosonify-picture.js v1.3 — a picture lined up on the Earth map, carried in the link
 
   WP3.10 (6 Dec 2026). Any picture on the web (an old plan, a scanned map, a
   drone photo) drawn on the map where it belongs, rotated and stretched, with
@@ -18,16 +18,18 @@
 
     picop=<0-100>                  optional: how opaque the picture opens (v1.2)
 
-  Lining a picture up (v1.2): add(address) puts a picture in the middle of
-  the view at half opacity and starts Adjust. In Adjust, one finger moves
-  the picture, two fingers pinch to scale and twist to rotate; corner
-  handles stretch it (the opposite corner stays put), the round handle
-  rotates it; on a desktop the wheel scales and shift-wheel rotates. Map
-  gestures are handed back on Done. Match points is the precise way: tap a
-  spot on the picture, then the same spot on the map (the picture fades
-  while you do). Two or three pairs fit position, scale and rotation (a
-  similarity); four or more fit stretch and skew too (an affine, least
-  squares), and the bar shows how far each pair misses, in metres.
+  Lining a picture up (v1.2, reworked in v1.3 after Greg's first try):
+  add(address) puts a picture in the middle of the view at half opacity and
+  starts Adjust. In Adjust, a drag that starts on the picture moves it;
+  corner handles resize it with the opposite corner fixed (aspect locked by
+  default; unlocked, they stretch); the round handle rotates it. Everything
+  else is the map's own: pan, wheel zoom, pinch zoom. Match points: tap a
+  place on the picture and a pair of numbered pins appears there; drag the
+  orange one to where that place is on the map, and the picture follows.
+  Both pins stay draggable. One pair shifts the picture; two or more also
+  turn and scale it (a similarity, least squares); with the aspect free and
+  four or more pairs, it also stretches and skews (an affine), and the panel
+  shows how far each pair misses, in metres.
 
   A KML GroundOverlay (LatLonBox with rotation, or gx:LatLonQuad) reads in and
   writes out, so pictures aligned for Google Earth, or by Wikimedia's overlay
@@ -63,7 +65,7 @@
 (function (global) {
   'use strict';
 
-  var VERSION = 'v1.2';
+  var VERSION = 'v1.3';
   var MAX_STRIPS = 48;
   var A64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
   var LEVELS = 9;
@@ -428,8 +430,8 @@
 
   // ════════════════════════════ Lining up (v1.2) ════════════════════════════
   var adjusting = false, matching = null, panel = null, panelText = null, panelBtns = null;
-  var savedTouchAction = '';
-  var handles = null, savedGestures = null, pointers = {}, gesture = null;
+  var lockAspect = true;        // corner handles and Match points keep the picture's shape
+  var handles = null, gesture = null;
   var matchLayer = null;
 
   function cp(map, ll) { var p = map.latLngToContainerPoint(ll); return [p.x, p.y]; }
@@ -546,38 +548,28 @@
     adjusting = true;
     expandMap(map);
     ensurePanel(map); ensureHandles(map);
-    savedGestures = {};
-    ['dragging', 'touchZoom', 'doubleClickZoom', 'scrollWheelZoom', 'boxZoom'].forEach(function (g) {
-      if (map[g]) { savedGestures[g] = map[g].enabled(); map[g].disable(); }
-    });
-    var c = map.getContainer();
-    // With Leaflet's own touch handlers off, the browser would take a finger on
-    // the map as a page scroll or zoom (and cancel ours): keep touches here.
-    savedTouchAction = c.style.touchAction; c.style.touchAction = 'none';
-    c.addEventListener('pointerdown', onDown, true);
-    c.addEventListener('wheel', onWheel, { capture: true, passive: false });
-
+    // The map keeps all its own gestures (pan, wheel and pinch zoom): only a
+    // drag that starts on the picture or a handle is the picture's.
+    map.getContainer().addEventListener('pointerdown', onDown, true);
     adjustPanel();
     syncBar(); placeHandles();
   }
+  function lockButton() {
+    return [lockAspect ? '🔒 Aspect locked' : '🔓 Aspect free', function () {
+      lockAspect = !lockAspect;
+      if (matching) { refit(); matchPanel(); } else adjustPanel();
+    }];
+  }
   function adjustPanel() {
-    showPanel('Drag, pinch, twist. Square handles stretch; the round one rotates.',
-      [['📍 Match points', startMatch], ['Done', function () { stopAdjust(); }, true]]);
+    showPanel('Drag the picture to move it. Square handles resize' + (lockAspect ? '' : ' and stretch') + ', the round one rotates. Zoom the map as usual.',
+      [lockButton(), ['📍 Match points', startMatch], ['Done', function () { stopAdjust(); }, true]]);
   }
   function stopAdjust(quiet) {
     var map = state && state.map;
     if (matching) stopMatch(true);
+    endGesture();
     adjusting = false;
-    pointers = {}; gesture = null;
-    if (map) {
-      Object.keys(savedGestures || {}).forEach(function (g) { if (savedGestures[g] && map[g]) map[g].enable(); });
-      var c = map.getContainer();
-      c.style.touchAction = savedTouchAction || '';
-      c.removeEventListener('pointerdown', onDown, true);
-      c.removeEventListener('wheel', onWheel, { capture: true });
-
-    }
-    savedGestures = null;
+    if (map) map.getContainer().removeEventListener('pointerdown', onDown, true);
     if (panel) panel.style.display = 'none';
     restoreMap(map);
     placeHandles();
@@ -585,68 +577,50 @@
     if (!quiet) changed();
   }
 
-  function inUi(t) { return !!(t && t.closest && (t.closest('.gs-picture-bar') || t.closest('.gs-picture-panel') || t.closest('.leaflet-control'))); }
+  function inUi(t) { return !!(t && t.closest && (t.closest('.gs-picture-bar') || t.closest('.gs-picture-panel') || t.closest('.leaflet-control') || t.closest('.gs-picture-pin'))); }
   function evPt(map, e) { var r = map.getContainer().getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; }
+  function onPicture(map, p) {
+    var f = fracAt(ll(map, p));
+    return f[0] >= 0 && f[0] <= 1 && f[1] >= 0 && f[1] <= 1;
+  }
 
   function onDown(e) {
-    if (!adjusting || matching || !state || inUi(e.target)) return;
-    var map = state.map;
-    e.preventDefault(); e.stopPropagation();
-    pointers[e.pointerId] = evPt(map, e);
+    if (!adjusting || !state || inUi(e.target)) return;
+    var map = state.map, p = evPt(map, e);
     var h = e.target && e.target.dataset && e.target.dataset.h;
-    gesture = { kind: h ? (h === 'rot' ? 'rot' : 'corner') : 'body', corner: h, start: cornersPx(map), ptrs: snapshot() };
+    if (gesture && e.pointerId === gesture.id) return;
+    if (gesture) {               // a second finger: the map's pinch, not ours
+      if (gesture.kind === 'body') endGesture(true);
+      return;
+    }
+    if (!h && (matching || !onPicture(map, p))) return;      // the map's own pan
+    e.preventDefault(); e.stopPropagation();
+    gesture = { kind: h ? (h === 'rot' ? 'rot' : 'corner') : 'body', corner: h, start: cornersPx(map), id: e.pointerId, from: p };
     window.addEventListener('pointermove', onMove, true);
     window.addEventListener('pointerup', onUp, true);
     window.addEventListener('pointercancel', onUp, true);
   }
-  function snapshot() { var o = {}; Object.keys(pointers).forEach(function (k) { o[k] = pointers[k].slice(); }); return o; }
-  function rebase() { gesture.start = cornersPx(state.map); gesture.ptrs = snapshot(); }
   function onMove(e) {
-    if (!gesture || !(e.pointerId in pointers)) return;
+    if (!gesture || e.pointerId !== gesture.id) return;
     e.preventDefault();
-    var map = state.map;
-    pointers[e.pointerId] = evPt(map, e);
-    var ids = Object.keys(gesture.ptrs).filter(function (k) { return k in pointers; });
-    if (ids.length !== Object.keys(pointers).length) { rebase(); return; }   // a finger joined: start afresh
-    var S = gesture.start, q;
-    if (gesture.kind === 'corner') q = stretch(S, gesture.corner, pointers[ids[0]]);
-    else if (gesture.kind === 'rot') q = rotateAbout(S, centre(S), angleBetween(centre(S), gesture.ptrs[ids[0]], pointers[ids[0]]), 1);
-    else if (ids.length === 1) {
-      var d = [pointers[ids[0]][0] - gesture.ptrs[ids[0]][0], pointers[ids[0]][1] - gesture.ptrs[ids[0]][1]];
-      q = mapPts(S, function (p) { return [p[0] + d[0], p[1] + d[1]]; });
-    } else {
-      var a0 = gesture.ptrs[ids[0]], b0 = gesture.ptrs[ids[1]], a1 = pointers[ids[0]], b1 = pointers[ids[1]];
-      var s = Math.hypot(b1[0] - a1[0], b1[1] - a1[1]) / (Math.hypot(b0[0] - a0[0], b0[1] - a0[1]) || 1);
-      var th = Math.atan2(b1[1] - a1[1], b1[0] - a1[0]) - Math.atan2(b0[1] - a0[1], b0[0] - a0[0]);
-      var m0 = [(a0[0] + b0[0]) / 2, (a0[1] + b0[1]) / 2], m1 = [(a1[0] + b1[0]) / 2, (a1[1] + b1[1]) / 2];
-      q = mapPts(S, function (p) { var x = p[0] - m0[0], y = p[1] - m0[1];
-        return [m1[0] + s * (x * Math.cos(th) - y * Math.sin(th)), m1[1] + s * (x * Math.sin(th) + y * Math.cos(th))]; });
-    }
+    var map = state.map, P = evPt(map, e), S = gesture.start, q;
+    if (gesture.kind === 'corner') q = stretch(S, gesture.corner, P);
+    else if (gesture.kind === 'rot') q = rotateAbout(S, centre(S), angleBetween(centre(S), gesture.from, P), 1);
+    else { var d = [P[0] - gesture.from[0], P[1] - gesture.from[1]]; q = mapPts(S, function (p) { return [p[0] + d[0], p[1] + d[1]]; }); }
     if (q) setCornersPx(map, q);
   }
   function onUp(e) {
-    delete pointers[e.pointerId];
-    if (Object.keys(pointers).length) { rebase(); return; }
+    if (!gesture || e.pointerId !== gesture.id) return;
+    endGesture();
+  }
+  function endGesture(handOver) {
     window.removeEventListener('pointermove', onMove, true);
     window.removeEventListener('pointerup', onUp, true);
     window.removeEventListener('pointercancel', onUp, true);
+    var had = !!gesture;
     gesture = null;
-    changed();
+    if (had && state) changed();
   }
-  var _wheelTimer = null;
-  function onWheel(e) {
-    if (!adjusting || matching || !state || inUi(e.target)) return;
-    e.preventDefault(); e.stopPropagation();
-    var map = state.map, S = cornersPx(map), at = evPt(map, e);
-    var q = e.shiftKey ? rotateAbout(S, at, (e.deltaY || e.deltaX) * 0.002, 1)
-                       : rotateAbout(S, at, 0, Math.exp(-e.deltaY * 0.0015));
-    setCornersPx(map, q);
-    clearTimeout(_wheelTimer); _wheelTimer = setTimeout(changed, 400);
-  }
-
-  // A tap in Match points (Leaflet's click: a pan is not a tap). The editor's
-  // own click handler stands aside while isAdjusting() (index.html).
-  function onMatchClick(e) { if (matching) onMatchTap([e.latlng.lat, e.latlng.lng]); }
 
   function mapPts(S, f) { return { tl: f(S.tl), tr: f(S.tr), bl: f(S.bl) }; }
   function centre(S) { return [(S.tr[0] + S.bl[0]) / 2, (S.tr[1] + S.bl[1]) / 2]; }
@@ -655,37 +629,55 @@
     return mapPts(S, function (p) { var x = p[0] - c[0], y = p[1] - c[1];
       return [c[0] + s * (x * Math.cos(th) - y * Math.sin(th)), c[1] + s * (x * Math.sin(th) + y * Math.cos(th))]; });
   }
-  // Stretch: the dragged corner follows the finger along the picture's own
-  // axes; the opposite corner stays put; no flipping through zero.
+  /*
+    A corner handle: the opposite corner stays put. Aspect locked (the
+    default): the picture scales evenly, by how far the finger has gone along
+    the diagonal. Aspect free: each side follows the finger along the
+    picture's own axes (stretch). Never through zero.
+  */
   function stretch(S, corner, P) {
     var U = [S.tr[0] - S.tl[0], S.tr[1] - S.tl[1]], V = [S.bl[0] - S.tl[0], S.bl[1] - S.tl[1]];
     var ku = (corner === 'tr' || corner === 'br') ? 1 : 0, kv = (corner === 'bl' || corner === 'br') ? 1 : 0;
     var O = [S.tl[0] + U[0] * (1 - ku) + V[0] * (1 - kv), S.tl[1] + U[1] * (1 - ku) + V[1] * (1 - kv)];
-    var d = [P[0] - O[0], P[1] - O[1]], det = U[0] * V[1] - U[1] * V[0];
-    if (!det) return null;
-    var a = (d[0] * V[1] - d[1] * V[0]) / det, b = (U[0] * d[1] - U[1] * d[0]) / det;   // d = aU + bV
-    var fu = Math.max(0.05, a * (ku ? 1 : -1)), fv = Math.max(0.05, b * (kv ? 1 : -1));
+    var d = [P[0] - O[0], P[1] - O[1]], fu, fv;
+    if (lockAspect) {
+      var K = [S.tl[0] + U[0] * ku + V[0] * kv - O[0], S.tl[1] + U[1] * ku + V[1] * kv - O[1]];
+      var kk = K[0] * K[0] + K[1] * K[1]; if (!kk) return null;
+      fu = fv = Math.max(0.05, (d[0] * K[0] + d[1] * K[1]) / kk);
+    } else {
+      var det = U[0] * V[1] - U[1] * V[0];
+      if (!det) return null;
+      var a = (d[0] * V[1] - d[1] * V[0]) / det, b = (U[0] * d[1] - U[1] * d[0]) / det;   // d = aU + bV
+      fu = Math.max(0.05, a * (ku ? 1 : -1)); fv = Math.max(0.05, b * (kv ? 1 : -1));
+    }
     var U2 = [U[0] * fu, U[1] * fu], V2 = [V[0] * fv, V[1] * fv];
     var tl = [O[0] - U2[0] * (1 - ku) - V2[0] * (1 - kv), O[1] - U2[1] * (1 - ku) - V2[1] * (1 - kv)];
     return { tl: tl, tr: [tl[0] + U2[0], tl[1] + U2[1]], bl: [tl[0] + V2[0], tl[1] + V2[1]] };
   }
 
-  // ── Match points ──
-  // pairs: [{ u, v (picture fractions, 0..1), at: [lat, lon] on the map }]
+  /*
+    ── Match points (v1.3) ──
+    Tap a place on the picture: a pair of numbered pins appears there, a teal
+    one fixed to the picture and an orange one for the map, on top. Drag the
+    orange pin to where that place really is (the picture fades while you
+    drag, so the map shows); the picture follows at once. Either pin can be
+    dragged again at any time: the teal one to put it more exactly on the
+    picture's feature, the orange one onto the map's. One pair moves the
+    picture; two or more also turn and scale it; with the aspect free, four or
+    more also stretch and skew it. The map pans and zooms as usual throughout.
+  */
   function startMatch() {
     var map = state.map;
-    matching = { pairs: [], pending: null, opacity: state.opacity };
-    Object.keys(savedGestures || {}).forEach(function (g) { if (savedGestures[g] && map[g]) map[g].enable(); });  // pan and zoom between taps
+    endGesture();
+    matching = { pairs: [], opacity: state.opacity, note: '' };
+    matchLayer = global.L.layerGroup().addTo(map);
     map.on('click', onMatchClick);
     placeHandles();
     matchPanel();
   }
   function stopMatch(quiet) {
     var map = state && state.map;
-    if (map) {
-      map.off('click', onMatchClick);
-      if (adjusting) ['dragging', 'touchZoom', 'doubleClickZoom', 'scrollWheelZoom', 'boxZoom'].forEach(function (g) { if (map[g]) map[g].disable(); });
-    }
+    if (map) map.off('click', onMatchClick);
     if (matching && state) { state.opacity = matching.opacity; if (state.layer) state.layer.setOpacity(state.opacity); syncBar(); }
     if (matchLayer && map) { try { map.removeLayer(matchLayer); } catch (e) {} }
     matchLayer = null;
@@ -693,15 +685,14 @@
     placeHandles();
     if (!quiet && adjusting) adjustPanel();
   }
-  function matchPanel(note) {
-    var n = matching.pairs.length;
-    var text = matching.pending
-      ? (n + 1) + ': now tap the same place on the map (pan and zoom as you need).'
-      : (n === 0 ? '1: tap a place you can recognise on the picture.'
-                 : (n + 1) + ': tap another place on the picture, or Done.');
-    if (note) text = note + ' ' + text;
-    var btns = [];
-    if (n || matching.pending) btns.push(['↶ Undo', undoMatch]);
+  function matchPanel() {
+    var P = matching.pairs, last = P[P.length - 1];
+    var text = !P.length ? 'Tap a place on the picture you can also find on the map: a corner, a junction, a building.'
+      : (!last.placed ? 'Drag the orange ' + P.length + ' to where that place is on the map.'
+      : 'Tap another place on the picture, or drag any pin to improve it.');
+    if (matching.note) text = matching.note + ' ' + text;
+    var btns = [lockButton()];
+    if (P.length) btns.push(['↶ Undo', undoMatch]);
     btns.push(['Done', function () { stopMatch(); }, true]);
     showPanel(text, btns);
   }
@@ -715,92 +706,105 @@
     var k = state.corners;
     return [k.tl[0] + (k.tr[0] - k.tl[0]) * u + (k.bl[0] - k.tl[0]) * v, k.tl[1] + (k.tr[1] - k.tl[1]) * u + (k.bl[1] - k.tl[1]) * v];
   }
-  function onMatchTap(at) {
+  function pinIcon(label, colour) {
+    return global.L.divIcon({ className: 'gs-picture-pin', iconSize: [28, 28], iconAnchor: [14, 14],
+      html: '<div style="width:28px;height:28px;border-radius:50%;background:' + colour + ';color:#fff;border:3px solid #fff;box-sizing:border-box;' +
+            'font:bold 12px/22px system-ui,sans-serif;text-align:center;box-shadow:0 1px 4px rgba(0,0,0,.6);cursor:grab;touch-action:none">' + label + '</div>' });
+  }
+  function onMatchClick(e) {
     if (!matching || !state) return;
-    if (!matching.pending) {
-      var f = fracAt(at);
-      if (!(f[0] >= -0.02 && f[0] <= 1.02 && f[1] >= -0.02 && f[1] <= 1.02)) { matchPanel('That was off the picture.'); return; }
-      matching.pending = { u: f[0], v: f[1] };
-      matching.opacity = state.opacity > 0.25 ? state.opacity : matching.opacity;
-      if (state.layer) state.layer.setOpacity(0.2);
-    } else {
-      matching.pairs.push({ u: matching.pending.u, v: matching.pending.v, at: at });
-      matching.pending = null;
+    var at = [e.latlng.lat, e.latlng.lng], f = fracAt(at);
+    if (!(f[0] >= 0 && f[0] <= 1 && f[1] >= 0 && f[1] <= 1)) { matching.note = 'That was off the picture.'; matchPanel(); return; }
+    var L = global.L, n = matching.pairs.length + 1;
+    var pr = { u: f[0], v: f[1], at: at, placed: false };
+    pr.line = L.polyline([at, at], { color: '#e0573a', weight: 2, dashArray: '4 4', interactive: false }).addTo(matchLayer);
+    pr.pin = L.marker(at, { draggable: true, icon: pinIcon(n, '#325756'), zIndexOffset: 500, keyboard: false, title: 'On the picture: drag onto the feature' }).addTo(matchLayer);
+    pr.mark = L.marker(at, { draggable: true, icon: pinIcon(n, '#e0573a'), zIndexOffset: 1000, keyboard: false, title: 'On the map: drag to where the feature really is' }).addTo(matchLayer);
+    pr.pin.on('dragstart', function () { pr.pinDrag = true; });
+    pr.pin.on('dragend', function () { pr.pinDrag = false; var q = pr.pin.getLatLng(), g = fracAt([q.lat, q.lng]); pr.u = g[0]; pr.v = g[1]; if (!pr.placed) { pr.at = [q.lat, q.lng]; } refit(); matchPanel(); });
+    pr.pin.on('drag', function () { pr.line.setLatLngs([pr.pin.getLatLng(), pr.mark.getLatLng()]); if (!pr.placed) pr.mark.setLatLng(pr.pin.getLatLng()); });
+    pr.mark.on('dragstart', function () { if (state.layer) state.layer.setOpacity(Math.min(0.3, matching.opacity)); });
+    pr.mark.on('drag', function () { pr.line.setLatLngs([pr.pin.getLatLng(), pr.mark.getLatLng()]); });
+    pr.mark.on('dragend', function () {
+      var q = pr.mark.getLatLng(); pr.at = [q.lat, q.lng]; pr.placed = true;
       if (state.layer) state.layer.setOpacity(matching.opacity);
-      var note = fitPairs();
-      matchPanel(note);
-      changed();
-    }
-    placeMatchMarks();
-    if (matching.pending) matchPanel();
+      refit(); matchPanel();
+    });
+    matching.pairs.push(pr);
+    matching.note = '';
+    matchPanel();
   }
   function undoMatch() {
-    if (matching.pending) { matching.pending = null; if (state.layer) state.layer.setOpacity(matching.opacity); }
-    else if (matching.pairs.length) { matching.pairs.pop(); if (matching.pairs.length >= 2) fitPairs(); }
-    placeMatchMarks(); matchPanel();
+    var pr = matching.pairs.pop();
+    if (pr) { matchLayer.removeLayer(pr.pin); matchLayer.removeLayer(pr.mark); matchLayer.removeLayer(pr.line); }
+    matching.note = '';
+    refit(); matchPanel();
   }
+  // The teal pins ride on the picture; an orange pin not yet dragged rides with its teal one.
   function placeMatchMarks() {
-    var L = global.L, map = state && state.map;
-    if (!L || !map) return;
-    if (matchLayer) { try { map.removeLayer(matchLayer); } catch (e) {} }
-    matchLayer = null;
     if (!matching) return;
-    matchLayer = L.layerGroup().addTo(map);
-    function mark(latlng, label, colour) {
-      L.marker(latlng, { interactive: false, keyboard: false, icon: L.divIcon({ className: '', iconSize: [20, 20], iconAnchor: [10, 10],
-        html: '<div style="width:20px;height:20px;border-radius:50%;background:' + colour + ';color:#fff;border:2px solid #fff;box-sizing:border-box;' +
-              'font:bold 11px/16px system-ui,sans-serif;text-align:center;box-shadow:0 1px 3px rgba(0,0,0,.6)">' + label + '</div>' }) }).addTo(matchLayer);
-    }
-    matching.pairs.forEach(function (p, i) {
-      var onPic = llAtFrac(p.u, p.v);
-      L.polyline([onPic, p.at], { color: '#e0573a', weight: 2, dashArray: '4 4', interactive: false }).addTo(matchLayer);
-      mark(onPic, i + 1, '#325756');
-      mark(p.at, i + 1, '#e0573a');
+    matching.pairs.forEach(function (pr) {
+      var a = llAtFrac(pr.u, pr.v);
+      if (pr.pin && !pr.pinDrag) pr.pin.setLatLng(a);
+      if (!pr.placed) { pr.at = a; if (pr.mark) pr.mark.setLatLng(a); }
+      if (pr.line) pr.line.setLatLngs([a, pr.at]);
     });
-    if (matching.pending) mark(llAtFrac(matching.pending.u, matching.pending.v), matching.pairs.length + 1, '#325756');
+  }
+  function refit() {
+    if (!matching) return;
+    var note = fitPairs();
+    matching.note = note;
+    placeMatchMarks();
+    changed();
   }
 
   /*
-    Fit the picture to the pairs, in a local plane in metres around their
-    centre (east, north). Picture coordinates are pixels with v pointing up,
-    so the fit keeps the picture the right way round. Two or three pairs: a
-    similarity (position, size, rotation); four or more: an affine (also
-    stretch and skew), both least squares. Returns a note on the misfit.
+    Fit the picture to the placed pairs, in a local plane in metres around
+    their centre (east, north). Picture coordinates are pixels with v pointing
+    up, so the fit keeps the picture the right way round. One pair: a shift.
+    Two or more: a similarity (position, size, rotation), least squares; with
+    the aspect free and four or more pairs, an affine (also stretch and skew).
+    Returns a note on the misfit.
   */
   function fitPairs() {
-    var P = matching.pairs, n = P.length;
-    if (n < 2) return '';
+    var P = matching.pairs.filter(function (p) { return p.placed; }), n = P.length;
+    if (!n) return '';
+    if (n === 1) {
+      var a0 = llAtFrac(P[0].u, P[0].v), dl = [P[0].at[0] - a0[0], P[0].at[1] - a0[1]], k = state.corners;
+      setCornersLL({ tl: [k.tl[0] + dl[0], k.tl[1] + dl[1]], tr: [k.tr[0] + dl[0], k.tr[1] + dl[1]], bl: [k.bl[0] + dl[0], k.bl[1] + dl[1]] });
+      return 'Moved to pair 1.';
+    }
     var sz = (state.layer && state.layer.size()) || [1, 1], W = sz[0], H = sz[1];
     var lat0 = 0, lon0 = 0;
     P.forEach(function (p) { lat0 += p.at[0] / n; lon0 += p.at[1] / n; });
     var kx = M_PER_DEG * Math.cos(lat0 * D2R), ky = M_PER_DEG;
     var pts = P.map(function (p) { return { u: p.u * W, v: -p.v * H, x: (p.at[1] - lon0) * kx, y: (p.at[0] - lat0) * ky }; });
-    var f;   // f(u, v) → [x, y]
-    if (n < 4) {
+    var affine = !lockAspect && n >= 4, f;   // f(u, v) → [x, y]
+    if (!affine) {
       // x = a u - b v + c,  y = b u + a v + d
       var mu = 0, mv = 0, mx = 0, my = 0;
       pts.forEach(function (q) { mu += q.u / n; mv += q.v / n; mx += q.x / n; my += q.y / n; });
       var sxx = 0, sab = 0, sba = 0;
       pts.forEach(function (q) { var u = q.u - mu, v = q.v - mv, x = q.x - mx, y = q.y - my;
         sxx += u * u + v * v; sab += u * x + v * y; sba += u * y - v * x; });
+      if (!sxx) return 'Those two pins are in the same place on the picture.';
       var a = sab / sxx, b = sba / sxx;
       f = function (u, v) { return [a * (u - mu) - b * (v - mv) + mx, b * (u - mu) + a * (v - mv) + my]; };
     } else {
-      // Normal equations for [u v 1] → x and → y.
       var M = [[0, 0, 0], [0, 0, 0], [0, 0, 0]], bx = [0, 0, 0], by = [0, 0, 0];
       pts.forEach(function (q) { var r = [q.u, q.v, 1];
         for (var i = 0; i < 3; i++) { bx[i] += r[i] * q.x; by[i] += r[i] * q.y; for (var j = 0; j < 3; j++) M[i][j] += r[i] * r[j]; } });
       var cx = solve3(M, bx), cy = solve3(M, by);
-      if (!cx || !cy) return 'Those points are in a line; add one off to the side.';
+      if (!cx || !cy) return 'Those pins are in a line; add one off to the side.';
       f = function (u, v) { return [cx[0] * u + cx[1] * v + cx[2], cy[0] * u + cy[1] * v + cy[2]]; };
     }
     function back(xy) { return [lat0 + xy[1] / ky, lon0 + xy[0] / kx]; }
     setCornersLL({ tl: back(f(0, 0)), tr: back(f(W, 0)), bl: back(f(0, -H)) });
-    if (n === 2) return 'Fitted to 2 pairs (position, size, rotation).';
+    if (n === 2) return 'Fitted to 2 pairs.';
     var res = pts.map(function (q) { var g = f(q.u, q.v); return Math.hypot(g[0] - q.x, g[1] - q.y); });
-    var worst = Math.max.apply(null, res);
-    return 'Fitted to ' + n + ' pairs' + (n < 4 ? ' (position, size, rotation)' : ' (also stretch and skew)') +
-      '; misses: ' + res.map(function (r) { return fmtM(r); }).join(', ') + (worst > 3 * (res.reduce(function (s, r) { return s + r; }, 0) / n) && n > 2 ? ' (check the largest pair).' : '.');
+    var mean = res.reduce(function (s, r) { return s + r; }, 0) / n, worst = Math.max.apply(null, res);
+    return 'Fitted to ' + n + ' pairs' + (affine ? ' (with stretch and skew)' : '') + '; misses: ' +
+      res.map(function (r, i) { return (matching.pairs.indexOf(P[i]) + 1) + ' ' + fmtM(r); }).join(', ') + (worst > 3 * mean ? ' (check the largest).' : '.');
   }
   function fmtM(m) { return m < 10 ? m.toFixed(1) + ' m' : m < 1000 ? Math.round(m) + ' m' : (m / 1000).toFixed(1) + ' km'; }
   function solve3(M, b) {
@@ -859,7 +863,7 @@
     b64Encode: b64Encode, b64Decode: b64Decode, boxToCorners: boxToCorners, cornersToBox: cornersToBox,
     picfitValue: picfitValue, parsePicfit: parsePicfit,
     add: add, normalise: normaliseAddress, startAdjust: startAdjust, stopAdjust: stopAdjust, isAdjusting: function () { return adjusting; },
-    _fitPairs: function (pairs) { matching = { pairs: pairs, pending: null, opacity: state.opacity }; var n = fitPairs(); matching = null; return n; }
+    _fitPairs: function (pairs) { matching = { pairs: pairs.map(function (p) { return Object.assign({ placed: true }, p); }), opacity: state.opacity }; var n = fitPairs(); matching = null; return n; }
   };
   global.GeosonifyPicture = API;
   if (typeof module !== 'undefined' && module.exports) module.exports = API;
