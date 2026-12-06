@@ -151,6 +151,13 @@
     .geosonify-locate a[data-state="on"] .geosonify-locate-core { opacity: 0; }
     .geosonify-locate a[data-state="wait"] { color: #1a73e8; animation: geosonify-locate-pulse 1s ease-in-out infinite; }
     @keyframes geosonify-locate-pulse { 50% { opacity: 0.35; } }
+    /* A display link fills the screen, under the iPhone's status bar and
+       Dynamic Island (viewport-fit=cover): the zoom buttons and the picture
+       bar (pic=, with its opacity slider) start below them (6 Dec 2026). */
+    .display-mode .leaflet-top { top: env(safe-area-inset-top, 0px); }
+    .display-mode .leaflet-left { left: env(safe-area-inset-left, 0px); }
+    .display-mode .gs-picture-bar { top: calc(env(safe-area-inset-top, 0px) + 10px) !important;
+      left: calc(env(safe-area-inset-left, 0px) + 54px) !important; right: calc(env(safe-area-inset-right, 0px) + 10px) !important; }
     /* In a Sky display link the tag sits top right, clear of the sky's own
        zoom buttons (top left) and readouts (bottom). */
     .geosonify-viewer-tag.geosonify-viewer-tag--sky {
@@ -596,6 +603,7 @@ window.GeosonifyGeoHack = (function () {
             <button class="btn btn-secondary import-pill" data-source="osmrelation" style="padding:5px 12px; font-size:12px; border-radius:20px; font-weight:500;">🗺️ OSM ID</button>
             <button class="btn btn-secondary import-pill" data-source="parcel" style="padding:5px 12px; font-size:12px; border-radius:20px; font-weight:500;">🏠 Parcel</button>
             <button class="btn btn-secondary import-pill" data-source="paste" style="padding:5px 12px; font-size:12px; border-radius:20px; font-weight:500;">📋 Paste</button>
+            <button class="btn btn-secondary import-pill" data-source="picture" style="padding:5px 12px; font-size:12px; border-radius:20px; font-weight:500;">🖼 Picture</button>
           </div>
           
           <!-- File upload panel (hidden by default) -->
@@ -611,6 +619,15 @@ window.GeosonifyGeoHack = (function () {
               <button id="pasteShapeLoad" class="btn btn-secondary" style="padding:6px 12px; font-size:13px;">Load</button>
               <span style="font-size:12px; color:#888;">GeoJSON or WKT (longitude latitude, WGS84)</span>
             </div>
+          </div>
+
+          <!-- Picture panel (WP3.10 slice 2): a picture to line up on the map -->
+          <div id="importPanel_picture" style="display:none;">
+            <div style="display:flex; gap:6px; align-items:center; margin-bottom:6px;">
+              <input type="text" id="pictureAddress" placeholder="commons:File_name.jpg, a Commons page, or https://…" spellcheck="false" autocapitalize="off" autocorrect="off" style="flex:1; min-width:0; padding:6px 8px; border:1px solid #ccc; border-radius:4px; font-size:13px;" />
+              <button id="pictureAdd" class="btn btn-secondary" style="padding:6px 12px; font-size:13px; white-space:nowrap;">Put on map</button>
+            </div>
+            <div style="font-size:12px; color:#888; margin-bottom:8px;">The picture lands in the middle of the map, half faded, ready to line up: drag, pinch and twist it, or match points. The link carries its address and alignment, not the picture. A KML GroundOverlay can be loaded with File, URL or Paste instead.</div>
           </div>
 
           <!-- URL panel (hidden by default) -->
@@ -1411,7 +1428,7 @@ window.GeosonifyGeoHack = (function () {
 <script src="js/lib/geosonify-sky-flip.js?v=20261119b"></script>
 <script src="js/lib/geosonify-annotations.js?v=20261014c"></script>
 <!-- pic= / picfit=: a picture lined up on the Earth map, carried in the link (WP3.10). -->
-<script src="js/lib/geosonify-picture.js?v=20261206b"></script>
+<script src="js/lib/geosonify-picture.js?v=20261206d"></script>
 <!-- ?wander=: the Sun, Moon and planets as paths. Astronomy Engine loads only when one is asked for. -->
 <script src="js/lib/geosonify-wanderers.js?v=20261129a"></script>
 <script src="js/lib/geosonify-moc.js?v=20261129b"></script>
@@ -1429,7 +1446,7 @@ window.GeosonifyGeoHack = (function () {
 <script src="js/lib/geosonify-bip39-entry.js?v=20261115a"></script>
 <script src="js/lib/geosonify-hpwords-entry.js?v=20261115a"></script>
 <!-- The FAQ and Examples text (70 KB) loads when its tab first opens (WP1.3). -->
-<script>window.GEOSONIFY_FAQ_SRC = 'js/lib/faq-data.js?v=20261206c';</script>
+<script>window.GEOSONIFY_FAQ_SRC = 'js/lib/faq-data.js?v=20261206e';</script>
 <script src="js/ui/faq-ui.js?v=20261206"></script>
 <script src="js/ui/tour.js?v=20261202a"></script>
   <script>
@@ -3636,6 +3653,8 @@ var randominitiallocation = randominitiallocations[Math.floor((randominitialloca
         // Display (viewer) mode is read-only: clicking must not clear the
         // shape, drop a pin, or rewrite the URL. Pan/zoom remain free.
         if (window.DISPLAY_MODE) return;
+        // Lining up a picture (pic=): taps belong to the picture, not the shape.
+        if (typeof GeosonifyPicture !== 'undefined' && GeosonifyPicture.isAdjusting()) return;
         const normalizedLng = normalizeLongitude(e.latlng.lng);
         const newCoord = [e.latlng.lat, normalizedLng];
         
@@ -12038,7 +12057,7 @@ function encodeRaw(sol) {
     document.querySelectorAll('.import-pill').forEach(pill => {
       pill.addEventListener('click', function() {
         const source = this.dataset.source;
-        const panels = ['file', 'url', 'wikidata', 'osmrelation', 'parcel', 'paste'];
+        const panels = ['file', 'url', 'wikidata', 'osmrelation', 'parcel', 'paste', 'picture'];
         const isActive = this.classList.contains('pill-active');
         
         // Deactivate all pills and hide all panels
@@ -12530,7 +12549,7 @@ function encodeRaw(sol) {
         p.style.background = '';
         p.style.color = '';
       });
-      const panels = ['file', 'url', 'wikidata', 'osmrelation', 'parcel', 'paste'];
+      const panels = ['file', 'url', 'wikidata', 'osmrelation', 'parcel', 'paste', 'picture'];
       for (const p of panels) {
         document.getElementById('importPanel_' + p).style.display = 'none';
       }
@@ -13847,6 +13866,23 @@ function encodeRaw(sol) {
       showToast('Picture placed: ' + (GeosonifyPicture.get().name || 'overlay'));
       return true;
     }
+    (function () {
+      const btn = document.getElementById('pictureAdd'), inp = document.getElementById('pictureAddress');
+      if (!btn || !inp) return;
+      const go = () => {
+        if (typeof GeosonifyPicture === 'undefined') return;
+        if (!inp.value.trim()) { showToast('Give the picture\u2019s address first'); return; }
+        btn.disabled = true;
+        GeosonifyPicture.add(inp.value).then(() => {
+          showToast('Picture on the map: line it up, then Done');
+          // Bring the map into view if the Import tab has scrolled it away.
+          try { const c = MapManager.getMap().getContainer(), r = c.getBoundingClientRect();
+                if (r.bottom < 80 || r.top > window.innerHeight - 80) c.scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch (e) {}
+        }).catch(err => showToast(err.message, 'error')).finally(() => { btn.disabled = false; });
+      };
+      btn.addEventListener('click', go);
+      inp.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); go(); } });
+    })();
     // A picture put on, moved or taken off changes what links carry.
     window.addEventListener('geosonify:picture', () => { try { updateCompactOutputs(); } catch (e) {} });
 

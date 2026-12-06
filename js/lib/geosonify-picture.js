@@ -1,5 +1,5 @@
 /*
-  geosonify-picture.js v1.1 — a picture lined up on the Earth map, carried in the link
+  geosonify-picture.js v1.2 — a picture lined up on the Earth map, carried in the link
 
   WP3.10 (6 Dec 2026). Any picture on the web (an old plan, a scanned map, a
   drone photo) drawn on the map where it belongs, rotated and stretched, with
@@ -15,6 +15,19 @@
                                    core decoder). Three corners fix position,
                                    size, rotation and skew: an affine fit, the
                                    same as a world file.
+
+    picop=<0-100>                  optional: how opaque the picture opens (v1.2)
+
+  Lining a picture up (v1.2): add(address) puts a picture in the middle of
+  the view at half opacity and starts Adjust. In Adjust, one finger moves
+  the picture, two fingers pinch to scale and twist to rotate; corner
+  handles stretch it (the opposite corner stays put), the round handle
+  rotates it; on a desktop the wheel scales and shift-wheel rotates. Map
+  gestures are handed back on Done. Match points is the precise way: tap a
+  spot on the picture, then the same spot on the map (the picture fades
+  while you do). Two or three pairs fit position, scale and rotation (a
+  similarity); four or more fit stretch and skew too (an affine, least
+  squares), and the bar shows how far each pair misses, in metres.
 
   A KML GroundOverlay (LatLonBox with rotation, or gx:LatLonQuad) reads in and
   writes out, so pictures aligned for Google Earth, or by Wikimedia's overlay
@@ -50,7 +63,7 @@
 (function (global) {
   'use strict';
 
-  var VERSION = 'v1.1';
+  var VERSION = 'v1.2';
   var MAX_STRIPS = 48;
   var A64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
   var LEVELS = 9;
@@ -174,7 +187,7 @@
 
   // ── Drawing ──
   var state = null;      // { pic, corners, url, page, name, opacity, layer, map }
-  var bar = null, barName = null, barOp = null, barKml = null;
+  var bar = null, barName = null, barOp = null, barKml = null, barAdj = null;
 
   /*
     The picture's pixel (u, v) is at TL + (TR-TL)·u/W + (BL-TL)·v/H in
@@ -183,7 +196,9 @@
     carries the opacity, so the strips' half-pixel overlaps leave no seams.
   */
   function makeLayer(L, url, corners, opacity) {
-    function at(u, v, W, H) {   // [lat, lon] of picture pixel (u, v)
+    var k0 = corners;
+    function at(u, v, W, H) {
+      var corners = k0;   // [lat, lon] of picture pixel (u, v)
       var tl = corners.tl, tr = corners.tr, bl = corners.bl;
       return [tl[0] + (tr[0] - tl[0]) * u / W + (bl[0] - tl[0]) * v / H,
               tl[1] + (tr[1] - tl[1]) * u / W + (bl[1] - tl[1]) * v / H];
@@ -197,7 +212,7 @@
         box.style.opacity = String(opacity);
         this._strips = [];
         var probe = this._probe = new Image();         // one load; strips reuse the cached picture
-        probe.onload = L.Util.bind(this._place, this);
+        probe.onload = L.Util.bind(function () { this._place(); if (state && state.onLoad) state.onLoad(); }, this);
         probe.onerror = function () { if (state && state.onError) state.onError(); };
         probe.src = url;
         map.getPanes().overlayPane.appendChild(box);
@@ -210,6 +225,8 @@
         this._box = null; this._strips = []; this._probe = null;
       },
       setOpacity: function (x) { if (this._box) this._box.style.opacity = String(x); },
+      setCorners: function (k) { k0 = k; this._place(); },
+      size: function () { var pr = this._probe; return pr && pr.naturalWidth ? [pr.naturalWidth, pr.naturalHeight] : null; },
       _strip: function (i) {
         var img = this._strips[i];
         if (img) return img;
@@ -240,6 +257,7 @@
           img.style.clipPath = n === 1 ? '' : 'inset(' + Math.max(0, r0 - 0.5) + 'px 0 ' + Math.max(0, H - r1 - 0.5) + 'px 0)';
         }
         if (state && state.fitPending) { state.fitPending = false; fitTo(map); }
+        if (state && state.layer === this) placeHandles();
       }
     });
     return new Layer();
@@ -273,20 +291,24 @@
     barOp.title = 'Opacity: slide down to see the map under the picture';
     barOp.setAttribute('aria-label', 'Picture opacity');
     barOp.setAttribute('style', 'flex:0 0 76px; width:76px;');
+    var adj = barAdj = document.createElement('button');
+    adj.type = 'button'; adj.textContent = '✎'; adj.title = 'Line the picture up: move, scale, rotate, or match points';
     var kml = barKml = document.createElement('button');
     kml.type = 'button'; kml.textContent = 'KML'; kml.title = 'Download this alignment as a KML GroundOverlay (Google Earth)';
     var x = document.createElement('button');
     x.type = 'button'; x.textContent = '✕'; x.title = 'Take the picture off';
-    [kml, x].forEach(function (b) {
+    [adj, kml, x].forEach(function (b) {
       b.setAttribute('style', 'flex:0 0 auto; height:28px; min-width:28px; padding:0 6px; border-radius:8px; border:1px solid #c6c6c8; background:#fff; color:#1c1c1e; cursor:pointer; font-size:12px;');
     });
-    [barName, barOp, kml, x].forEach(function (n) { bar.appendChild(n); });
+    [barName, barOp, adj, kml, x].forEach(function (n) { bar.appendChild(n); });
+    adj.addEventListener('click', function () { if (adjusting) stopAdjust(); else startAdjust(); });
     if (L && L.DomEvent) { L.DomEvent.disableClickPropagation(bar); L.DomEvent.disableScrollPropagation(bar); }
     barOp.addEventListener('input', function () {
       if (!state) return;
       state.opacity = (+barOp.value || 0) / 100;
       if (state.layer) state.layer.setOpacity(state.opacity);
     });
+    barOp.addEventListener('change', function () { changed(); });
     kml.addEventListener('click', function () {
       var k = toKml();
       if (!k) return;
@@ -310,6 +332,11 @@
     barName.title = label + ' — open its page';
     barOp.style.display = state.failed ? 'none' : '';
     barKml.style.display = state.failed ? 'none' : '';
+    // Lining up belongs to the editor, not to display links (viewers).
+    var viewer = !!global.DISPLAY_MODE || !!(document.body && document.body.classList.contains('display-mode'));
+    barAdj.style.display = (state.failed || viewer) ? 'none' : '';
+    barAdj.style.background = adjusting ? '#325756' : '#fff';
+    barAdj.style.color = adjusting ? '#fff' : '#1c1c1e';
     barOp.value = String(Math.round(state.opacity * 100));
   }
 
@@ -350,7 +377,7 @@
               name: opts.name || r.name, opacity: opts.opacity == null ? 1 : opts.opacity, layer: null, map: null, failed: false,
               // fit: frame the map on the picture now; fitIf: a test run once the
               // picture has loaded (a link with no place of its own is framed on it).
-              fitPending: !!(opts.fit || opts.fitIf), fitIf: opts.fitIf || null };
+              fitPending: !!(opts.fit || opts.fitIf), fitIf: opts.fitIf || null, onLoad: opts.onLoad || null };
     apply();
     var m = getMap();
     if (opts.fit && m) fitTo(m);
@@ -358,6 +385,7 @@
     return true;
   }
   function clear(quiet) {
+    if (adjusting) stopAdjust(true);
     if (state && state.layer && state.map) { try { state.map.removeLayer(state.layer); } catch (e) {} }
     state = null;
     syncBar();
@@ -372,14 +400,17 @@
     if (!state || state.failed) return '';
     var p = state.pic;
     var enc = /^commons:/i.test(p) ? 'commons:' + encodeURIComponent(p.slice(8)) : encodeURIComponent(p);
-    return '&pic=' + enc + '&picfit=' + picfitValue(state.corners);
+    var op = Math.round(state.opacity * 100);
+    return '&pic=' + enc + '&picfit=' + picfitValue(state.corners) + (op < 100 ? '&picop=' + op : '');
   }
   function fromUrlParams(params, opts) {
     var pic = params.get('pic'), fit = params.get('picfit');
     if (!pic && !fit) return false;
     var corners = parsePicfit(fit);
     if (!pic || !corners || !resolve(pic)) return null;           // present but unusable
-    return set(pic, corners, { fitIf: opts && opts.fitIf });
+    var op = params.get('picop'), o = null;
+    if (op != null && /^\d{1,3}$/.test(op)) o = Math.min(100, +op) / 100;
+    return set(pic, corners, { fitIf: opts && opts.fitIf, opacity: o });
   }
   function toKml() {
     if (!state) return '';
@@ -394,11 +425,441 @@
       '\t\t<rotation>' + b.rotation.toFixed(4) + '</rotation>\n\t</LatLonBox>\n</GroundOverlay>\n</kml>\n';
   }
 
+
+  // ════════════════════════════ Lining up (v1.2) ════════════════════════════
+  var adjusting = false, matching = null, panel = null, panelText = null, panelBtns = null;
+  var savedTouchAction = '';
+  var handles = null, savedGestures = null, pointers = {}, gesture = null;
+  var matchLayer = null;
+
+  function cp(map, ll) { var p = map.latLngToContainerPoint(ll); return [p.x, p.y]; }
+  function ll(map, p) { var q = map.containerPointToLatLng(global.L.point(p[0], p[1])); return [q.lat, q.lng]; }
+  function cornersPx(map) { var k = state.corners; return { tl: cp(map, k.tl), tr: cp(map, k.tr), bl: cp(map, k.bl) }; }
+  function setCornersPx(map, q) {
+    state.corners = { tl: ll(map, q.tl), tr: ll(map, q.tr), bl: ll(map, q.bl) };
+    if (state.layer) state.layer.setCorners(state.corners);
+    placeHandles(); placeMatchMarks();
+  }
+  function setCornersLL(k) {
+    state.corners = k;
+    if (state.layer) state.layer.setCorners(k);
+    placeHandles(); placeMatchMarks();
+  }
+
+  function ensurePanel(map) {
+    if (panel && panel.parentNode === map.getContainer()) return;
+    panel = document.createElement('div');
+    panel.className = 'gs-picture-panel';
+    panel.setAttribute('style', 'position:absolute; left:10px; right:10px; bottom:24px; z-index:1000; display:none; flex-wrap:wrap; align-items:center; gap:6px; ' +
+      'padding:6px 8px; border-radius:10px; background:rgba(50,87,86,.95); color:#fff; font:12.5px/1.35 -apple-system,system-ui,"Segoe UI",sans-serif; box-shadow:0 1px 5px rgba(0,0,0,.3);');
+    panelText = document.createElement('div');
+    panelText.setAttribute('style', 'flex:1 1 160px; min-width:0;');
+    panelBtns = document.createElement('div');
+    panelBtns.setAttribute('style', 'display:flex; gap:6px; flex-wrap:wrap; margin-left:auto;');
+    panel.appendChild(panelText); panel.appendChild(panelBtns);
+    if (global.L && global.L.DomEvent) { global.L.DomEvent.disableClickPropagation(panel); global.L.DomEvent.disableScrollPropagation(panel); }
+    map.getContainer().appendChild(panel);
+  }
+  function panelButtons(list) {
+    panelBtns.innerHTML = '';
+    list.forEach(function (b) {
+      var el = document.createElement('button');
+      el.type = 'button'; el.textContent = b[0];
+      el.setAttribute('style', 'height:30px; padding:0 10px; border-radius:8px; border:1px solid rgba(255,255,255,.6); cursor:pointer; font-size:12.5px; ' +
+        (b[2] ? 'background:#fff; color:#325756; font-weight:600;' : 'background:transparent; color:#fff;'));
+      el.addEventListener('click', b[1]);
+      panelBtns.appendChild(el);
+    });
+  }
+  function showPanel(text, buttons) {
+    panel.style.display = 'flex';
+    panelText.textContent = text;
+    panelButtons(buttons);
+  }
+
+  // ── Handles: four corners (stretch) and one round handle (rotate) ──
+  function ensureHandles(map) {
+    if (handles && handles.tl.parentNode === map.getContainer()) return;
+    handles = {};
+    ['tl', 'tr', 'bl', 'br', 'rot'].forEach(function (key) {
+      var h = document.createElement('div');
+      h.className = 'gs-picture-handle';
+      h.dataset.h = key;
+      var round = key === 'rot';
+      h.setAttribute('style', 'position:absolute; z-index:1001; width:26px; height:26px; margin:-13px 0 0 -13px; box-sizing:border-box; ' +
+        'border:3px solid #fff; background:' + (round ? '#e0573a' : '#325756') + '; border-radius:' + (round ? '50%' : '5px') + '; ' +
+        'box-shadow:0 1px 4px rgba(0,0,0,.5); touch-action:none; cursor:' + (round ? 'grab' : 'nwse-resize') + '; display:none;');
+      h.title = round ? 'Drag to rotate' : 'Drag to stretch (the opposite corner stays put)';
+      map.getContainer().appendChild(h);
+      handles[key] = h;
+    });
+  }
+  function placeHandles() {
+    if (!handles) return;
+    var show = !!(adjusting && !matching && state && state.map);
+    Object.keys(handles).forEach(function (k) { handles[k].style.display = show ? 'block' : 'none'; });
+    if (!show) return;
+    var q = cornersPx(state.map);
+    var br = [q.tr[0] + q.bl[0] - q.tl[0], q.tr[1] + q.bl[1] - q.tl[1]];
+    var pos = { tl: q.tl, tr: q.tr, bl: q.bl, br: br };
+    // Rotate handle: 34 px out from the middle of an edge, the first of top,
+    // right, bottom, left that is on the map and clear of the bar and panel.
+    var c = [(q.tr[0] + q.bl[0]) / 2, (q.tr[1] + q.bl[1]) / 2];
+    var mids = [[(q.tl[0] + q.tr[0]) / 2, (q.tl[1] + q.tr[1]) / 2], [(q.tr[0] + br[0]) / 2, (q.tr[1] + br[1]) / 2],
+                [(q.bl[0] + br[0]) / 2, (q.bl[1] + br[1]) / 2], [(q.tl[0] + q.bl[0]) / 2, (q.tl[1] + q.bl[1]) / 2]];
+    var map = state.map, sz = map.getSize(), cr = map.getContainer().getBoundingClientRect();
+    function blocked(p) {
+      if (p[0] < 14 || p[1] < 14 || p[0] > sz.x - 14 || p[1] > sz.y - 14) return true;
+      return [bar, panel].some(function (el) {
+        if (!el || el.style.display === 'none') return false;
+        var r = el.getBoundingClientRect();
+        return p[0] + cr.left > r.left - 14 && p[0] + cr.left < r.right + 14 && p[1] + cr.top > r.top - 14 && p[1] + cr.top < r.bottom + 14;
+      });
+    }
+    var cands = mids.map(function (m) { var dx = m[0] - c[0], dy = m[1] - c[1], l = Math.hypot(dx, dy) || 1; return [m[0] + dx / l * 34, m[1] + dy / l * 34]; });
+    pos.rot = cands.filter(function (p) { return !blocked(p); })[0] || cands[0];
+    Object.keys(pos).forEach(function (k) { handles[k].style.left = pos[k][0] + 'px'; handles[k].style.top = pos[k][1] + 'px'; });
+  }
+
+  // ── Adjust mode ──
+  // On a phone the editor's map is short; while lining up it grows to about
+  // 62% of the screen, and goes back on Done (not saved as the map height).
+  var savedMapHeight = null;
+  function mapBox() { var el = document.getElementById('mapContainerMobile'); return el && el.offsetParent !== null ? el : null; }
+  function expandMap(map) {
+    var el = mapBox();
+    if (!el || savedMapHeight !== null || el.offsetHeight >= window.innerHeight * 0.55) return;
+    savedMapHeight = el.style.height || '';
+    el.style.height = Math.round(window.innerHeight * 0.62) + 'px';
+    map.invalidateSize({ animate: false });
+    try { var r = el.getBoundingClientRect(); if (r.top < 0 || r.bottom > window.innerHeight) el.scrollIntoView({ block: 'start' }); } catch (e) {}
+  }
+  function restoreMap(map) {
+    var el = mapBox();
+    if (savedMapHeight === null) return;
+    if (el) { el.style.height = savedMapHeight; if (map) map.invalidateSize({ animate: false }); }
+    savedMapHeight = null;
+  }
+  function startAdjust() {
+    var map = state && state.map;
+    if (!map || state.failed) return;
+    adjusting = true;
+    expandMap(map);
+    ensurePanel(map); ensureHandles(map);
+    savedGestures = {};
+    ['dragging', 'touchZoom', 'doubleClickZoom', 'scrollWheelZoom', 'boxZoom'].forEach(function (g) {
+      if (map[g]) { savedGestures[g] = map[g].enabled(); map[g].disable(); }
+    });
+    var c = map.getContainer();
+    // With Leaflet's own touch handlers off, the browser would take a finger on
+    // the map as a page scroll or zoom (and cancel ours): keep touches here.
+    savedTouchAction = c.style.touchAction; c.style.touchAction = 'none';
+    c.addEventListener('pointerdown', onDown, true);
+    c.addEventListener('wheel', onWheel, { capture: true, passive: false });
+
+    adjustPanel();
+    syncBar(); placeHandles();
+  }
+  function adjustPanel() {
+    showPanel('Drag, pinch, twist. Square handles stretch; the round one rotates.',
+      [['📍 Match points', startMatch], ['Done', function () { stopAdjust(); }, true]]);
+  }
+  function stopAdjust(quiet) {
+    var map = state && state.map;
+    if (matching) stopMatch(true);
+    adjusting = false;
+    pointers = {}; gesture = null;
+    if (map) {
+      Object.keys(savedGestures || {}).forEach(function (g) { if (savedGestures[g] && map[g]) map[g].enable(); });
+      var c = map.getContainer();
+      c.style.touchAction = savedTouchAction || '';
+      c.removeEventListener('pointerdown', onDown, true);
+      c.removeEventListener('wheel', onWheel, { capture: true });
+
+    }
+    savedGestures = null;
+    if (panel) panel.style.display = 'none';
+    restoreMap(map);
+    placeHandles();
+    if (bar) syncBar();
+    if (!quiet) changed();
+  }
+
+  function inUi(t) { return !!(t && t.closest && (t.closest('.gs-picture-bar') || t.closest('.gs-picture-panel') || t.closest('.leaflet-control'))); }
+  function evPt(map, e) { var r = map.getContainer().getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; }
+
+  function onDown(e) {
+    if (!adjusting || matching || !state || inUi(e.target)) return;
+    var map = state.map;
+    e.preventDefault(); e.stopPropagation();
+    pointers[e.pointerId] = evPt(map, e);
+    var h = e.target && e.target.dataset && e.target.dataset.h;
+    gesture = { kind: h ? (h === 'rot' ? 'rot' : 'corner') : 'body', corner: h, start: cornersPx(map), ptrs: snapshot() };
+    window.addEventListener('pointermove', onMove, true);
+    window.addEventListener('pointerup', onUp, true);
+    window.addEventListener('pointercancel', onUp, true);
+  }
+  function snapshot() { var o = {}; Object.keys(pointers).forEach(function (k) { o[k] = pointers[k].slice(); }); return o; }
+  function rebase() { gesture.start = cornersPx(state.map); gesture.ptrs = snapshot(); }
+  function onMove(e) {
+    if (!gesture || !(e.pointerId in pointers)) return;
+    e.preventDefault();
+    var map = state.map;
+    pointers[e.pointerId] = evPt(map, e);
+    var ids = Object.keys(gesture.ptrs).filter(function (k) { return k in pointers; });
+    if (ids.length !== Object.keys(pointers).length) { rebase(); return; }   // a finger joined: start afresh
+    var S = gesture.start, q;
+    if (gesture.kind === 'corner') q = stretch(S, gesture.corner, pointers[ids[0]]);
+    else if (gesture.kind === 'rot') q = rotateAbout(S, centre(S), angleBetween(centre(S), gesture.ptrs[ids[0]], pointers[ids[0]]), 1);
+    else if (ids.length === 1) {
+      var d = [pointers[ids[0]][0] - gesture.ptrs[ids[0]][0], pointers[ids[0]][1] - gesture.ptrs[ids[0]][1]];
+      q = mapPts(S, function (p) { return [p[0] + d[0], p[1] + d[1]]; });
+    } else {
+      var a0 = gesture.ptrs[ids[0]], b0 = gesture.ptrs[ids[1]], a1 = pointers[ids[0]], b1 = pointers[ids[1]];
+      var s = Math.hypot(b1[0] - a1[0], b1[1] - a1[1]) / (Math.hypot(b0[0] - a0[0], b0[1] - a0[1]) || 1);
+      var th = Math.atan2(b1[1] - a1[1], b1[0] - a1[0]) - Math.atan2(b0[1] - a0[1], b0[0] - a0[0]);
+      var m0 = [(a0[0] + b0[0]) / 2, (a0[1] + b0[1]) / 2], m1 = [(a1[0] + b1[0]) / 2, (a1[1] + b1[1]) / 2];
+      q = mapPts(S, function (p) { var x = p[0] - m0[0], y = p[1] - m0[1];
+        return [m1[0] + s * (x * Math.cos(th) - y * Math.sin(th)), m1[1] + s * (x * Math.sin(th) + y * Math.cos(th))]; });
+    }
+    if (q) setCornersPx(map, q);
+  }
+  function onUp(e) {
+    delete pointers[e.pointerId];
+    if (Object.keys(pointers).length) { rebase(); return; }
+    window.removeEventListener('pointermove', onMove, true);
+    window.removeEventListener('pointerup', onUp, true);
+    window.removeEventListener('pointercancel', onUp, true);
+    gesture = null;
+    changed();
+  }
+  var _wheelTimer = null;
+  function onWheel(e) {
+    if (!adjusting || matching || !state || inUi(e.target)) return;
+    e.preventDefault(); e.stopPropagation();
+    var map = state.map, S = cornersPx(map), at = evPt(map, e);
+    var q = e.shiftKey ? rotateAbout(S, at, (e.deltaY || e.deltaX) * 0.002, 1)
+                       : rotateAbout(S, at, 0, Math.exp(-e.deltaY * 0.0015));
+    setCornersPx(map, q);
+    clearTimeout(_wheelTimer); _wheelTimer = setTimeout(changed, 400);
+  }
+
+  // A tap in Match points (Leaflet's click: a pan is not a tap). The editor's
+  // own click handler stands aside while isAdjusting() (index.html).
+  function onMatchClick(e) { if (matching) onMatchTap([e.latlng.lat, e.latlng.lng]); }
+
+  function mapPts(S, f) { return { tl: f(S.tl), tr: f(S.tr), bl: f(S.bl) }; }
+  function centre(S) { return [(S.tr[0] + S.bl[0]) / 2, (S.tr[1] + S.bl[1]) / 2]; }
+  function angleBetween(c, a, b) { return Math.atan2(b[1] - c[1], b[0] - c[0]) - Math.atan2(a[1] - c[1], a[0] - c[0]); }
+  function rotateAbout(S, c, th, s) {
+    return mapPts(S, function (p) { var x = p[0] - c[0], y = p[1] - c[1];
+      return [c[0] + s * (x * Math.cos(th) - y * Math.sin(th)), c[1] + s * (x * Math.sin(th) + y * Math.cos(th))]; });
+  }
+  // Stretch: the dragged corner follows the finger along the picture's own
+  // axes; the opposite corner stays put; no flipping through zero.
+  function stretch(S, corner, P) {
+    var U = [S.tr[0] - S.tl[0], S.tr[1] - S.tl[1]], V = [S.bl[0] - S.tl[0], S.bl[1] - S.tl[1]];
+    var ku = (corner === 'tr' || corner === 'br') ? 1 : 0, kv = (corner === 'bl' || corner === 'br') ? 1 : 0;
+    var O = [S.tl[0] + U[0] * (1 - ku) + V[0] * (1 - kv), S.tl[1] + U[1] * (1 - ku) + V[1] * (1 - kv)];
+    var d = [P[0] - O[0], P[1] - O[1]], det = U[0] * V[1] - U[1] * V[0];
+    if (!det) return null;
+    var a = (d[0] * V[1] - d[1] * V[0]) / det, b = (U[0] * d[1] - U[1] * d[0]) / det;   // d = aU + bV
+    var fu = Math.max(0.05, a * (ku ? 1 : -1)), fv = Math.max(0.05, b * (kv ? 1 : -1));
+    var U2 = [U[0] * fu, U[1] * fu], V2 = [V[0] * fv, V[1] * fv];
+    var tl = [O[0] - U2[0] * (1 - ku) - V2[0] * (1 - kv), O[1] - U2[1] * (1 - ku) - V2[1] * (1 - kv)];
+    return { tl: tl, tr: [tl[0] + U2[0], tl[1] + U2[1]], bl: [tl[0] + V2[0], tl[1] + V2[1]] };
+  }
+
+  // ── Match points ──
+  // pairs: [{ u, v (picture fractions, 0..1), at: [lat, lon] on the map }]
+  function startMatch() {
+    var map = state.map;
+    matching = { pairs: [], pending: null, opacity: state.opacity };
+    Object.keys(savedGestures || {}).forEach(function (g) { if (savedGestures[g] && map[g]) map[g].enable(); });  // pan and zoom between taps
+    map.on('click', onMatchClick);
+    placeHandles();
+    matchPanel();
+  }
+  function stopMatch(quiet) {
+    var map = state && state.map;
+    if (map) {
+      map.off('click', onMatchClick);
+      if (adjusting) ['dragging', 'touchZoom', 'doubleClickZoom', 'scrollWheelZoom', 'boxZoom'].forEach(function (g) { if (map[g]) map[g].disable(); });
+    }
+    if (matching && state) { state.opacity = matching.opacity; if (state.layer) state.layer.setOpacity(state.opacity); syncBar(); }
+    if (matchLayer && map) { try { map.removeLayer(matchLayer); } catch (e) {} }
+    matchLayer = null;
+    matching = null;
+    placeHandles();
+    if (!quiet && adjusting) adjustPanel();
+  }
+  function matchPanel(note) {
+    var n = matching.pairs.length;
+    var text = matching.pending
+      ? (n + 1) + ': now tap the same place on the map (pan and zoom as you need).'
+      : (n === 0 ? '1: tap a place you can recognise on the picture.'
+                 : (n + 1) + ': tap another place on the picture, or Done.');
+    if (note) text = note + ' ' + text;
+    var btns = [];
+    if (n || matching.pending) btns.push(['↶ Undo', undoMatch]);
+    btns.push(['Done', function () { stopMatch(); }, true]);
+    showPanel(text, btns);
+  }
+  function fracAt(latlng) {         // picture fraction (u, v) under a map point; exact in latitude/longitude
+    var k = state.corners;
+    var U = [k.tr[0] - k.tl[0], k.tr[1] - k.tl[1]], V = [k.bl[0] - k.tl[0], k.bl[1] - k.tl[1]];
+    var d = [latlng[0] - k.tl[0], latlng[1] - k.tl[1]], det = U[0] * V[1] - U[1] * V[0];
+    return [(d[0] * V[1] - d[1] * V[0]) / det, (U[0] * d[1] - U[1] * d[0]) / det];
+  }
+  function llAtFrac(u, v) {
+    var k = state.corners;
+    return [k.tl[0] + (k.tr[0] - k.tl[0]) * u + (k.bl[0] - k.tl[0]) * v, k.tl[1] + (k.tr[1] - k.tl[1]) * u + (k.bl[1] - k.tl[1]) * v];
+  }
+  function onMatchTap(at) {
+    if (!matching || !state) return;
+    if (!matching.pending) {
+      var f = fracAt(at);
+      if (!(f[0] >= -0.02 && f[0] <= 1.02 && f[1] >= -0.02 && f[1] <= 1.02)) { matchPanel('That was off the picture.'); return; }
+      matching.pending = { u: f[0], v: f[1] };
+      matching.opacity = state.opacity > 0.25 ? state.opacity : matching.opacity;
+      if (state.layer) state.layer.setOpacity(0.2);
+    } else {
+      matching.pairs.push({ u: matching.pending.u, v: matching.pending.v, at: at });
+      matching.pending = null;
+      if (state.layer) state.layer.setOpacity(matching.opacity);
+      var note = fitPairs();
+      matchPanel(note);
+      changed();
+    }
+    placeMatchMarks();
+    if (matching.pending) matchPanel();
+  }
+  function undoMatch() {
+    if (matching.pending) { matching.pending = null; if (state.layer) state.layer.setOpacity(matching.opacity); }
+    else if (matching.pairs.length) { matching.pairs.pop(); if (matching.pairs.length >= 2) fitPairs(); }
+    placeMatchMarks(); matchPanel();
+  }
+  function placeMatchMarks() {
+    var L = global.L, map = state && state.map;
+    if (!L || !map) return;
+    if (matchLayer) { try { map.removeLayer(matchLayer); } catch (e) {} }
+    matchLayer = null;
+    if (!matching) return;
+    matchLayer = L.layerGroup().addTo(map);
+    function mark(latlng, label, colour) {
+      L.marker(latlng, { interactive: false, keyboard: false, icon: L.divIcon({ className: '', iconSize: [20, 20], iconAnchor: [10, 10],
+        html: '<div style="width:20px;height:20px;border-radius:50%;background:' + colour + ';color:#fff;border:2px solid #fff;box-sizing:border-box;' +
+              'font:bold 11px/16px system-ui,sans-serif;text-align:center;box-shadow:0 1px 3px rgba(0,0,0,.6)">' + label + '</div>' }) }).addTo(matchLayer);
+    }
+    matching.pairs.forEach(function (p, i) {
+      var onPic = llAtFrac(p.u, p.v);
+      L.polyline([onPic, p.at], { color: '#e0573a', weight: 2, dashArray: '4 4', interactive: false }).addTo(matchLayer);
+      mark(onPic, i + 1, '#325756');
+      mark(p.at, i + 1, '#e0573a');
+    });
+    if (matching.pending) mark(llAtFrac(matching.pending.u, matching.pending.v), matching.pairs.length + 1, '#325756');
+  }
+
+  /*
+    Fit the picture to the pairs, in a local plane in metres around their
+    centre (east, north). Picture coordinates are pixels with v pointing up,
+    so the fit keeps the picture the right way round. Two or three pairs: a
+    similarity (position, size, rotation); four or more: an affine (also
+    stretch and skew), both least squares. Returns a note on the misfit.
+  */
+  function fitPairs() {
+    var P = matching.pairs, n = P.length;
+    if (n < 2) return '';
+    var sz = (state.layer && state.layer.size()) || [1, 1], W = sz[0], H = sz[1];
+    var lat0 = 0, lon0 = 0;
+    P.forEach(function (p) { lat0 += p.at[0] / n; lon0 += p.at[1] / n; });
+    var kx = M_PER_DEG * Math.cos(lat0 * D2R), ky = M_PER_DEG;
+    var pts = P.map(function (p) { return { u: p.u * W, v: -p.v * H, x: (p.at[1] - lon0) * kx, y: (p.at[0] - lat0) * ky }; });
+    var f;   // f(u, v) → [x, y]
+    if (n < 4) {
+      // x = a u - b v + c,  y = b u + a v + d
+      var mu = 0, mv = 0, mx = 0, my = 0;
+      pts.forEach(function (q) { mu += q.u / n; mv += q.v / n; mx += q.x / n; my += q.y / n; });
+      var sxx = 0, sab = 0, sba = 0;
+      pts.forEach(function (q) { var u = q.u - mu, v = q.v - mv, x = q.x - mx, y = q.y - my;
+        sxx += u * u + v * v; sab += u * x + v * y; sba += u * y - v * x; });
+      var a = sab / sxx, b = sba / sxx;
+      f = function (u, v) { return [a * (u - mu) - b * (v - mv) + mx, b * (u - mu) + a * (v - mv) + my]; };
+    } else {
+      // Normal equations for [u v 1] → x and → y.
+      var M = [[0, 0, 0], [0, 0, 0], [0, 0, 0]], bx = [0, 0, 0], by = [0, 0, 0];
+      pts.forEach(function (q) { var r = [q.u, q.v, 1];
+        for (var i = 0; i < 3; i++) { bx[i] += r[i] * q.x; by[i] += r[i] * q.y; for (var j = 0; j < 3; j++) M[i][j] += r[i] * r[j]; } });
+      var cx = solve3(M, bx), cy = solve3(M, by);
+      if (!cx || !cy) return 'Those points are in a line; add one off to the side.';
+      f = function (u, v) { return [cx[0] * u + cx[1] * v + cx[2], cy[0] * u + cy[1] * v + cy[2]]; };
+    }
+    function back(xy) { return [lat0 + xy[1] / ky, lon0 + xy[0] / kx]; }
+    setCornersLL({ tl: back(f(0, 0)), tr: back(f(W, 0)), bl: back(f(0, -H)) });
+    if (n === 2) return 'Fitted to 2 pairs (position, size, rotation).';
+    var res = pts.map(function (q) { var g = f(q.u, q.v); return Math.hypot(g[0] - q.x, g[1] - q.y); });
+    var worst = Math.max.apply(null, res);
+    return 'Fitted to ' + n + ' pairs' + (n < 4 ? ' (position, size, rotation)' : ' (also stretch and skew)') +
+      '; misses: ' + res.map(function (r) { return fmtM(r); }).join(', ') + (worst > 3 * (res.reduce(function (s, r) { return s + r; }, 0) / n) && n > 2 ? ' (check the largest pair).' : '.');
+  }
+  function fmtM(m) { return m < 10 ? m.toFixed(1) + ' m' : m < 1000 ? Math.round(m) + ' m' : (m / 1000).toFixed(1) + ' km'; }
+  function solve3(M, b) {
+    var A = M.map(function (r, i) { return r.concat([b[i]]); });
+    for (var c = 0; c < 3; c++) {
+      var piv = c; for (var r = c + 1; r < 3; r++) if (Math.abs(A[r][c]) > Math.abs(A[piv][c])) piv = r;
+      if (Math.abs(A[piv][c]) < 1e-12) return null;
+      var t = A[c]; A[c] = A[piv]; A[piv] = t;
+      for (var r2 = 0; r2 < 3; r2++) if (r2 !== c) { var k = A[r2][c] / A[c][c]; for (var j = c; j < 4; j++) A[r2][j] -= k * A[c][j]; }
+    }
+    return [A[0][3] / A[0][0], A[1][3] / A[1][1], A[2][3] / A[2][2]];
+  }
+
+  /*
+    add(address, opts): put a new picture in the middle of the view, about
+    60% of the map's width (less if the map is short), unrotated, at half
+    opacity, and start Adjust. address: commons:<name>, File:<name>, a
+    Commons page or upload address, or any https address. Returns a Promise
+    resolving to true, or rejecting with an Error saying why.
+  */
+  function normaliseAddress(a) {
+    a = String(a || '').trim();
+    if (/^File:/i.test(a)) return 'commons:' + a.slice(5).replace(/ /g, '_');
+    if (/^https?:\/\//i.test(a)) return picFromUrl(a);
+    return a;
+  }
+  function add(address, opts) {
+    opts = opts || {};
+    return new Promise(function (resolveP, reject) {
+      var pic = normaliseAddress(address);
+      var r = resolve(pic);
+      if (!r) { reject(new Error('Give a picture address: commons:<file name>, a Wikimedia Commons file page, or an https:// address.')); return; }
+      var map = getMap();
+      if (!map) { reject(new Error('The map is not ready yet.')); return; }
+      var probe = new Image();
+      probe.onload = function () {
+        if (!global.DISPLAY_MODE) expandMap(map);
+        var W = probe.naturalWidth, H = probe.naturalHeight, sz = map.getSize();
+        // Clear of the bar at the top and the Adjust panel at the bottom.
+        var top = 56, bottom = Math.max(top + 80, sz.y - 110);
+        var w = Math.min(sz.x * 0.6, (bottom - top) * 0.85 * W / H), h = w * H / W;
+        var c = [sz.x / 2, (top + bottom) / 2];
+        var corners = { tl: ll(map, [c[0] - w / 2, c[1] - h / 2]), tr: ll(map, [c[0] + w / 2, c[1] - h / 2]), bl: ll(map, [c[0] - w / 2, c[1] + h / 2]) };
+        set(pic, corners, { opacity: opts.opacity == null ? 0.5 : opts.opacity,
+          onLoad: function () { if (!adjusting) startAdjust(); } });
+        resolveP(true);
+      };
+      probe.onerror = function () { reject(new Error('That picture could not be loaded from ' + (r.url.split('/')[2] || 'its site') + '.')); };
+      probe.src = r.url;
+    });
+  }
+
   var API = {
     VERSION: VERSION, set: set, clear: clear, get: get, queryParams: queryParams, fromUrlParams: fromUrlParams,
     parseGroundOverlay: parseGroundOverlay, toKml: toKml, resolve: resolve, picFromUrl: picFromUrl,
     b64Encode: b64Encode, b64Decode: b64Decode, boxToCorners: boxToCorners, cornersToBox: cornersToBox,
-    picfitValue: picfitValue, parsePicfit: parsePicfit
+    picfitValue: picfitValue, parsePicfit: parsePicfit,
+    add: add, startAdjust: startAdjust, stopAdjust: stopAdjust, isAdjusting: function () { return adjusting; },
+    _fitPairs: function (pairs) { matching = { pairs: pairs, pending: null, opacity: state.opacity }; var n = fitPairs(); matching = null; return n; }
   };
   global.GeosonifyPicture = API;
   if (typeof module !== 'undefined' && module.exports) module.exports = API;
