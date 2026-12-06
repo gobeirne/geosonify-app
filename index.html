@@ -13959,7 +13959,25 @@ function encodeRaw(sol) {
       });
     })();
     // A picture put on, moved or taken off changes what links carry.
-    window.addEventListener('geosonify:picture', () => { try { updateCompactOutputs(); } catch (e) {} });
+    window.addEventListener('geosonify:picture', () => { try { updateCompactOutputs(); } catch (e) {} syncPictureInAddressBar(); });
+    /*
+      A link that holds only a picture (no place, no shape) is never rewritten
+      by updateCompactOutputs, which only touches the address bar when there is
+      a place to write. So the picture's own parameters are swapped in place
+      here, keeping every other parameter as it was (7 Dec 2026: moving the
+      Constantinople plan left its link unchanged).
+    */
+    function syncPictureInAddressBar() {
+      try {
+        if (typeof GeosonifyPicture === 'undefined') return;
+        if ((typeof lastSolution !== 'undefined' && lastSolution) || (typeof currentCardCoord !== 'undefined' && currentCardCoord)) return;
+        const keep = location.search.replace(/^\?/, '').split('&').filter(part => part && !/^(pic|picfit|picop)(=|$)/.test(part));
+        const add = GeosonifyPicture.queryParams().replace(/^&/, '');
+        const q = keep.concat(add ? add.split('&') : []).join('&');
+        const next = location.pathname + (q ? '?' + q : '') + location.hash;
+        if (next !== location.pathname + location.search + location.hash) history.replaceState(history.state, '', next);
+      } catch (e) { console.warn('[geosonify] could not update the picture in the address bar:', e); }
+    }
 
     // ── WP2.4: paste GeoJSON or WKT; export WKT; round-trip report ───────
     document.getElementById('pasteShapeLoad').addEventListener('click', function () {
