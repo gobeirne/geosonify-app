@@ -1345,7 +1345,7 @@ AES URL encryption → standard authenticated encryption, recommended for sensit
         intro: "Old maps, plans and photographs from Wikimedia Commons, each placed, rotated and stretched over today's map by its link alone. Fade them with the slider.",
         items: [
           { label: "Christchurch: the 1906 Exhibition plan over Hagley Park", href: "?basemap=aerial&pic=commons:NewZealandInternationalExhibitionBuildings_Plan.jpg&picfit=v-d0gVCp7~v-d0YVZH4~v-d0hQCe7&display", code: "pic=commons" },
-          { label: "London: the first seven Whitechapel murders on the 1894 Ordnance Survey", href: "?pic=commons:Whitechapel_Spitalfields_7_murders.JPG&picfit=Lvvfg0a9N~Lvvfi2c-I~LvvfwkStN&display", code: "pic=commons" },
+          { label: "London: the first seven Whitechapel murders, over the OS five-foot plan of 1893–1896", href: "?basemap=https%3A%2F%2Fapi.maptiler.com%2Ftiles%2Fuk-oslondon1k1893%2F%7Bz%7D%2F%7Bx%7D%2F%7By%7D.jpg&pic=commons:Whitechapel_Spitalfields_7_murders.JPG&picfit=Lvvfg0a9N~Lvvfi2c-I~LvvfwkStN&display", code: "pic=commons" },
           { label: "London: Stockwell station and depot as laid out in 1890", href: "?pic=commons:Original_Stockwell_station_layout.png&picfit=Lvvmtpslj~Lvvm1ACmw~LvvmsfoCs&display", code: "pic=commons" },
           { label: "London: the City and South London Railway, the first tube, 1890", href: "?pic=commons:City_and_South_London_Railway_Engineering_Drawing.jpg&picfit=Lvvf4EN_9~Lvvm1A6nk~LvvfwgxHv&display", code: "pic=commons" },
           { label: "Washington: Latrobe's White House site plan", href: "?basemap=aerial&pic=commons:Latrobe_White_House_cropa2.jpg&picfit=SSKT04ow7~SSKTz_rw8~SSKT0wYo7&display", code: "pic=commons" },
