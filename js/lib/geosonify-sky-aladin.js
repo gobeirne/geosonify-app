@@ -695,7 +695,7 @@
       mine.name = 'gs-picture-' + (++picSeq);
       try {
         var img = A.image(mine.spec.blobUrl, {
-          name: mine.spec.name || 'Picture', imgFormat: 'jpeg', wcs: mine.spec.wcs,
+          name: mine.spec.name || 'Picture', imgFormat: mine.spec.imgFormat || 'jpeg', wcs: mine.spec.wcs,
           successCallback: function () {
             if (pic !== mine) return;
             try { if (mine.layer && typeof mine.layer.setOpacity === 'function') mine.layer.setOpacity(mine.opacity); } catch (e) {}

@@ -1,6 +1,18 @@
 /*
   geosonify-sky-view.js  v0.13  — the in-app sky view
 
+  v0.19 (2026-12-06): YOUR OWN PICTURE ON THE SKY (WP3.9 step 3).
+  setOwnPicture({ pic, corners | header }) draws any picture whose pixels can
+  be read (commons: files via upload.wikimedia.org), placed by three corners
+  (pic= / picfit= on a sky link; GeosonifySkyPicfit), by a WCS header
+  (astrometry.net's wcs.fits), or in the middle of the view. On the bar,
+  📍 Match stars: tap a star on the picture (centred on its brightest pixels),
+  then the same star on the sky (snapped to the nearest catalogued star
+  within ~12 screen pixels, among those within 2.5 mag of the brightest there: the bright-star list, and Gaia DR3 at VizieR
+  unless outside lookups are off); 2–3 stars fit position, scale and
+  rotation, 4+ also stretch and skew, with each star's miss in arcseconds.
+  ⇅ flips a mirrored picture.
+
   v0.18 (2026-12-06): ONE PRESS PICTURE (WP3.9 step 2). setPicture(skypic)
   ('esahubble:heic1501a', or a reference from GeosonifySkyPictures) reads the
   picture's screen JPEG once, places it from its AVM tags, and draws it over
@@ -534,7 +546,17 @@
     var picX = el('button', 'flex:0 0 auto; width:28px; height:28px; border-radius:8px; border:1px solid #334155; ' +
       'background:#111827; color:#e5e7eb; cursor:pointer; font-size:14px; line-height:1;');
     picX.type = 'button'; picX.textContent = '\u2715'; picX.title = 'Take the picture off';
-    [picName, picOp, picX].forEach(function (n) { picBar.appendChild(n); });
+    // v0.19: lining up your own picture (pic= on a sky link): match stars, flip.
+    var picMatchBtn = el('button', 'flex:0 0 auto; height:28px; padding:0 8px; border-radius:8px; border:1px solid #334155; ' +
+      'background:#111827; color:#e5e7eb; cursor:pointer; font-size:12.5px; line-height:1; display:none;');
+    picMatchBtn.type = 'button'; picMatchBtn.textContent = '\ud83d\udccd Match stars';
+    picMatchBtn.title = 'Line the picture up: tap a star on the picture, then the same star on the sky';
+    var picFlipBtn = el('button', 'flex:0 0 auto; width:28px; height:28px; border-radius:8px; border:1px solid #334155; ' +
+      'background:#111827; color:#e5e7eb; cursor:pointer; font-size:14px; line-height:1; display:none;');
+    picFlipBtn.type = 'button'; picFlipBtn.textContent = '\u21c5'; picFlipBtn.title = 'Flip the picture top to bottom (for a mirrored picture, or a header read the wrong way up)';
+    picMatchBtn.addEventListener('click', function (ev) { ev.stopPropagation(); if (picMatch) stopPicMatch(); else startPicMatch(); });
+    picFlipBtn.addEventListener('click', function (ev) { ev.stopPropagation(); flipOwnPicture(); });
+    [picName, picOp, picMatchBtn, picFlipBtn, picX].forEach(function (n) { picBar.appendChild(n); });
     ['pointerdown', 'touchstart', 'mousedown', 'wheel'].forEach(function (t) {
       picBar.addEventListener(t, function (ev) { ev.stopPropagation(); }, { passive: true });
     });
@@ -543,6 +565,7 @@
       picWanted.opacity = (+picOp.value || 0) / 100;
       if (renderer && typeof renderer.setPictureOpacity === 'function') renderer.setPictureOpacity(picWanted.opacity);
     });
+    picOp.addEventListener('change', function () { if (picWanted && picWanted.own) emit('picture', getPicture()); });
     picX.addEventListener('click', function (ev) { ev.stopPropagation(); setPicture(null); });
     canvasWrap.appendChild(picBar);
 
@@ -602,7 +625,7 @@
       provTxt: provTxt, attrib: attrib,
       minus: minus, plus: plus, close: close, zIn: zIn, zOut: zOut,
       earthBtn: earthBtn, scaleTxt: scaleTxt, scaleBar: scaleBar,
-      picBar: picBar, picName: picName, picOp: picOp
+      picBar: picBar, picName: picName, picOp: picOp, picMatchBtn: picMatchBtn, picFlipBtn: picFlipBtn
     };
     syncPicBar();
 
@@ -1002,6 +1025,7 @@
   }
   function _picLabel() {
     if (!picWanted) return '';
+    if (picWanted.own) return picWanted.ref.name;
     var r = picWanted.rec, L = picWanted.loaded;
     var name = (r && r.name) || (L && L.title) || picWanted.ref.id;
     var who = (r && r.credit) || (L && L.credit) || '';
@@ -1012,7 +1036,7 @@
     if (!picWanted) { els.picBar.style.display = 'none'; return; }
     els.picBar.style.display = 'flex';
     var st = picWanted.state;
-    var label = st === 'loading' ? 'Loading picture\u2026 ' + picWanted.ref.id
+    var label = st === 'loading' ? 'Loading picture\u2026 ' + (picWanted.own ? picWanted.ref.name : picWanted.ref.id)
               : st === 'failed' ? 'Picture not shown: ' + (picWanted.why || 'it could not be loaded')
               : st === 'waiting' ? _picLabel() + ' (shown once the sky imagery is on)'
               : '\ud83d\uddbc ' + _picLabel();
@@ -1020,6 +1044,12 @@
     els.picName.title = label + ' \u2014 open its page';
     els.picName.href = picWanted.ref.page;
     els.picOp.style.display = st === 'shown' ? '' : 'none';
+    var canLine = !!(picWanted.own && st === 'shown' && !readOnly());
+    els.picMatchBtn.style.display = canLine ? '' : 'none';
+    els.picFlipBtn.style.display = canLine && !picMatch ? '' : 'none';
+    els.picMatchBtn.textContent = picMatch ? 'Done' : '\ud83d\udccd Match stars';
+    els.picMatchBtn.style.background = picMatch ? '#fbbf24' : '#111827';
+    els.picMatchBtn.style.color = picMatch ? '#0b0f19' : '#e5e7eb';
     els.picOp.value = String(Math.round((picWanted.opacity == null ? 1 : picWanted.opacity) * 100));
   }
   // The picture's centre and a field that frames it, from its WCS.
@@ -1038,18 +1068,28 @@
   function applyPicture(frame) {
     if (!picWanted || !picWanted.loaded) return;
     if (!renderer || rendererKind !== 'aladin' || typeof renderer.showPicture !== 'function') {
-      picWanted.state = 'waiting'; syncPicBar(); return;
+      picWanted.state = 'waiting'; syncPicBar();
+      // v0.19: the imagery renderer refuses a view zoomed in past its floor (a
+      // point's cell, say), and only it can draw pictures: frame the picture
+      // on the chart now, so the imagery can take over and show it.
+      if (frame && renderer && picWanted.own) {
+        framedOnShape = true;           // a field chosen on purpose: no re-match into the cell
+        try { var f0 = _ownFrame(picWanted); renderer.setCenter(f0.ra, f0.dec); renderer.setFovDeg(f0.fovDeg); draw(); retryImageryIfShallowEnough(renderer); } catch (e) {}
+      }
+      return;
     }
     var mine = picWanted;
     if (frame) {
-      var f = _picFrame(mine.loaded.wcs);
+      var f = mine.own ? _ownFrame(mine) : _picFrame(mine.loaded.wcs);
+      if (mine.own) framedOnShape = true;
       try { renderer.setCenter(f.ra, f.dec); renderer.setFovDeg(f.fovDeg); } catch (e) {}
     }
-    renderer.showPicture({ blobUrl: mine.loaded.blobUrl, wcs: mine.loaded.wcs, name: _picLabel() }).then(function () {
+    renderer.showPicture({ blobUrl: mine.loaded.blobUrl, wcs: mine.loaded.wcs, name: _picLabel(), imgFormat: mine.loaded.imgFormat }).then(function () {
       if (picWanted !== mine) return;
       mine.state = 'shown';
-      if (typeof renderer.setPictureOpacity === 'function') renderer.setPictureOpacity(mine.opacity);
+      if (typeof renderer.setPictureOpacity === 'function') renderer.setPictureOpacity(picMatch && picMatch.pending ? Math.min(0.15, mine.opacity) : mine.opacity);
       syncPicBar(); emit('picture', getPicture());
+      if (mine.matchWhenShown) { mine.matchWhenShown = false; if (!picMatch) startPicMatch(); }
     }, function (e) {
       if (picWanted !== mine || (e && e.message === 'replaced')) return;
       mine.state = 'failed'; mine.why = 'the sky viewer could not place it (' + (e && e.message || e) + ')';
@@ -1063,6 +1103,7 @@
     something that is not a picture we can fetch.
   */
   function setPicture(v, rec) {
+    if (picMatch) stopPicMatch(true);
     if (picWanted) {
       if (renderer && typeof renderer.hidePicture === 'function') renderer.hidePicture();
       if (picWanted.loaded && picWanted.loaded.blobUrl) { try { URL.revokeObjectURL(picWanted.loaded.blobUrl); } catch (e) {} }
@@ -1092,9 +1133,356 @@
     return true;
   }
   function getPicture() {
+    if (picWanted && picWanted.own) {
+      var PF = global.GeosonifySkyPicfit;
+      return { own: true, pic: picWanted.ref.pic, picfit: PF && picWanted.corners ? PF.picfitValue(picWanted.corners) : null,
+               picop: Math.round((picWanted.opacity == null ? 1 : picWanted.opacity) * 100),
+               state: picWanted.state, page: picWanted.ref.page, label: _picLabel(), opacity: picWanted.opacity, why: picWanted.why };
+    }
     if (!picWanted || !picWanted.ref || !picWanted.ref.skypic) return null;
     return { skypic: picWanted.ref.skypic, state: picWanted.state, page: picWanted.ref.page, label: _picLabel(),
              opacity: picWanted.opacity, why: picWanted.why };
+  }
+
+
+  /* ── v0.19: YOUR OWN PICTURE ON THE SKY (pic= / picfit= on a sky link) ──
+     WP3.9 step 3. Any picture whose server lets its pixels be read (Aladin
+     draws pictures by reading them: Wikimedia's upload server, ESA/Hubble,
+     ESA/Webb and ESO do). Placed by three corners (GeosonifySkyPicfit: a TAN
+     plane at the picture's middle), lined up by Match stars, or read from a
+     WCS header such as astrometry.net's. */
+  var PICFIT_SRC = 'js/lib/geosonify-sky-picfit.js?v=20261206';
+  var _picfitP = null;
+  function _picfitLib() {
+    if (global.GeosonifySkyPicfit) return Promise.resolve(global.GeosonifySkyPicfit);
+    if (_picfitP) return _picfitP;
+    _picfitP = new Promise(function (res, rej) {
+      var sc = document.createElement('script');
+      sc.src = PICFIT_SRC;
+      sc.onload = function () { global.GeosonifySkyPicfit ? res(global.GeosonifySkyPicfit) : rej(new Error('not loaded')); };
+      sc.onerror = function () { _picfitP = null; rej(new Error('could not load the picture code')); };
+      document.head.appendChild(sc);
+    });
+    return _picfitP;
+  }
+  function _ownFrame(mine) {
+    var PF = global.GeosonifySkyPicfit, k = mine.corners, W = mine.loaded.width, H = mine.loaded.height;
+    var c = PF.atFrac(k, W, H, 0.5, 0.5);
+    var d = Math.max(PF.sepArcsec(k.tr, k.bl), PF.sepArcsec(k.tl, PF.atFrac(k, W, H, 1, 1))) / 3600;
+    return { ra: c[0], dec: c[1], fovDeg: Math.max(d * 1.1, 1 / 60) };
+  }
+  // Read a picture's pixels (CORS), trying each address in turn.
+  function _loadPixels(urls) {
+    var i = 0;
+    function next(lastErr) {
+      if (i >= urls.length) return Promise.reject(lastErr || new Error('no address to read it from'));
+      var url = urls[i++];
+      var ctl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      var t = ctl ? setTimeout(function () { ctl.abort(); }, 30000) : null;
+      return fetch(url, ctl ? { mode: 'cors', signal: ctl.signal } : { mode: 'cors' }).then(function (r) {
+        if (t) clearTimeout(t);
+        if (!r.ok) throw new Error('the picture is not there (HTTP ' + r.status + ')');
+        return r.blob();
+      }).then(function (blob) {
+        var type = blob.type || (/\.png($|\?)/i.test(url) ? 'image/png' : 'image/jpeg');
+        var blobUrl = URL.createObjectURL(blob);
+        return new Promise(function (res, rej) {
+          var im = new Image();
+          im.onload = function () { res({ blobUrl: blobUrl, width: im.naturalWidth, height: im.naturalHeight, im: im, url: url,
+                                         imgFormat: /png/i.test(type) ? 'png' : 'jpeg' }); };
+          im.onerror = function () { URL.revokeObjectURL(blobUrl); rej(new Error('the picture would not decode')); };
+          im.src = blobUrl;
+        });
+      }, function (e) {
+        if (t) clearTimeout(t);
+        var why = e && e.name === 'AbortError' ? new Error('the picture took too long to arrive')
+                : e instanceof TypeError ? new Error((url.split('/')[2] || 'its site') + ' does not let other sites read its pictures, which the sky viewer needs')
+                : e;
+        throw why;
+      }).catch(function (e) { return next(e); });
+    }
+    return next(null);
+  }
+  /*
+    setOwnPicture(spec): spec = { pic, corners?, header?, opacity?, fit?,
+    match? }. pic: 'commons:<file>' or an https address. corners { tl, tr,
+    bl } as [ra, dec]; or header { wcs, width, height, origin } from
+    GeosonifySkyPicfit.parseHeader; or neither, and the picture is put in the
+    middle of the view, 60% of its width, north up, ready to Match stars.
+    Returns false for an address that cannot be used.
+  */
+  function setOwnPicture(spec) {
+    spec = spec || {};
+    var pic = String(spec.pic || '').trim();
+    if (!/^commons:.+/i.test(pic) && !/^https:\/\/\S+$/i.test(pic)) return false;
+    setPicture(null);
+    var name = /^commons:/i.test(pic) ? pic.slice(8).replace(/_/g, ' ').replace(/\.[a-z0-9]+$/i, '')
+             : decodeURIComponent(pic.split(/[?#]/)[0].split('/').pop() || 'Picture');
+    var page = /^commons:/i.test(pic) ? 'https://commons.wikimedia.org/wiki/File:' + encodeURIComponent(pic.slice(8).replace(/ /g, '_')) : pic;
+    var mine = picWanted = { own: true, ref: { pic: pic, name: name, page: page, id: name }, rec: null, state: 'loading',
+                             loaded: null, corners: spec.corners || null, opacity: spec.opacity == null ? 1 : spec.opacity, why: '' };
+    syncPicBar();
+    _picfitLib().then(function (PF) {
+      if (picWanted !== mine) return;
+      return _loadPixels(PF.pixelUrls(pic)).then(function (L) {
+        if (picWanted !== mine) { try { URL.revokeObjectURL(L.blobUrl); } catch (e) {} return; }
+        mine.loaded = L;
+        if (!mine.corners && spec.header) {
+          var h = spec.header;
+          mine.corners = PF.wcsToCorners(h.wcs, h.width || L.width, h.height || L.height, h.origin);
+          if (!mine.corners) throw new Error('the header does not place the picture');
+        }
+        var placed = !mine.corners;
+        if (placed) {
+          var c = renderer ? renderer.getCenter() : [mark.ra, mark.dec], f = renderer ? renderer.getFovDeg() : 1;
+          mine.corners = PF.cornersInView(c[0], c[1], f || 1, L.width, L.height);
+        }
+        L.wcs = PF.cornersToWcs(mine.corners, L.width, L.height);
+        applyPicture(!!spec.fit && !placed);
+        emit('picture', getPicture());
+        if (spec.match || placed) mine.matchWhenShown = true;
+      });
+    }).catch(function (e) {
+      if (picWanted !== mine) return;
+      mine.state = 'failed'; mine.why = (e && e.message) || String(e);
+      syncPicBar(); emit('picture', getPicture());
+    });
+    emit('picture', getPicture());
+    return true;
+  }
+  function setOwnCorners(k) {
+    var mine = picWanted, PF = global.GeosonifySkyPicfit;
+    if (!mine || !mine.own || !mine.loaded || !PF) return;
+    mine.corners = k;
+    mine.loaded.wcs = PF.cornersToWcs(k, mine.loaded.width, mine.loaded.height);
+    applyPicture(false);
+    placePicMarks();
+    emit('picture', getPicture());
+  }
+  function flipOwnPicture() {
+    var PF = global.GeosonifySkyPicfit;
+    if (picWanted && picWanted.own && picWanted.corners && PF) setOwnCorners(PF.flipVertical(picWanted.corners));
+  }
+
+  // ── Match stars ──
+  var picMatch = null;      // { pairs: [{u, v, ra, dec, snapped}], pending: {u, v}|null, opacity, note }
+  var picMatchBox = null, picMarks = null;
+  function _matchUi() {
+    if (!els) return;
+    if (!picMatchBox) {
+      picMatchBox = el('div', 'position:absolute; left:8px; right:8px; bottom:34px; z-index:11; display:none; flex-wrap:wrap; align-items:center; gap:6px; ' +
+        'padding:6px 8px; border-radius:10px; background:rgba(251,191,36,.95); color:#0b0f19; ' +
+        'font:12.5px/1.35 ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif; box-shadow:0 1px 5px rgba(0,0,0,.5);');
+      ['pointerdown', 'touchstart', 'mousedown', 'wheel', 'click'].forEach(function (t) {
+        picMatchBox.addEventListener(t, function (ev) { ev.stopPropagation(); }, { passive: true });
+      });
+      els.canvasWrap.appendChild(picMatchBox);
+      picMarks = el('div', 'position:absolute; left:0; top:0; right:0; bottom:0; z-index:10; pointer-events:none;');
+      els.canvasWrap.appendChild(picMarks);
+    }
+    if (!picMatch) { picMatchBox.style.display = 'none'; picMarks.innerHTML = ''; return; }
+    picMatchBox.style.display = 'flex';
+    var n = picMatch.pairs.length;
+    var txt = picMatch.busy ? 'Finding the star…'
+      : picMatch.pending ? (n + 1) + ': now tap the same star on the sky (the picture is faded; pan and zoom as you need).'
+      : (n === 0 ? '1: tap a star on the picture.' : (n + 1) + ': tap another star on the picture, or Done.');
+    picMatchBox.innerHTML = '';
+    var t = el('div', 'flex:1 1 180px; min-width:0;');
+    t.textContent = (picMatch.note ? picMatch.note + ' ' : '') + txt;
+    picMatchBox.appendChild(t);
+    if (n || picMatch.pending) {
+      var u = el('button', 'height:28px; padding:0 10px; border-radius:8px; border:1px solid rgba(0,0,0,.35); background:transparent; color:#0b0f19; cursor:pointer;');
+      u.type = 'button'; u.textContent = '↶ Undo'; u.addEventListener('click', function (ev) { ev.stopPropagation(); undoPicMatch(); });
+      picMatchBox.appendChild(u);
+    }
+    var d = el('button', 'height:28px; padding:0 12px; border-radius:8px; border:0; background:#0b0f19; color:#fbbf24; font-weight:600; cursor:pointer;');
+    d.type = 'button'; d.textContent = 'Done'; d.addEventListener('click', function (ev) { ev.stopPropagation(); stopPicMatch(); });
+    picMatchBox.appendChild(d);
+    placePicMarks();
+  }
+  // On a phone the editor's map box is short: while matching stars it grows
+  // to about 62% of the screen, and goes back on Done (as on the Earth map).
+  var _savedBoxH = null;
+  function _growBox() {
+    var b = document.getElementById('mapContainerMobile');
+    if (!b || b.offsetParent === null || _savedBoxH !== null || b.offsetHeight >= global.innerHeight * 0.55) return;
+    _savedBoxH = b.style.height || '';
+    b.style.height = Math.round(global.innerHeight * 0.62) + 'px';
+    try { global.dispatchEvent(new Event('resize')); } catch (e) {}
+    try { var r = b.getBoundingClientRect(); if (r.top < 0 || r.bottom > global.innerHeight) b.scrollIntoView({ block: 'start' }); } catch (e) {}
+  }
+  function _shrinkBox() {
+    if (_savedBoxH === null) return;
+    var b = document.getElementById('mapContainerMobile');
+    if (b) b.style.height = _savedBoxH;
+    _savedBoxH = null;
+    try { global.dispatchEvent(new Event('resize')); } catch (e) {}
+  }
+  function startPicMatch() {
+    if (!picWanted || !picWanted.own || picWanted.state !== 'shown' || readOnly()) return;
+    _growBox();
+    picMatch = { pairs: [], pending: null, opacity: picWanted.opacity, note: '' };
+    syncPicBar(); _matchUi();
+  }
+  function stopPicMatch(quiet) {
+    if (!picMatch) return;
+    var op = picMatch.opacity;
+    picMatch = null;
+    _shrinkBox();
+    if (picWanted) { picWanted.opacity = op; if (renderer && renderer.setPictureOpacity) renderer.setPictureOpacity(op); }
+    syncPicBar(); _matchUi();
+    if (!quiet) emit('picture', getPicture());
+  }
+  function undoPicMatch() {
+    if (!picMatch) return;
+    if (picMatch.pending) { picMatch.pending = null; _fade(false); }
+    else if (picMatch.pairs.length) { picMatch.pairs.pop(); if (picMatch.pairs.length >= 2) _refit(); }
+    picMatch.note = '';
+    _matchUi();
+  }
+  function _fade(on) {
+    if (!picWanted || !renderer || !renderer.setPictureOpacity) return;
+    renderer.setPictureOpacity(on ? Math.min(0.15, picMatch.opacity) : picMatch.opacity);
+  }
+  function _screenDeg() { var a = measuredAsp(); return a ? a / 3600 : null; }
+  /*
+    The star in the picture: the brightest pixel near the tap, then the
+    brightness-weighted centre of the 5 × 5 pixels around it, above their
+    floor. Needs the picture's pixels (read already, so no new request).
+  */
+  function _starInPicture(u, v) {
+    var L = picWanted.loaded, PF = global.GeosonifySkyPicfit;
+    try {
+      if (!L.data) {
+        var cv = document.createElement('canvas'); cv.width = L.width; cv.height = L.height;
+        var cx = cv.getContext('2d', { willReadFrequently: true }); cx.drawImage(L.im, 0, 0);
+        L.data = cx.getImageData(0, 0, L.width, L.height).data;
+      }
+      var scr = _screenDeg(), w = L.wcs, cd = PF.cdOf(w);
+      var picDeg = Math.sqrt(Math.abs(cd[0] * cd[3] - cd[1] * cd[2]));
+      var r = Math.max(3, Math.min(60, Math.round((scr ? 14 * scr : 0) / picDeg) || 8));
+      var x0 = Math.round(u * L.width), y0 = Math.round(v * L.height), best = -1, bx = x0, by = y0;
+      function lum(x, y) { var i = (y * L.width + x) * 4, d = L.data; return 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2]; }
+      for (var y = Math.max(0, y0 - r); y <= Math.min(L.height - 1, y0 + r); y++)
+        for (var x = Math.max(0, x0 - r); x <= Math.min(L.width - 1, x0 + r); x++) {
+          if ((x - x0) * (x - x0) + (y - y0) * (y - y0) > r * r) continue;
+          var l = lum(x, y); if (l > best) { best = l; bx = x; by = y; }
+        }
+      var floor = Infinity, pts = [];
+      for (var yy = by - 2; yy <= by + 2; yy++) for (var xx = bx - 2; xx <= bx + 2; xx++) {
+        if (xx < 0 || yy < 0 || xx >= L.width || yy >= L.height) continue;
+        var ll = lum(xx, yy); pts.push([xx, yy, ll]); if (ll < floor) floor = ll;
+      }
+      var sw = 0, sx = 0, sy = 0;
+      pts.forEach(function (p) { var wgt = p[2] - floor; sw += wgt; sx += wgt * (p[0] + 0.5); sy += wgt * (p[1] + 0.5); });
+      if (!sw) return [u, v];
+      return [sx / sw / L.width, sy / sw / L.height];
+    } catch (e) { return [u, v]; }     // a picture that cannot be read back: the tap as it was
+  }
+  /*
+    The star on the sky: the brightest catalogued star within about 14 screen
+    pixels of the tap, from the bright-star list (to magnitude 5) and, unless
+    outside lookups are off, Gaia DR3 at CDS VizieR (to G 19). Resolves
+    { ra, dec, label } or null (nothing near: the tap is used as it is).
+  */
+  function _starOnSky(ra, dec) {
+    var scr = _screenDeg() || (renderer ? renderer.getFovDeg() / 400 : 0.01);
+    var rad = Math.max(1 / 3600, 12 * scr);
+    var cands = [];
+    try {
+      var S = global.GeosonifySkyStars;
+      if (S && S.near) S.near(ra, dec, rad).forEach(function (s) {
+        var a = s.ra != null ? s : { ra: s[0], dec: s[1], mag: s[2], label: s[3] };
+        cands.push({ ra: +a.ra, dec: +a.dec, mag: +a.mag, label: a.label || a.name || '' });
+      });
+    } catch (e) {}
+    var pick = function () { return _pickStar(cands, ra, dec); };
+    if (_lookupsOff()) return Promise.resolve(pick());
+    var url = 'https://vizier.cds.unistra.fr/viz-bin/asu-tsv?-source=I/355/gaiadr3&-c=' +
+      encodeURIComponent(ra.toFixed(6) + (dec >= 0 ? ' +' : ' ') + dec.toFixed(6)) + '&-c.rs=' + (rad * 3600).toFixed(2) +
+      '&-out=RA_ICRS,DE_ICRS,Gmag&-sort=Gmag&-out.max=20&Gmag=%3C19';
+    var ctl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    var t = ctl ? setTimeout(function () { ctl.abort(); }, 8000) : null;
+    return fetch(url, ctl ? { signal: ctl.signal } : {}).then(function (r) { return r.ok ? r.text() : ''; }).then(function (txt) {
+      if (t) clearTimeout(t);
+      String(txt || '').split('\n').forEach(function (line) {
+        if (!line || line.charAt(0) === '#') return;
+        var f = line.split('\t');
+        if (f.length >= 3 && isFinite(parseFloat(f[0])) && isFinite(parseFloat(f[1])) && isFinite(parseFloat(f[2])) && /^\s*[\d.+-]/.test(f[0]))
+          cands.push({ ra: parseFloat(f[0]), dec: parseFloat(f[1]), mag: parseFloat(f[2]), label: 'Gaia G ' + parseFloat(f[2]).toFixed(1) });
+      });
+      return pick();
+    }, function () { if (t) clearTimeout(t); return pick(); });
+  }
+  /*
+    Which catalogued star was meant: the nearest to the tap among those within
+    2.5 magnitudes of the brightest there. A faint star beside a bright one
+    can still be chosen by tapping it; a crowd of faint stars too faint to
+    show in the picture cannot pull the tap away from the one that shows.
+  */
+  function _pickStar(c, ra, dec) {
+    c = c.filter(function (s) { return isFinite(s.ra) && isFinite(s.dec); });
+    if (!c.length) return null;
+    var top = Math.min.apply(null, c.map(function (s) { return isFinite(s.mag) ? s.mag : 99; }));
+    var PF = global.GeosonifySkyPicfit;
+    c = c.filter(function (s) { return (isFinite(s.mag) ? s.mag : 99) <= top + 2.5; });
+    c.sort(function (a, b) { return PF.sepArcsec([a.ra, a.dec], [ra, dec]) - PF.sepArcsec([b.ra, b.dec], [ra, dec]); });
+    return c[0];
+  }
+
+  function picMatchTap(p) {
+    var mine = picWanted, PF = global.GeosonifySkyPicfit;
+    if (!picMatch || !mine || !mine.own || !mine.loaded || !PF || picMatch.busy) return;
+    var L = mine.loaded;
+    if (!picMatch.pending) {
+      var f = PF.fracOf(mine.corners, L.width, L.height, p.ra, p.dec);
+      if (!f || f[0] < -0.02 || f[0] > 1.02 || f[1] < -0.02 || f[1] > 1.02) { picMatch.note = 'That was off the picture.'; _matchUi(); return; }
+      var s = _starInPicture(f[0], f[1]);
+      picMatch.pending = { u: s[0], v: s[1] };
+      picMatch.note = '';
+      _fade(true); _matchUi();
+      return;
+    }
+    picMatch.busy = true; _matchUi();
+    _starOnSky(p.ra, p.dec).then(function (star) {
+      if (!picMatch || picWanted !== mine) return;
+      picMatch.busy = false;
+      var pr = { u: picMatch.pending.u, v: picMatch.pending.v, ra: star ? star.ra : p.ra, dec: star ? star.dec : p.dec, snapped: star ? (star.label || 'a star') : null };
+      picMatch.pairs.push(pr);
+      picMatch.pending = null;
+      _fade(false);
+      picMatch.note = (star ? 'Snapped to ' + (star.label || 'a catalogued star') + '.' : 'No catalogued star there: used the tap.') +
+        (picMatch.pairs.length >= 2 ? ' ' + _refit() : '');
+      _matchUi();
+    });
+  }
+  function _refit() {
+    var PF = global.GeosonifySkyPicfit, L = picWanted.loaded, P = picMatch.pairs;
+    var r = PF.fitPairs(P, L.width, L.height);
+    if (!r) return 'Those stars are in a line: add one off to the side.';
+    setOwnCorners(r.corners);
+    function fmt(a) { return a < 10 ? a.toFixed(1) + '"' : a < 600 ? Math.round(a) + '"' : (a / 60).toFixed(1) + "'"; }
+    return 'Fitted to ' + P.length + ' stars' + (P.length < 4 ? ' (position, scale, rotation)' : ' (also stretch and skew)') +
+      (P.length > 2 ? '; misses: ' + r.residualsArcsec.map(fmt).join(', ') + '.' : '.');
+  }
+  function placePicMarks() {
+    if (!picMarks) return;
+    picMarks.innerHTML = '';
+    if (!picMatch || !picWanted || !picWanted.loaded || !renderer) return;
+    var PF = global.GeosonifySkyPicfit, L = picWanted.loaded, k = picWanted.corners;
+    function mark(ra, dec, label, colour) {
+      var q = renderer.project(ra, dec); if (!q) return;
+      var d = el('div', 'position:absolute; width:18px; height:18px; margin:-9px 0 0 -9px; border-radius:50%; box-sizing:border-box; ' +
+        'border:2px solid ' + colour + '; color:' + colour + '; font:bold 10px/14px system-ui,sans-serif; text-align:center; text-shadow:0 0 3px #000;');
+      d.style.left = q[0] + 'px'; d.style.top = q[1] + 'px'; d.textContent = label;
+      picMarks.appendChild(d);
+    }
+    picMatch.pairs.forEach(function (p, i) {
+      var a = PF.atFrac(k, L.width, L.height, p.u, p.v);
+      if (a) mark(a[0], a[1], i + 1, '#38bdf8');
+      mark(p.ra, p.dec, i + 1, '#fbbf24');
+    });
+    if (picMatch.pending) { var b = PF.atFrac(k, L.width, L.height, picMatch.pending.u, picMatch.pending.v); if (b) mark(b[0], b[1], picMatch.pairs.length + 1, '#38bdf8'); }
   }
 
   function setCompare(key, swipe) {
@@ -1843,6 +2231,7 @@
     r.on('zoom', function () { emit('view'); });
     r.on('resize', function () { emit('view'); });
     r.on('move', draw);
+    r.on('move', placePicMarks); r.on('zoom', placePicMarks); r.on('resize', placePicMarks);   // v0.19
     r.on('zoom', function () {
       if (provenance) {
         var Sky2 = _Sky();
@@ -1859,6 +2248,7 @@
     if (typeof r.setImagery === 'function') r.setImagery(imageryMode);
     r.on('imagery', function () { showAttribution(); emit('imagery', getImagery()); syncCmpButton(); });
     r.on('click', function (p) {
+      if (picMatch) { picMatchTap(p); return; }      // v0.19: lining up a picture
       var asp = measuredAsp();
       var radius = (asp && isFinite(asp)) ? asp * CLICK_PICK_PX : null;
       if (readOnly()) {
@@ -2307,6 +2697,11 @@
     getCompare: getCompare,
     setPicture: setPicture,
     getPicture: getPicture,
+    setOwnPicture: setOwnPicture,
+    flipPicture: flipOwnPicture,
+    isMatchingStars: function () { return !!picMatch; },
+    _picMatchTap: function (p) { picMatchTap(p); },          // for tests
+    _ownPicture: function () { return picWanted && picWanted.own ? picWanted : null; },   // for tests
     _compareRenderer: function () { return cmp && cmp.ready ? cmp.r2 : null; },   // for tests
     getHost: function () { return host; },
     getCanvasWrap: function () { return els ? els.canvasWrap : null; },

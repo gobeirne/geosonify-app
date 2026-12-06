@@ -858,7 +858,7 @@
     parseGroundOverlay: parseGroundOverlay, toKml: toKml, resolve: resolve, picFromUrl: picFromUrl,
     b64Encode: b64Encode, b64Decode: b64Decode, boxToCorners: boxToCorners, cornersToBox: cornersToBox,
     picfitValue: picfitValue, parsePicfit: parsePicfit,
-    add: add, startAdjust: startAdjust, stopAdjust: stopAdjust, isAdjusting: function () { return adjusting; },
+    add: add, normalise: normaliseAddress, startAdjust: startAdjust, stopAdjust: stopAdjust, isAdjusting: function () { return adjusting; },
     _fitPairs: function (pairs) { matching = { pairs: pairs, pending: null, opacity: state.opacity }; var n = fitPairs(); matching = null; return n; }
   };
   global.GeosonifyPicture = API;
