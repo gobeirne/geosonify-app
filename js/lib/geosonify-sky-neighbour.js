@@ -247,9 +247,23 @@
     return decDeg >= z.decMin - 0.2 && decDeg <= z.decMax + 0.2;
   }
 
+  /*
+    RELEASES. `release` is the release id geosonify-starpin-target.js files a
+    starpin under, and `label` is the prefix of every star name this returns
+    ("Gaia DR3 5382…"), which is how a star carries its release through the
+    map and into the log. `gavoTable` is GAVO's copy of the same release.
+
+    Gaia DR4 (2 Dec 2026) is NOT here yet, on purpose: no source a browser can
+    reach serves it (CDS is down and has no DR4 catalogue id yet; GAVO has not
+    announced a DR4 table; the ESA archive refuses synchronous jobs when busy).
+    sky-check.html probes for it. When a source turns green, DR4 is one entry
+    here, with its own source and gavoTable, and nothing else in this file
+    changes. Its source_ids are NOT DR3's: a row must never be relabelled.
+  */
   var CATALOGUES = {
     gaia: {
       source: 'I/355/gaiadr3', label: 'Gaia DR3',
+      release: 'gaia-dr3', gavoTable: 'gaia.dr3lite',
       cols: 'RA_ICRS,DE_ICRS,Source,Plx,Gmag',
       idCol: 'Source', plxCol: 'Plx', magCol: 'Gmag',
       raCol: 'RA_ICRS', decCol: 'DE_ICRS'
@@ -309,10 +323,10 @@
   var GAVO_TAP = 'https://dc.g-vo.org/tap/sync';
   var GAVO_COLS = { source_id: 'Source', ra: 'RA_ICRS', dec: 'DE_ICRS',
                     parallax: 'Plx', phot_g_mean_mag: 'Gmag' };
-  function gavoQuery(ra, dec, radiusArcmin, limit) {
+  function gavoQuery(ra, dec, radiusArcmin, limit, table) {
     var c = "POINT('ICRS', ra, dec)", p = "POINT('ICRS', " + ra.toFixed(6) + ', ' + dec.toFixed(6) + ')';
     var adql = 'SELECT TOP ' + limit + ' source_id, ra, dec, parallax, phot_g_mean_mag, ' +
-      'DISTANCE(' + c + ', ' + p + ') AS sep FROM gaia.dr3lite WHERE 1 = CONTAINS(' + c +
+      'DISTANCE(' + c + ', ' + p + ') AS sep FROM ' + (table || 'gaia.dr3lite') + ' WHERE 1 = CONTAINS(' + c +
       ", CIRCLE('ICRS', " + ra.toFixed(6) + ', ' + dec.toFixed(6) + ', ' + (radiusArcmin / 60).toFixed(6) +
       ')) ORDER BY sep';
     return GAVO_TAP + '?REQUEST=doQuery&LANG=ADQL&FORMAT=csv&QUERY=' + encodeURIComponent(adql);
@@ -494,7 +508,7 @@
       return String(text).split('\n').some(function (l) {
         return l.charAt(0) !== '#' && l.split('\t').indexOf(cat.raCol) !== -1; });
     }
-    var gavoUrl = cat === CATALOGUES.gaia ? gavoQuery(ra, lat, radiusArcmin, limit) : null;
+    var gavoUrl = cat.gavoTable ? gavoQuery(ra, lat, radiusArcmin, limit, cat.gavoTable) : null;
     return catalogueFetch(query, isTable, gavoUrl)
       .then(function (got) {
         if (!got) return null;
@@ -536,6 +550,7 @@
             name: name, con: null, distLy: ly,
             sepDeg: sepDeg
           };
+          if (cat.release) star.release = cat.release;
           return {
             tier: 'remote', coarse: false, catalogue: cat.label,
             star: star, offset: earthOffset(lat, lon, star.dec, star.ra),

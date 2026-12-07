@@ -859,7 +859,7 @@ body{padding:0;display:block;gap:0;background:#070A14;overscroll-behavior:none}
 <script src="js/lib/bip39-official-wordlists.js?v=20260929c"></script>
 <script src="js/lib/geosonify-hpwords.js?v=20260930b"></script>
 <script src="js/ui/card-renderer.js?v=20261101"></script>
-<script src="js/lib/geosonify-sky-neighbour.js?v=20261101"></script>
+<script src="js/lib/geosonify-sky-neighbour.js?v=20261207"></script>
 <script src="js/lib/geosonify-sky-stars.js?v=20260801"></script>
 <script src="js/lib/geosonify-starpin.js?v=20261111b"></script>
 <script src="js/lib/geosonify-starpin-next.js?v=20261119"></script>
@@ -868,7 +868,7 @@ body{padding:0;display:block;gap:0;background:#070A14;overscroll-behavior:none}
 <script src="js/lib/geosonify-starpin-log.js?v=20260808"></script>
 <script src="js/lib/geosonify-scales-v1.js?v=20261009"></script>
 <script src="js/lib/geosonify-starpin-feedback.js?v=20261130c"></script>
-<script src="js/lib/geosonify-starpin-replay.js?v=20261130b"></script>
+<script src="js/lib/geosonify-starpin-replay.js?v=20261207"></script>
 <script src="js/lib/geosonify-starpin-map.js?v=20261119"></script>
 <script src="js/lib/geosonify-sky-renderer.js?v=20260731"></script>
 <script src="js/lib/geosonify-sky-aladin.js?v=20261101d"></script>
@@ -877,7 +877,7 @@ body{padding:0;display:block;gap:0;background:#070A14;overscroll-behavior:none}
 <script src="js/lib/geosonify-starpin-place.js?v=20260929"></script>
 <script src="js/lib/geosonify-starpin-flip.js?v=20261118"></script>
 <script src="js/lib/geosonify-starpin-readout.js?v=20261002"></script>
-<script src="js/lib/geosonify-starpin-card.js?v=20261101"></script>
+<script src="js/lib/geosonify-starpin-card.js?v=20261207"></script>
 
 <!-- ── Starpin group sharing (Step 4A: boot/loading only; no UI yet) ──────────
      Load order matters: vendored crypto and the shared target helper first,
@@ -887,7 +887,7 @@ body{padding:0;display:block;gap:0;background:#070A14;overscroll-behavior:none}
      async boot, because it imports the Firebase SDK from gstatic. All of these
      are ADDITIVE — if any fail to load, ordinary Starpin must still work. -->
 <script src="js/lib/vendor/starpin-crypto-noble-h1.8.0-c1.3.0.js?v=20260919"></script>
-<script src="js/lib/geosonify-starpin-target.js?v=20260919"></script>
+<script src="js/lib/geosonify-starpin-target.js?v=20261207"></script>
 <script src="js/lib/starpin-faq-data.js?v=20261119"></script>
 <script src="js/lib/geosonify-starpin-group.js?v=20260919"></script>
 <script src="js/lib/geosonify-starpin-storage.js?v=20260919"></script>
@@ -2897,8 +2897,8 @@ body{padding:0;display:block;gap:0;background:#070A14;overscroll-behavior:none}
     if (!t) return 'a place';
     if (t.cornerstone) return t.cornerstone;
     var s = t.starpin || '';
-    return s.indexOf('starpin:gdr3:') === 0 ? 'Gaia DR3 ' + s.slice('starpin:gdr3:'.length)
-         : s.indexOf('starpin:name:') === 0 ? s.slice('starpin:name:'.length) : (s || 'a place');
+    // "Gaia DR3 …", "Gaia DR4 …" or a name fallback, from the identity itself.
+    return GeosonifyStarpinTarget.displayName(s) || 'a place';
   }
 
   function renderActivityFilters() {
@@ -3495,7 +3495,7 @@ body{padding:0;display:block;gap:0;background:#070A14;overscroll-behavior:none}
           // noisy fields below are unchanged and do not affect the handle.
           var target = GeosonifyStarpinTarget.starTarget(st);
           target.lat_1e7 = addr.lat_1e7; target.lon_1e7 = addr.lon_1e7;
-          target.catalogue = 'gaia-dr3';
+          target.catalogue = GeosonifyStarpinTarget.releaseOf(st);
           if (st.ra != null) { target.ra_deg = Number(st.ra); target.dec_deg = Number(st.dec); }
           if (st.mag != null) target.mag_g = Number(st.mag);
           if (st.distLy != null) target.dist_ly = Number(st.distLy);
@@ -4136,7 +4136,7 @@ body{padding:0;display:block;gap:0;background:#070A14;overscroll-behavior:none}
       var la = r.target.lat_1e7 / 1e7, lo = r.target.lon_1e7 / 1e7;
       var d = S.haversineM(fix.lat, fix.lon, la, lo);
       if (!best || d < best.distanceM)
-        best = { star: { name: 'Gaia DR3 ' + sourceIdOf(r.target.starpin),
+        best = { star: { name: GeosonifyStarpinTarget.displayName(r.target.starpin),
                          lat: la, lon: lo, ra: r.target.ra_deg, dec: r.target.dec_deg,
                          mag: r.target.mag_g, distLy: r.target.dist_ly },
                  distanceM: d };
@@ -4440,7 +4440,7 @@ body{padding:0;display:block;gap:0;background:#070A14;overscroll-behavior:none}
   var lastCs = null, lastSp = null;
 
   function shortId(t) {
-    return t.cornerstone || (t.starpin || '').replace('starpin:gdr3:', 'DR3 ');
+    return t.cornerstone || GeosonifyStarpinTarget.shortName(t.starpin || '');
   }
   // One entry per object. A first visit, a closer return, and a culmination are
   // three events for ONE starpin, and three separate cards made the log read
@@ -4569,9 +4569,9 @@ body{padding:0;display:block;gap:0;background:#070A14;overscroll-behavior:none}
              r.target.lat_1e7 != null && r.target.lon_1e7 != null;
     }).map(function (r) {
       return { id: sourceIdOf(r.target.starpin),
-               name: 'Gaia DR3 ' + sourceIdOf(r.target.starpin),
+               name: GeosonifyStarpinTarget.displayName(r.target.starpin),
                lat: r.target.lat_1e7 / 1e7, lon: r.target.lon_1e7 / 1e7,
-               star: { name: 'Gaia DR3 ' + sourceIdOf(r.target.starpin),
+               star: { name: GeosonifyStarpinTarget.displayName(r.target.starpin),
                        ra: r.target.ra_deg, dec: r.target.dec_deg,
                        mag: r.target.mag_g, distLy: r.target.dist_ly,
                        lat: r.target.lat_1e7 / 1e7, lon: r.target.lon_1e7 / 1e7 } };
@@ -4730,7 +4730,7 @@ body{padding:0;display:block;gap:0;background:#070A14;overscroll-behavior:none}
     // rule, so this emits the identical .starpin string); noisy fields unchanged.
     var target = GeosonifyStarpinTarget.starTarget(sp);
     target.lat_1e7 = addr.lat_1e7; target.lon_1e7 = addr.lon_1e7;
-    target.catalogue = 'gaia-dr3';
+    target.catalogue = GeosonifyStarpinTarget.releaseOf(sp);
     // Facts about the target AT LOG TIME — not assessments, so they belong in
     // the record. Without them a card opened months later shows "unknown"
     // for everything, because the map only holds whatever is in view now.
@@ -5268,7 +5268,7 @@ body{padding:0;display:block;gap:0;background:#070A14;overscroll-behavior:none}
 
       var body = el('div', 'body');
       body.appendChild(el('div', 'title', isStar
-        ? 'Gaia DR3 ' + sourceIdOf(r.target.starpin) : r.target.cornerstone));
+        ? GeosonifyStarpinTarget.displayName(r.target.starpin) : r.target.cornerstone));
 
       var chips = el('div', 'chips');
       function chip(txt, cls) { chips.appendChild(el('span', 'chip' + (cls ? ' ' + cls : ''), txt)); }
@@ -5518,7 +5518,9 @@ body{padding:0;display:block;gap:0;background:#070A14;overscroll-behavior:none}
       findNumber: seen[r.target.starpin] || null,
       // The RECORD wins. What the map happens to be showing today is only a
       // fallback for records written before these fields were stored.
-      star: { id: sid, name: 'Gaia DR3 ' + sid, catalogue: 'Gaia DR3',
+      star: { id: sid, name: GeosonifyStarpinTarget.displayName(r.target.starpin),
+              catalogue: GeosonifyStarpinTarget.catalogueLabel(
+                GeosonifyStarpinTarget.releaseOfTarget(r.target)),
               ra: r.target.ra_deg != null ? r.target.ra_deg
                  : cached.ra != null ? cached.ra
                  : (r.target.lon_1e7 != null ? (r.target.lon_1e7 < 0
@@ -5707,7 +5709,13 @@ body{padding:0;display:block;gap:0;background:#070A14;overscroll-behavior:none}
     broken.forEach(function (r) {
       var id = (r.target.starpin.match(/(\d{5,})\s*$/) || [])[1];
       if (!id) return;
-      var t = { starpin: 'starpin:gdr3:' + id, catalogue: 'gaia-dr3' };
+      // The broken string still carries its release in the name it fell back
+      // to ("starpin:name:Gaia DR3 5382…"), so the repair keeps that release.
+      var nm = r.target.starpin.slice('starpin:name:'.length), t;
+      try {
+        t = GeosonifyStarpinTarget.starTarget({ name: nm });
+        t.catalogue = GeosonifyStarpinTarget.releaseOf({ name: nm });
+      } catch (e) { return; }   // a release this build does not know: leave it as it is
       if (r.target.lat_1e7 != null) { t.lat_1e7 = r.target.lat_1e7; t.lon_1e7 = r.target.lon_1e7; }
       log.add(L.build(r.kind, {
         target: t, supersedes: r.record_id,

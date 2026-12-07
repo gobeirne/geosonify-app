@@ -36,7 +36,7 @@ p{color:var(--ink2);margin:.3rem 0 .8rem}
 .url{grid-column:2/4;font:12px/1.35 ui-monospace,"SF Mono",monospace;color:var(--ink2);overflow-wrap:anywhere}
 .note{grid-column:2/4;font-size:.85rem}
 .ms{font-size:.8rem;color:var(--ink2);white-space:nowrap}
-.ok .mark,.ok .note{color:var(--ok)} .warn .mark,.warn .note{color:var(--warn)} .bad .mark,.bad .note{color:var(--bad)}
+.ok .mark,.ok .note{color:var(--ok)} .warn .mark,.warn .note,.wait .mark,.wait .note{color:var(--warn)} .bad .mark,.bad .note{color:var(--bad)}
 button{font:inherit;font-weight:700;padding:.7rem 1rem;border-radius:12px;border:2px solid var(--ink2);
   background:var(--card);color:var(--ink);margin:.3rem .4rem .3rem 0}
 #sum{font-weight:700;color:var(--ink)}
@@ -77,6 +77,29 @@ button{font:inherit;font-weight:700;padding:.7rem 1rem;border-radius:12px;border
                "FROM gaia.dr3lite WHERE 1 = CONTAINS(POINT('ICRS', ra, dec), " +
                "CIRCLE('ICRS', 172.635500, -43.533300, 0.016667)) ORDER BY sep"), want: 'csv' }
     ]},
+    /*
+      GAIA DR4 (released 2 Dec 2026). Not used by Starpin yet: this group says
+      when a browser can get it, which is what switching needs. Each row asks
+      the service's own table list (TAP_SCHEMA) for any table with "dr4" in its
+      name, rather than guessing a table name, and lists what it finds.
+        green   DR4 tables are there, readable from this site
+        amber   the service answers, but has no DR4 table yet
+      The ESA archive refuses synchronous queries when its queue is full
+      (HTTP 503), and a refusal may come back without CORS headers, which
+      reads here as "no answer" or "does not allow this site". Try it again
+      later before believing either. VizieR is not listed: the CDS has not
+      given DR4 a catalogue id yet; it goes here when it does.
+    */
+    { title: 'Gaia DR4 (not used yet: shows when Starpin could switch)', items: [
+      { name: 'GAVO data centre, Heidelberg: DR4 tables',
+        url: 'https://dc.g-vo.org/tap/sync?REQUEST=doQuery&LANG=ADQL&FORMAT=csv&QUERY=' +
+             encodeURIComponent("SELECT TOP 50 table_name FROM tap_schema.tables WHERE table_name LIKE '%dr4%'"),
+        want: 'tables' },
+      { name: 'ESA Gaia Archive: DR4 tables (busy this month; retry if refused)',
+        url: 'https://gea.esac.esa.int/tap-server/tap/sync?REQUEST=doQuery&LANG=ADQL&FORMAT=csv&QUERY=' +
+             encodeURIComponent("SELECT TOP 50 table_name FROM tap_schema.tables WHERE table_name LIKE '%dr4%'"),
+        want: 'tables' }
+    ]},
     { title: 'Sky photos: the viewer library', items: [
       { name: 'Aladin Lite, CDS', url: 'https://aladin.cds.unistra.fr/AladinLite/api/v3/latest/aladin.js', want: 'js' },
       { name: 'Aladin Lite 3.9.0-beta, jsDelivr (npm)', url: 'https://cdn.jsdelivr.net/npm/aladin-lite@3.9.0-beta/dist/aladin.js', want: 'js' }
@@ -111,6 +134,7 @@ button{font:inherit;font-weight:700;padding:.7rem 1rem;border-radius:12px;border
     if (!r.ok) return 'HTTP ' + r.status;
     if (want === 'tsv') return /RA_ICRS/.test(body) && /Gmag/.test(body) ? '' : 'answered, but no Gaia DR3 table';
     if (want === 'csv') return /source_id/i.test(body) ? '' : 'answered, but not a query result';
+    if (want === 'tables') return /table_name/i.test(body) ? '' : 'answered, but not a table list';
     if (want === 'js') return body.length > 100000 ? '' : 'too small to be the library';
     if (want === 'sesame') return /<Sesame/i.test(body) ? (/<jradeg>/.test(body) ? '' : 'answered, but could not resolve Vega') : 'not a Sesame answer';
     if (want === 'json') { try { return Array.isArray(JSON.parse(body).metadata) ? '' : 'not a TAP result'; } catch (e) { return 'not JSON'; } }
@@ -124,10 +148,18 @@ button{font:inherit;font-weight:700;padding:.7rem 1rem;border-radius:12px;border
   }
   function check(it) {
     if (it.want === 'hips') return checkHips(it);
-    var lim = (it.want === 'tsv' || it.want === 'csv') ? T_CAT : T;
+    var lim = (it.want === 'tsv' || it.want === 'csv' || it.want === 'tables') ? T_CAT : T;
     return timed(it.url, 'cors', lim).then(function (r) {
       return r.text().then(function (b) {
         var bad = shape(it.want, r, b);
+        if (r.status === 503) bad = 'busy (HTTP 503): the server is refusing queries for now, try later';
+        if (!bad && it.want === 'tables') {
+          var names = b.replace(/\r/g, '').split('\n').slice(1).map(function (l) {
+            return l.trim().replace(/^"|"$/g, ''); }).filter(Boolean);
+          return names.length
+            ? { cls: 'ok', ms: r.ms, note: 'DR4 here: ' + names.join(', ') }
+            : { cls: 'wait', ms: r.ms, note: 'answers, but has no DR4 table yet' };
+        }
         var slow = !bad && r.ms > 8000 ? ' but slowly' : '';
         return { cls: bad ? 'bad' : (slow ? 'warn' : 'ok'), note: bad || ('works' + slow), ms: r.ms };
       });
@@ -191,7 +223,7 @@ button{font:inherit;font-weight:700;padding:.7rem 1rem;border-radius:12px;border
         out.appendChild(row);
         all.push(check(it).then(function (res) {
           row.className = 'row ' + res.cls;
-          row.querySelector('.mark').textContent = res.cls === 'ok' ? '\u2713' : res.cls === 'warn' ? '!' : '\u2717';
+          row.querySelector('.mark').textContent = res.cls === 'ok' ? '\u2713' : res.cls === 'warn' ? '!' : res.cls === 'wait' ? '\u2026' : '\u2717';
           row.querySelector('.note').textContent = res.note;
           row.querySelector('.ms').textContent = Math.round(res.ms || 0) + ' ms';
           results.push({ group: g.title, name: it.name, res: res });
@@ -199,15 +231,19 @@ button{font:inherit;font-weight:700;padding:.7rem 1rem;border-radius:12px;border
       });
     });
     Promise.all(all).then(function () {
-      var ok = results.filter(function (r) { return r.res.cls === 'ok'; }).length;
-      sum.textContent = ok + ' of ' + results.length + ' sources work from this browser (' +
-        new Date().toISOString().replace('T', ' ').slice(0, 16) + ' UTC).';
+      // The DR4 rows are a look-ahead, not a source in use: they stay out of the count.
+      var used = results.filter(function (r) { return !/^Gaia DR4/.test(r.group); });
+      var ok = used.filter(function (r) { return r.res.cls === 'ok'; }).length;
+      var dr4 = results.filter(function (r) { return /^Gaia DR4/.test(r.group) && r.res.cls === 'ok'; }).length;
+      sum.textContent = ok + ' of ' + used.length + ' sources work from this browser (' +
+        new Date().toISOString().replace('T', ' ').slice(0, 16) + ' UTC). Gaia DR4: ' +
+        (dr4 ? 'available from ' + dr4 + ' source' + (dr4 === 1 ? '' : 's') + '.' : 'not available yet.');
     });
   }
   document.getElementById('again').addEventListener('click', run);
   document.getElementById('copy').addEventListener('click', function () {
     var txt = 'Sky source check, ' + navigator.userAgent + '\n' + results.map(function (r) {
-      return (r.res.cls === 'ok' ? 'OK  ' : r.res.cls === 'warn' ? 'CORS' : 'FAIL') + '  ' + r.name +
+      return (r.res.cls === 'ok' ? 'OK  ' : r.res.cls === 'warn' ? 'CORS' : r.res.cls === 'wait' ? 'NOT YET' : 'FAIL') + '  ' + r.name +
              ' \u2014 ' + r.res.note + ' (' + Math.round(r.res.ms || 0) + ' ms)';
     }).join('\n');
     (navigator.clipboard ? navigator.clipboard.writeText(txt) : Promise.reject())

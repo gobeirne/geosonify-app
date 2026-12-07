@@ -691,7 +691,7 @@ var GeosonifyStarpinCard = (function () {
         '<div class="spc-kicker" style="margin-top:5px">Starpin Record</div>' +
         '<div class="spc-rule"></div>' +
         '<div class="spc-title"><div class="cat">' + esc(d.catalogue || 'Gaia DR3') + '</div>' +
-        '<div class="id">' + esc((d.name || d.id || '').replace(/^Gaia DR3\s*/, '')) + '</div></div>' +
+        '<div class="id">' + esc((d.name || d.id || '').replace(/^Gaia DR\d+\s*/, '')) + '</div></div>' +
         '<div class="spc-med" data-sky="1"></div>' +
         (d.ra != null ? '<div class="spc-coords"><b>RA</b> ' + raToHMS(d.ra) +
           ' &nbsp; <b>DEC</b> ' + decToDMS(d.dec) + '</div>' : '') +

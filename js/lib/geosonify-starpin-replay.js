@@ -128,7 +128,11 @@ var GeosonifyStarpinReplay = (function () {
     if (!t) return null;
     if (t.starpin) {
       var id = deps.sourceIdOf(t.starpin);
-      return { kind: 'starpin', name: 'Gaia DR3 ' + id,
+      // The name follows the record's release ("Gaia DR3 …" / "Gaia DR4 …");
+      // the tune is seeded by `digits`, so it is unaffected either way.
+      var T = deps.T || (typeof GeosonifyStarpinTarget !== 'undefined' ? GeosonifyStarpinTarget : null);
+      var nm = T && T.parseIdentity(t.starpin) ? T.displayName(t.starpin) : 'Gaia DR3 ' + id;
+      return { kind: 'starpin', name: nm,
                mag: t.mag_g != null ? Number(t.mag_g) : null, digits: id,
                lat_1e7: t.lat_1e7 != null ? t.lat_1e7 : null,
                lon_1e7: t.lon_1e7 != null ? t.lon_1e7 : null };
