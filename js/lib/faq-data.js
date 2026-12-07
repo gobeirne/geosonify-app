@@ -1349,7 +1349,7 @@ AES URL encryption → standard authenticated encryption, recommended for sensit
         items: [
           { label: "Christchurch: the 1906 Exhibition plan over Hagley Park", href: "?basemap=aerial&pic=commons:NewZealandInternationalExhibitionBuildings_Plan.jpg&picfit=v-d0gVCp7~v-d0YVZH4~v-d0hQCe7&display", code: "pic=commons" },
           { label: "Washington: Latrobe's White House site plan", href: "?basemap=aerial&pic=commons:Latrobe_White_House_cropa2.jpg&picfit=SSKT04ow7~SSKTz_rw8~SSKT0wYo7&display", code: "pic=commons" },
-          { label: "Istanbul: Byzantine Constantinople", href: "?pic=commons:Byzantine_Constantinople_eng.png&picfit=UNZQHmveZ~UNZRGnuaZ~UNZYXuvux&display", code: "pic=commons" },
+          { label: "Istanbul: Byzantine Constantinople", href: "?pic=commons:Byzantine_Constantinople_eng.png&picfit=UNZQHmECB~UNZRHgVU3~UNZYXeK2X&display", code: "pic=commons" },
           { label: "Mumbai: Bombay in 1909", href: "?basemap=aerial&pic=commons:Bombay_1909.jpg&picfit=dMPzXrqk5~dMP1TqMZX~dMXTP7VMu&display", code: "pic=commons" },
           { label: "Harpers Ferry: Jackson's attack, 12–15 September 1862", href: "?basemap=topo&pic=commons:Attack_on_Harper%27s_Ferrypass5.jpg&picfit=SSBDYx7Bk~SSBDeVTYX~SSBTANwCc&display", code: "pic=commons" },
           { label: "Siena: the railway yards after Allied bombing, 1944", href: "?basemap=aerial&pic=commons:Italybombing4.jpg&picfit=UCgo_PRUf~UCgwPSGZ_~UCgo2mc1q&display", code: "pic=commons" },
