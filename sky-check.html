@@ -80,24 +80,26 @@ button{font:inherit;font-weight:700;padding:.7rem 1rem;border-radius:12px;border
     /*
       GAIA DR4 (released 2 Dec 2026). Not used by Starpin yet: this group says
       when a browser can get it, which is what switching needs. Each row asks
-      the service's own table list (TAP_SCHEMA) for any table with "dr4" in its
-      name, rather than guessing a table name, and lists what it finds.
+      the service's own table list (TAP_SCHEMA) for a table whose name has
+      "gaia" and then "dr4" in it, rather than guessing the exact name, and
+      lists what it finds. ("dr4" alone also matches other surveys' fourth
+      releases: GAVO's rave.dr4, RAVE's 2013 catalogue, was a false green.)
         green   DR4 tables are there, readable from this site
         amber   the service answers, but has no DR4 table yet
-      The ESA archive refuses synchronous queries when its queue is full
-      (HTTP 503), and a refusal may come back without CORS headers, which
-      reads here as "no answer" or "does not allow this site". Try it again
-      later before believing either. VizieR is not listed: the CDS has not
+      The ESA archive does not send CORS headers (its DR3 row has never passed
+      from a browser either), so its row stays amber/red unless ESA changes
+      that; it is here for the day it does. A busy refusal (HTTP 503) shows as
+      busy. VizieR is not listed: the CDS has not
       given DR4 a catalogue id yet; it goes here when it does.
     */
     { title: 'Gaia DR4 (not used yet: shows when Starpin could switch)', items: [
       { name: 'GAVO data centre, Heidelberg: DR4 tables',
         url: 'https://dc.g-vo.org/tap/sync?REQUEST=doQuery&LANG=ADQL&FORMAT=csv&QUERY=' +
-             encodeURIComponent("SELECT TOP 50 table_name FROM tap_schema.tables WHERE table_name LIKE '%dr4%'"),
+             encodeURIComponent("SELECT TOP 50 table_name FROM tap_schema.tables WHERE table_name LIKE '%gaia%dr4%'"),
         want: 'tables' },
-      { name: 'ESA Gaia Archive: DR4 tables (busy this month; retry if refused)',
+      { name: 'ESA Gaia Archive: DR4 tables (blocks browsers so far)',
         url: 'https://gea.esac.esa.int/tap-server/tap/sync?REQUEST=doQuery&LANG=ADQL&FORMAT=csv&QUERY=' +
-             encodeURIComponent("SELECT TOP 50 table_name FROM tap_schema.tables WHERE table_name LIKE '%dr4%'"),
+             encodeURIComponent("SELECT TOP 50 table_name FROM tap_schema.tables WHERE table_name LIKE '%gaia%dr4%'"),
         want: 'tables' }
     ]},
     { title: 'Sky photos: the viewer library', items: [
@@ -206,8 +208,12 @@ button{font:inherit;font-weight:700;padding:.7rem 1rem;border-radius:12px;border
     });
   }
 
-  var results = [];
+  var results = [], runNo = 0;
   function run() {
+    // Answers from an earlier run that arrive after "Check again" are dropped:
+    // they used to land in the new list, so a copied report could hold a row
+    // twice with two different timings.
+    var me = ++runNo;
     var out = document.getElementById('out'), sum = document.getElementById('sum');
     out.textContent = ''; results = [];
     sum.textContent = 'Checking…';
@@ -222,6 +228,7 @@ button{font:inherit;font-weight:700;padding:.7rem 1rem;border-radius:12px;border
         row.querySelector('.url').textContent = it.url.length > 110 ? it.url.slice(0, 110) + '\u2026' : it.url;
         out.appendChild(row);
         all.push(check(it).then(function (res) {
+          if (me !== runNo) return;
           row.className = 'row ' + res.cls;
           row.querySelector('.mark').textContent = res.cls === 'ok' ? '\u2713' : res.cls === 'warn' ? '!' : res.cls === 'wait' ? '\u2026' : '\u2717';
           row.querySelector('.note').textContent = res.note;
@@ -231,6 +238,7 @@ button{font:inherit;font-weight:700;padding:.7rem 1rem;border-radius:12px;border
       });
     });
     Promise.all(all).then(function () {
+      if (me !== runNo) return;
       // The DR4 rows are a look-ahead, not a source in use: they stay out of the count.
       var used = results.filter(function (r) { return !/^Gaia DR4/.test(r.group); });
       var ok = used.filter(function (r) { return r.res.cls === 'ok'; }).length;
