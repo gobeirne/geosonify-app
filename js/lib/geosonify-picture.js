@@ -1,5 +1,5 @@
 /*
-  geosonify-picture.js v1.3 — a picture lined up on the Earth map, carried in the link
+  geosonify-picture.js v1.4 — a picture lined up on the Earth map, carried in the link
 
   WP3.10 (6 Dec 2026). Any picture on the web (an old plan, a scanned map, a
   drone photo) drawn on the map where it belongs, rotated and stretched, with
@@ -66,7 +66,7 @@
 (function (global) {
   'use strict';
 
-  var VERSION = 'v1.3';
+  var VERSION = 'v1.4';
   var MAX_STRIPS = 48;
   var A64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
   var LEVELS = 9;
@@ -430,7 +430,7 @@
 
 
   // ════════════════════════════ Lining up (v1.2) ════════════════════════════
-  var adjusting = false, matching = null, panel = null, panelText = null, panelBtns = null;
+  var adjusting = false, matching = null, panel = null, panelText = null, panelBtns = null, panelChips = null;
   var lockAspect = true;        // corner handles and Match points keep the picture's shape
   var handles = null, gesture = null;
   var matchLayer = null;
@@ -459,8 +459,11 @@
     panelText.setAttribute('style', 'flex:1 1 160px; min-width:0;');
     panelBtns = document.createElement('div');
     panelBtns.setAttribute('style', 'display:flex; gap:6px; flex-wrap:wrap; margin-left:auto;');
-    panel.appendChild(panelText); panel.appendChild(panelBtns);
+    panelChips = document.createElement('div');
+    panelChips.setAttribute('style', 'flex:1 1 100%; display:none; gap:5px; flex-wrap:wrap;');
+    panel.appendChild(panelText); panel.appendChild(panelChips); panel.appendChild(panelBtns);
     if (global.L && global.L.DomEvent) { global.L.DomEvent.disableClickPropagation(panel); global.L.DomEvent.disableScrollPropagation(panel); }
+    panel.addEventListener('click', function (ev) { ev.stopPropagation(); });
     map.getContainer().appendChild(panel);
   }
   function panelButtons(list) {
@@ -469,14 +472,17 @@
       var el = document.createElement('button');
       el.type = 'button'; el.textContent = b[0];
       el.setAttribute('style', 'height:30px; padding:0 10px; border-radius:8px; border:1px solid rgba(255,255,255,.6); cursor:pointer; font-size:12.5px; ' +
-        (b[2] ? 'background:#fff; color:#325756; font-weight:600;' : 'background:transparent; color:#fff;'));
+        (b[2] ? 'background:#fff; color:#325756; font-weight:600;' : b[3] ? 'background:#e0573a; color:#fff; border-color:#fff; font-weight:600;' : 'background:transparent; color:#fff;'));
       el.addEventListener('click', b[1]);
       panelBtns.appendChild(el);
     });
   }
-  function showPanel(text, buttons) {
+  function showPanel(text, buttons, chips) {
     panel.style.display = 'flex';
     panelText.textContent = text;
+    panelChips.innerHTML = '';
+    panelChips.style.display = chips && chips.length ? 'flex' : 'none';
+    (chips || []).forEach(function (c) { panelChips.appendChild(c); });
     panelButtons(buttons);
   }
 
@@ -670,7 +676,7 @@
   function startMatch() {
     var map = state.map;
     endGesture();
-    matching = { pairs: [], opacity: state.opacity, note: '' };
+    matching = { pairs: [], opacity: state.opacity, note: '', adding: true };   // the first pair straight away
     matchLayer = global.L.layerGroup().addTo(map);
     map.on('click', onMatchClick);
     placeHandles();
@@ -686,16 +692,41 @@
     placeHandles();
     if (!quiet && adjusting) adjustPanel();
   }
+  /*
+    v1.4 (8 Dec): pairs are added only on purpose. A tap on the picture drops
+    a pair only after + Add pair (or straight after Match points opens), so a
+    tap that was meant to pan or zoom the map no longer leaves stray pins.
+    Every pair is listed in the panel with its miss and a ✕ to delete it;
+    tapping its number shows it on the map.
+  */
   function matchPanel() {
     var P = matching.pairs, last = P[P.length - 1];
-    var text = !P.length ? 'Tap a place on the picture you can also find on the map: a corner, a junction, a building.'
+    var text = matching.adding ? 'Tap a place on the picture you can also find on the map.'
+      : !P.length ? 'Tap + Add pair, then a place on the picture.'
       : (!last.placed ? 'Drag Map ' + P.length + ' to where that place is on the map. (Pic ' + P.length + ' marks it on the picture.)'
-      : 'Tap another place on the picture, or drag any pin to improve it.');
+      : '+ Add pair for another, or drag any pin to improve it.');
     if (matching.note) text = matching.note + ' ' + text;
-    var btns = [lockButton()];
-    if (P.length) btns.push(['↶ Undo', undoMatch]);
-    btns.push(['Done', function () { stopMatch(); }, true]);
-    showPanel(text, btns);
+    var chips = P.map(function (pr, i) { return pairChip(pr, i); });
+    var btns = [[matching.adding ? 'Cancel adding' : '+ Add pair', function () { matching.adding = !matching.adding; matching.note = ''; matchPanel(); }, false, matching.adding],
+                lockButton(), ['Done', function () { stopMatch(); }, true]];
+    showPanel(text, btns, chips);
+  }
+  function pairChip(pr, i) {
+    var c = document.createElement('span');
+    c.setAttribute('style', 'display:inline-flex; align-items:center; height:26px; border-radius:13px; background:rgba(255,255,255,.14); border:1px solid rgba(255,255,255,.4); font-size:12px; overflow:hidden;');
+    var go = document.createElement('button');
+    go.type = 'button';
+    go.textContent = (i + 1) + ' · ' + (!pr.placed ? 'Map pin not placed' : pr.res == null ? 'placed' : fmtM(pr.res));
+    go.title = 'Show pair ' + (i + 1) + ' on the map';
+    go.setAttribute('style', 'height:26px; padding:0 8px; border:0; background:transparent; color:#fff; cursor:pointer; font-size:12px;');
+    go.addEventListener('click', function () { try { state.map.panTo(pr.mark.getLatLng()); } catch (e) {} });
+    var x = document.createElement('button');
+    x.type = 'button'; x.textContent = '✕'; x.title = 'Delete pair ' + (i + 1);
+    x.setAttribute('aria-label', 'Delete pair ' + (i + 1));
+    x.setAttribute('style', 'height:26px; width:26px; border:0; border-left:1px solid rgba(255,255,255,.35); background:transparent; color:#fff; cursor:pointer; font-size:12px;');
+    x.addEventListener('click', function () { deletePair(pr); });
+    c.appendChild(go); c.appendChild(x);
+    return c;
   }
   function fracAt(latlng) {         // picture fraction (u, v) under a map point; exact in latitude/longitude
     var k = state.corners;
@@ -722,9 +753,11 @@
       html: '<div style="position:relative;width:66px;height:36px;cursor:grab;touch-action:none">' + ring + tag + '</div>' });
   }
   function onMatchClick(e) {
-    if (!matching || !state) return;
+    if (!matching || !state || !matching.adding) return;      // only on purpose (+ Add pair)
+    if (e.originalEvent && inUi(e.originalEvent.target)) return;   // a click on the panel or bar itself
     var at = [e.latlng.lat, e.latlng.lng], f = fracAt(at);
     if (!(f[0] >= 0 && f[0] <= 1 && f[1] >= 0 && f[1] <= 1)) { matching.note = 'That was off the picture.'; matchPanel(); return; }
+    matching.adding = false;
     var L = global.L, n = matching.pairs.length + 1;
     // The Map pin starts a little to the right, so both of the pair show.
     var map = state.map, c = map.latLngToContainerPoint(at), m2 = map.containerPointToLatLng([c.x + 40, c.y]);
@@ -747,10 +780,17 @@
     matching.note = '';
     matchPanel();
   }
-  function undoMatch() {
-    var pr = matching.pairs.pop();
-    if (pr) { matchLayer.removeLayer(pr.pin); matchLayer.removeLayer(pr.mark); matchLayer.removeLayer(pr.line); }
-    matching.note = '';
+  function deletePair(pr) {
+    var k = matching.pairs.indexOf(pr);
+    if (k < 0) return;
+    matching.pairs.splice(k, 1);
+    [pr.pin, pr.mark, pr.line].forEach(function (l) { if (l) matchLayer.removeLayer(l); });
+    // Renumber the pins that follow.
+    matching.pairs.forEach(function (q, i) {
+      q.pin.setIcon(pinIcon('Pic ' + (i + 1), '#325756', 'left'));
+      q.mark.setIcon(pinIcon('Map ' + (i + 1), '#e0573a', 'right'));
+    });
+    matching.note = 'Pair deleted.';
     refit(); matchPanel();
   }
   // Picture pins ride on the picture; Map pins stay where they were put.
@@ -781,11 +821,13 @@
   */
   function fitPairs() {
     var P = matching.pairs.filter(function (p) { return p.placed; }), n = P.length;
+    matching.pairs.forEach(function (p) { p.res = null; });
     if (!n) return '';
     if (n === 1) {
       var a0 = llAtFrac(P[0].u, P[0].v), dl = [P[0].at[0] - a0[0], P[0].at[1] - a0[1]], k = state.corners;
       setCornersLL({ tl: [k.tl[0] + dl[0], k.tl[1] + dl[1]], tr: [k.tr[0] + dl[0], k.tr[1] + dl[1]], bl: [k.bl[0] + dl[0], k.bl[1] + dl[1]] });
-      return 'Moved to pair 1.';
+      P[0].res = 0;
+      return 'Moved to pair ' + (matching.pairs.indexOf(P[0]) + 1) + '.';
     }
     var sz = (state.layer && state.layer.size()) || [1, 1], W = sz[0], H = sz[1];
     var lat0 = 0, lon0 = 0;
@@ -813,11 +855,13 @@
     }
     function back(xy) { return [lat0 + xy[1] / ky, lon0 + xy[0] / kx]; }
     setCornersLL({ tl: back(f(0, 0)), tr: back(f(W, 0)), bl: back(f(0, -H)) });
-    if (n === 2) return 'Fitted to 2 pairs.';
     var res = pts.map(function (q) { var g = f(q.u, q.v); return Math.hypot(g[0] - q.x, g[1] - q.y); });
+    P.forEach(function (p, i) { p.res = res[i]; });
+    if (n === 2) return 'Fitted to 2 pairs.';
     var mean = res.reduce(function (s, r) { return s + r; }, 0) / n, worst = Math.max.apply(null, res);
-    return 'Fitted to ' + n + ' pairs' + (affine ? ' (with stretch and skew)' : '') + '; misses: ' +
-      res.map(function (r, i) { return (matching.pairs.indexOf(P[i]) + 1) + ' ' + fmtM(r); }).join(', ') + (worst > 3 * mean ? ' (check the largest).' : '.');
+    var bad = worst > 3 * mean ? matching.pairs.indexOf(P[res.indexOf(worst)]) + 1 : 0;
+    return 'Fitted to ' + n + ' pairs' + (affine ? ' (with stretch and skew)' : '') + '; each pair\u2019s miss is listed below.' +
+      (bad ? ' Pair ' + bad + ' misses far more than the rest: check it, or delete it.' : '');
   }
   function fmtM(m) { return m < 10 ? m.toFixed(1) + ' m' : m < 1000 ? Math.round(m) + ' m' : (m / 1000).toFixed(1) + ' km'; }
   function solve3(M, b) {
