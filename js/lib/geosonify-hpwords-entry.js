@@ -7,7 +7,7 @@
  * 45×45 cards keep their own proven module untouched.
  *
  * Differences from the legacy entry, all forced by the geometry:
- *   - 1–8 word slots (the card's current word count; ＋/－ in the footer).
+ *   - 1–182 word slots (the card's current word count; ＋/－ in the footer).
  *   - The map shows the TRUE curved HEALPix cell after every word, dashed —
  *     a full diamond after an even count, the exact equal-area half-diamond
  *     after an odd count (never padded to a single child cell).

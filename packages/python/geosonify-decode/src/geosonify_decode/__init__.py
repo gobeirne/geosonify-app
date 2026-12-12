@@ -19,7 +19,7 @@ from urllib.parse import unquote
 
 __all__ = ['decode_link', 'query_of', 'decode_code', 'decode_path', 'decode_shape', 'decode_healpix',
            'healpix_centre', 'parse_annotations', 'parse_linear']
-__version__ = '1.3.0'
+__version__ = '1.4.0'
 
 A = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_'
 HEX = '0123456789abcdefABCDEF'
@@ -197,6 +197,9 @@ JPLL = [1, 3, 5, 7, 0, 2, 4, 6, 1, 3, 5, 7]
 
 def healpix_centre(face, digits):
     """Centre of a NESTED HEALPix pixel given its face and quaternary digits (section 7)."""
+    # v1.4: past order 500 the order-500 ancestor's centre is the same point to
+    # double precision (and keeps the reference decoder's doubles finite).
+    digits = digits[:500]
     ns = 2 ** len(digits); x = y = 0
     for d in digits:                       # x in the even bits, y in the odd
         x = x * 2 + (d & 1); y = y * 2 + (d >> 1)
@@ -222,17 +225,22 @@ def decode_healpix(code, scheme, order=None):
     """An hphex or hp64 code (optionally with @k) to its pixel centre."""
     s = code.strip(); k = order
     at = s.rfind('@')
-    if at > 0 and re.match(r'^@\d{1,2}$', s[at:]):
+    if at > 0 and re.fullmatch(r'@[0-9]{1,3}', s[at:]):   # v1.4: up to 3 digits
         k = int(s[at + 1:]); s = s[:at]
     face = '0123456789AB'.find(s[0].upper())
     if face < 0:
         raise ValueError('bad face')
     d = []
-    for ch in s[1:]:
+    for ch in s[1:]:                    # v1.4 (B23): a character outside the alphabet is refused
         if scheme == 'hphex':
+            if ch not in HEX:
+                raise ValueError('not hex: %r' % ch)
             n = int(ch, 16); d += [n >> 2, n & 3]
         else:
-            n = A.find(ch); d += [n >> 4, (n >> 2) & 3, n & 3]
+            n = A.find(ch)
+            if n < 0:
+                raise ValueError('not Base64: %r' % ch)
+            d += [n >> 4, (n >> 2) & 3, n & 3]
     if k is None:
         k = len(d)                      # no @k: the most the length allows
     return healpix_centre(face, d[:k])

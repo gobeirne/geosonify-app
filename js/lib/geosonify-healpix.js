@@ -57,13 +57,23 @@ const HealpixGrids = (function () {
   // can't actually distinguish, so 25 is the truthful limit. (Going
   // deeper needs a local-origin / extended-precision projection, a
   // separate piece of work — not just a wider integer type.)
-  // Address depth is limited only by BigInt (i.e. not at all in practice). We
-  // cap the UI/codec at a value far beyond any physical relevance: order 73 ≈
-  // 0.7 fm mean cell. The ADDRESS layer (digits/string ↔ BigInt face/x/y) is
-  // exact at every order here; only lat/lon INGESTION is precision-bounded by
-  // double-precision projection (~order 26 on Earth), which is the coordinate's
+  // Address depth is limited only by BigInt. The ADDRESS layer (digits/string
+  // ↔ BigInt face/x/y) is exact at every order; only lat/lon INGESTION from a
+  // double is precision-bounded (~order 26 on Earth), which is the coordinate's
   // limit, not the representation's. See bootstrap notes on nestIndex.
-  const MAX_ORDER = 73;
+  //
+  // MAX_ORDER = 999 (12 Dec 2026, was 73): the most a three-digit "@k" suffix
+  // can name. 73 was a choice (≈ 0.7 fm on Earth), not a limit; nothing in the
+  // address layer, the serializers or the double-precision centre changes
+  // below 999 (2^999 is still a finite double). The exact path
+  // (geosonify-precision.js) scales its working precision with the order.
+  //
+  // Passphrase (healpix-pass-v1) and obfuscation (healpix-obf-v2, and v1
+  // decode) run to the same 999: FROZEN-HEALPIX-KEYED-ORDERS-V1.md (frozen
+  // 12 Dec 2026) continues their unchanged derivations past the order-73 clamp
+  // of FROZEN-HEALPIX-PASS-V1.md §1.0. Codes at orders 1–73 are byte-identical.
+  const MAX_ORDER = 999;
+  const KEYED_MAX_ORDER = MAX_ORDER;
   // Highest order at which the double-precision projection (lat/lon → f,x,y) is
   // bit-exact. Beyond this, ingestion still produces a valid deeper address, but
   // the trailing digits are a contained-cell refinement of the safe parent, not
@@ -84,12 +94,32 @@ const HealpixGrids = (function () {
   // are the contained-cell refinement permitted by the input's precision (a
   // double carries ~52 fraction bits, and the projection itself is the binding
   // limit). The result is always a VALID nested address that contains the input.
+  //
+  // Exact ingestion (12 Dec 2026). The double deep path below runs out of input
+  // bits near order 52 and pads with zero digits. When geosonify-precision.js
+  // is loaded it registers an exact ingester (setExactIngest): past
+  // PROJECTION_EXACT_ORDER every digit then comes from the arbitrary-precision
+  // projection of the exact point (the app's current exact point when (lat,lon)
+  // is its double view, else the decimal value of the doubles), so a deep code
+  // names the cell that point is really in, at any order. Orders ≤ 26 keep the
+  // double projection, bit-identical to healpy. Without the precision module
+  // (Node tests, other pages) the double deep path is used as before.
+  let _exactIngest = null;
+  function setExactIngest(fn) { _exactIngest = (typeof fn === 'function') ? fn : null; }
+  function hasExactIngest() { return !!_exactIngest; }
+
   function nestIndex(lat, lon, order) {
     const theta = (90 - lat) * D2R;
     const phi = (((lon % 360) + 360) % 360) * D2R;
     if (order <= PROJECTION_EXACT_ORDER) {
       const nside = nsideOf(order);
       return BigInt(ang2pix_nest(nside, theta, phi));
+    }
+    if (_exactIngest) {
+      try {
+        const r = _exactIngest(lat, lon, order);
+        if (r) return fxy2nest(order2nsideBig(order), r.f, r.x, r.y);
+      } catch (e) { /* fall through to the double path */ }
     }
     // Deep path: face + fractional p,q, then bit-extract `order` levels.
     const z = Math.cos(theta);
@@ -144,14 +174,19 @@ const HealpixGrids = (function () {
   }
 
   // ── equal-area cell size ──────────────────────────────────
+  // Both are computed by scaling with powers of two, not through nside², which
+  // overflows a double past order 511. The area itself underflows to 0 past
+  // about order 560 (below 1e-308 m²); the side stays finite to order 999.
   function cellAreaM2(order) {
-    return nside2pixarea(nsideOf(order)) / FOURPI * EARTH_AREA_M2;
+    if (order <= 500) return nside2pixarea(nsideOf(order)) / FOURPI * EARTH_AREA_M2;
+    return (EARTH_AREA_M2 / 12) * Math.pow(2, -order) * Math.pow(2, -order);
   }
   // cellMetres returns a SQUARE-EQUIVALENT side (HEALPix cells are
   // diamonds, not lat/lon boxes; the popup wants w/h in metres, so we
   // report the side of the equal-area square — honest and latitude-free).
   function cellMetres(order) {
-    const s = Math.sqrt(cellAreaM2(order));
+    const s = (order <= 500) ? Math.sqrt(cellAreaM2(order))
+                             : Math.sqrt(EARTH_AREA_M2 / 12) * Math.pow(2, -order);
     return { w: s, h: s };
   }
 
@@ -494,7 +529,7 @@ const HealpixGrids = (function () {
   function encode(schemeKey, lat, lon, iterations, opt) {
     const s = SCHEMES[schemeKey];
     if (!s || lat === undefined) return '';
-    try { return s.encode(lat, lon, clampOrder(iterations), opt || {}) || ''; }
+    try { return s.encode(lat, lon, clampOrder(iterations, opt), opt || {}) || ''; }
     catch (e) { console.warn('[healpix] encode failed:', schemeKey, e); return ''; }
   }
 
@@ -510,7 +545,7 @@ const HealpixGrids = (function () {
     // distinguish e.g. order 7 from 8). If present it wins over inference.
     let explicitK = null;
     const at = str.lastIndexOf('@');
-    if (at > 0 && /^@\d{1,2}$/.test(str.slice(at))) {
+    if (at > 0 && /^@\d{1,3}$/.test(str.slice(at))) {
       explicitK = parseInt(str.slice(at + 1), 10);
       str = str.slice(0, at);
     }
@@ -522,7 +557,7 @@ const HealpixGrids = (function () {
     else if (iterations != null) k = iterations;
     else k = inferOrder(schemeKey, str);
     try {
-      const r = s.decodeAt(str, clampOrder(k), opt || {});
+      const r = s.decodeAt(str, clampOrder(k, opt), opt || {});
       if (r && isFinite(r[0]) && isFinite(r[1]) &&
           Math.abs(r[0]) <= 90 && Math.abs(r[1]) <= 180) return r;
       return null;
@@ -532,7 +567,7 @@ const HealpixGrids = (function () {
   // Build a standalone/URL-safe code that carries its own order.
   // Bare codes are for display; URL/share codes use this so they decode exactly.
   function encodeStandalone(schemeKey, lat, lon, order, opt) {
-    const k = clampOrder(order);
+    const k = clampOrder(order, opt);
     const bare = encode(schemeKey, lat, lon, k, opt);
     if (!bare) return '';
     // quaternary is self-describing (digit count = order); no suffix needed
@@ -543,7 +578,7 @@ const HealpixGrids = (function () {
   function inferOrder(schemeKey, str) {
     str = String(str).trim();
     const at = str.lastIndexOf('@');
-    if (at > 0 && /^@\d{1,2}$/.test(str.slice(at))) {
+    if (at > 0 && /^@\d{1,3}$/.test(str.slice(at))) {
       return clampOrder(parseInt(str.slice(at + 1), 10));
     }
     const s = SCHEMES[schemeKey];
@@ -562,9 +597,12 @@ const HealpixGrids = (function () {
     return s.defaultIterations;
   }
 
-  function clampOrder(k) {
+  // opt: the encode/decode options (kept so the keyed range can differ from
+  // the plain one if a future format needs it; today both are 1–999).
+  function clampOrder(k, opt) {
     k = Math.round(+k || 0);
-    return Math.max(MIN_ORDER, Math.min(MAX_ORDER, k));
+    const max = (opt && (opt.pass || opt.obf)) ? KEYED_MAX_ORDER : MAX_ORDER;
+    return Math.max(MIN_ORDER, Math.min(max, k));
   }
 
   function precisionText(schemeKey, iterations, coord) {
@@ -674,8 +712,14 @@ const HealpixGrids = (function () {
     if (!s || !coord) return;
     if (typeof GISGrids === 'undefined' || !GISGrids.renderResolutionPopup) return;
 
+    // The table lists orders 1–73 (as it always has), and the current order
+    // if it is deeper: 999 rows of codes up to 500 characters help nobody.
     const levels = [];
-    for (let k = s.minIterations; k <= s.maxIterations; k++) {
+    const lastRow = Math.min(s.maxIterations, KEYED_MAX_ORDER);
+    const rows = [];
+    for (let k = s.minIterations; k <= lastRow; k++) rows.push(k);
+    if (currentOrder > lastRow && currentOrder <= s.maxIterations) rows.push(currentOrder);
+    for (const k of rows) {
       levels.push({
         label: s.iterLabel(k),
         code: encode(schemeKey, coord.lat, coord.lon, k),
@@ -704,7 +748,7 @@ const HealpixGrids = (function () {
         widthM: dims.w, heightM: dims.h,
         centroid: centre,
         errorM,
-        coverage: cellCount(schemeKey, currentOrder),
+        coverage: (() => { const c = cellCount(schemeKey, currentOrder); return isFinite(c) ? c : null; })(),
         coverageLabel: s.iterLabel(currentOrder)
       } : null,
       compareLine: options.compareLine || null
@@ -1319,7 +1363,7 @@ function assert(condition) {
     encode, decode, precisionText, cellCorners, cellCount, showInfo, cardDefs,
     encodeStandalone,
     uniq, tokenStream, nestIndex, nestPath, pathToNest, nestCentre, cellAreaM2,
-    inferOrder, clampOrder,
+    inferOrder, clampOrder, MAX_ORDER, KEYED_MAX_ORDER, PROJECTION_EXACT_ORDER, setExactIngest, hasExactIngest,
     // serializers exposed for tests
     _ser: { serQuad, deserQuad, serHex, deserHex, ser64, deser64, packBase, unpackBase },
     _perm: { permutePath, unpermutePath, obfuscatePath, obfuscatePathV2 },

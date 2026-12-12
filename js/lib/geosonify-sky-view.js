@@ -156,7 +156,9 @@
   var REDACT = '████████';
   var D2R = Math.PI / 180;
   var ancestryLevels = 6;          // parents drawn above the deepest cell
-  var MIN_ORDER = 1, MAX_ORDER = 52;
+  // 999 (was 52, the double-ingestion limit): HealpixGrids.nestIndex now takes
+  // deep digits from the exact projection (12 Dec 2026), and codes run to 999.
+  var MIN_ORDER = 1, MAX_ORDER = 999;
 
   var MAP_CONTAINER_ID = 'mapContainerMobile';
 

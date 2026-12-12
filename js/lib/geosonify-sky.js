@@ -99,8 +99,9 @@
   function cellsPerSphere(order) { return 12n * pow4(order); }        // 12*4^order
 
   function checkOrder(order) {
-    if (!Number.isInteger(order) || order < 0 || order > 200) {
-      throw new Error('order: expected integer 0..200, got ' + order);
+    // 0..999 (was 0..200): HEALPix codes run to order 999 (core profile §7, v1.4).
+    if (!Number.isInteger(order) || order < 0 || order > 999) {
+      throw new Error('order: expected integer 0..999, got ' + order);
     }
     return order;
   }
@@ -242,7 +243,8 @@
     if (arcsec >= 1) return arcsec.toFixed(2) + ' arcsec';
     if (arcsec >= 1e-3) return (arcsec * 1e3).toFixed(1) + ' mas';
     if (arcsec >= 1e-6) return (arcsec * 1e6).toFixed(2) + ' uas';
-    return (arcsec * 1e9).toFixed(2) + ' nas';
+    if (arcsec >= 1e-9) return (arcsec * 1e9).toFixed(2) + ' nas';
+    return arcsec.toExponential(2) + ' arcsec';   // deeper than nas (order ≥ ~39)
   }
 
   // ---- cell geometry ----------------------------------------------------

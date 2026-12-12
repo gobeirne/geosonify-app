@@ -6,14 +6,16 @@ Published 28 November 2026. This folder is the specification of what a Geosonify
 
 | Document | What it specifies | Status | Check |
 |---|---|---|---|
-| [CORE-PROFILE-V1.md](CORE-PROFILE-V1.md) | The core profile, v1.3: Base64-grid and HEALPix points and paths, segment modes (geodesic, rhumb, and linear from `lin=`), `~~~` groups, holes, circle, rectangle and graticule suffixes, `lbl=`/`sty=` annotations, and the two link forms (`?…` and `#?…`) | Stable | `node spec/core-profile-v1-reference.js --selftest` (38 vectors); `spec/core-profile-v1-vectors.json` |
+| [CORE-PROFILE-V1.md](CORE-PROFILE-V1.md) | The core profile, v1.4: Base64-grid and HEALPix points and paths, segment modes (geodesic, rhumb, and linear from `lin=`), `~~~` groups, holes, circle, rectangle and graticule suffixes, `lbl=`/`sty=` annotations, and the two link forms (`?…` and `#?…`) | Stable | `node spec/core-profile-v1-reference.js --selftest` (42 vectors, 8 refusals); `spec/core-profile-v1-vectors.json` |
 | [FROZEN-AES-URL-V1.md](FROZEN-AES-URL-V1.md) | The `?enc=` carrier: AES-256 encryption of a whole link | Frozen | `node spec/aes-url-v1-reference.js --selftest` |
 | [FROZEN-FORMAT-SPEC.md](FROZEN-FORMAT-SPEC.md) | The grid passphrase (keyed grid shuffle), v1 | Frozen | `node spec/grid-passphrase-v1-reference.js --selftest` |
 | [FROZEN-GEOCODEC-OBFUSCATION.md](FROZEN-GEOCODEC-OBFUSCATION.md) | GeoCodec obfuscation (the `o` flag on grid codes) | Frozen | `node spec/geocodec-obfuscation-reference.js --selftest` |
 | [FROZEN-HEALPIX-PASS-V1.md](FROZEN-HEALPIX-PASS-V1.md) | healpix-pass-v1: passphrase-keyed HEALPix codes | Frozen | `node spec/healpix-pass-v1-reference.js --selftest` |
 | [HEALPIX-OBF-V2.md](HEALPIX-OBF-V2.md) | healpix-obf-v2 and healpix-bip39-obf-v1: HEALPix obfuscation | Frozen | `node spec/healpix-obf-v2-reference.js --selftest` |
 | [FROZEN-GIS-PASS-V1.md](FROZEN-GIS-PASS-V1.md) | rhealpix-pass-v1 and h3-pass-v1: passphrase-keyed rHEALPix and H3 codes (frozen 5 December 2026) | Frozen | `node spec/gis-pass-v1-reference.js --selftest`; `python3 spec/gis-pass-v1-reference.py --selftest` |
+| [FROZEN-HEALPIX-KEYED-ORDERS-V1.md](FROZEN-HEALPIX-KEYED-ORDERS-V1.md) | healpix-keyed-orders-v1: passphrase and obfuscated HEALPix codes at orders 74–999, the frozen derivations continued (frozen 12 December 2026) | Frozen | `node spec/healpix-keyed-orders-v1-reference.js --selftest` |
 | [HEALPIX-BIP39-V1-SPEC.md](HEALPIX-BIP39-V1-SPEC.md) | healpix-bip39-v1: HEALPix addresses as BIP39 words | Frozen (sections 2–7 and 9; each section is marked) | the vectors in the document |
+| [FROZEN-HEALPIX-BIP39-LONG-V1.md](FROZEN-HEALPIX-BIP39-LONG-V1.md) | healpix-bip39-long-v1: word codes of 9 to 182 words (to order 999), with checksum weights w₈…w₁₈₁ (frozen 12 December 2026) | Frozen | `node spec/healpix-bip39-long-v1-reference.js --selftest` |
 
 Outside the formats, the sky area MOCs Geosonify reads and writes follow IVOA MOC 2.0 (space, ICRS) in canonical form, as ASCII, JSON and FITS (written as MOCPy writes it, `ORDERING = 'RANGE'`; read in RANGE or NUNIQ ordering); `js/lib/geosonify-moc.js --selftest` checks them against `spec/moc-vectors.json`, generated once with MOCPy by `spec/moc-vectors-generate.py`, including MOCPy's own FITS files.
 
@@ -36,11 +38,14 @@ The specification as a whole is versioned (this is v1.0); each document also car
 
 - 5 December 2026, core profile v1.3: linear segments (§3.4), straight in latitude and longitude as in GeoJSON and WKT, listed in an added parameter `lin=` beside the code; 8 vectors added.
 - 5 December 2026, a new frozen document: FROZEN-GIS-PASS-V1.md (rhealpix-pass-v1 and h3-pass-v1), marked in links by `&pass` on `?rhealpix=` and `?h3=`.
+- 12 December 2026, core profile v1.4 (§7): a HEALPix `@k` suffix may have three digits, and the app writes HEALPix codes to order 999 (it stopped at 73). A decoder refuses a HEALPix code with a character outside its alphabet; the reference decoder had read one as extra digits (correction B23, under rule 5: no encoder ever wrote such a code). Past order 500 a decoder takes the centre of the order-500 ancestor, the same point in double precision. 4 vectors and 8 refusals added.
+- 12 December 2026, a new frozen document: FROZEN-HEALPIX-KEYED-ORDERS-V1.md (healpix-keyed-orders-v1). Passphrase and obfuscated HEALPix codes run to order 999 with their derivations unchanged; the order-73 clamp of FROZEN-HEALPIX-PASS-V1.md §1.0 is lifted. Codes at orders 1–73 are byte-identical. A keyed code longer than order 73, which no encoder ever wrote, is read at its full order (decision D10).
+- 12 December 2026, a new frozen document: FROZEN-HEALPIX-BIP39-LONG-V1.md. HEALPix BIP39 word codes run from 1 to 182 words (182 words = order 999), with 174 new checksum weights; codes of 1–8 words are unchanged, and a healpix-bip39-v1-only decoder refuses longer ones.
 
 ## Implementations
 
-- `spec/core-profile-v1-reference.js`: the reference decoder for the core profile; `packages/js/geosonify-decode/index.js` is the same file, byte for byte (npm package `geosonify-decode`, version 1.3.0).
-- `packages/python/geosonify-decode`: a dependency-free Python port (PyPI package `geosonify-decode`, version 1.3.0), passing the same vectors.
+- `spec/core-profile-v1-reference.js`: the reference decoder for the core profile; `packages/js/geosonify-decode/index.js` is the same file, byte for byte (npm package `geosonify-decode`, version 1.4.0).
+- `packages/python/geosonify-decode`: a dependency-free Python port (PyPI package `geosonify-decode`, version 1.4.0), passing the same vectors.
 - `tests/packages.test.js` fails if the npm copy, any copy of the vectors, or the vectors file itself drifts from the reference; `node tools/make-core-vectors.js` regenerates the vectors file.
 
 ## Running every check
@@ -51,6 +56,8 @@ The specification as a whole is versioned (this is v1.0); each document also car
     node spec/geocodec-obfuscation-reference.js --selftest
     node spec/healpix-pass-v1-reference.js --selftest
     node spec/healpix-obf-v2-reference.js --selftest
+    node spec/healpix-keyed-orders-v1-reference.js --selftest
+    node spec/healpix-bip39-long-v1-reference.js --selftest
     node js/lib/geosonify-moc.js --selftest
     node tests/run-all.js          (everything, including the packages)
 

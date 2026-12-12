@@ -6,6 +6,8 @@ error — it silently decodes to a plausible wrong place. Independent oracle:
 `node spec/healpix-obf-v2-reference.js --selftest` (written from this document
 and HEALPIX-BIP39-V1-SPEC.md only; must reproduce every vector below).
 
+> **Note, 12 December 2026.** healpix-obf-v2 (and the decode-only healpix-pass-v1 obfuscation) run to order 999 under FROZEN-HEALPIX-KEYED-ORDERS-V1.md; the derivation below is unchanged.
+
 ## 1. Why v2 exists
 
 Geosonify's obfuscation model (GeoCodec, `FROZEN-GEOCODEC-OBFUSCATION.md`) has

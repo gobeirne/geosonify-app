@@ -1,5 +1,7 @@
 # healpix-bip39-v1 — HEALPix addresses encoded with BIP39 wordlists
 
+> **Note, 12 December 2026.** Codes of 9 to 182 words (up to order 999) are defined by FROZEN-HEALPIX-BIP39-LONG-V1.md, which adds checksum weights w₈…w₁₈₁ and changes nothing here for 1–8 words.
+
 **Document status: sections 2–7 and 9 FROZEN (2–6 on 2026-09-29; 7, 9 and obfuscation on 2026-09-30).** Sections are marked individually:
 
 | Section | Status |

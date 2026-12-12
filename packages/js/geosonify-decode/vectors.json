@@ -1626,6 +1626,82 @@
     "labels": {},
     "styles": []
    }
+  },
+  {
+   "link": "hphex=9562528335F@020",
+   "want": {
+    "point": [
+     -43.522490267319796,
+     172.58105911920643
+    ]
+   },
+   "decoded": {
+    "point": [
+     -43.52249026731974,
+     172.5810591192064
+    ]
+   },
+   "annotations": {
+    "labels": {},
+    "styles": []
+   }
+  },
+  {
+   "link": "hp64=9ViUoM136AhjHPpSZvvyzlwWvvRQ4FgjFdg@100",
+   "want": {
+    "point": [
+     -43.52250516414642,
+     172.5811064243317
+    ]
+   },
+   "decoded": {
+    "point": [
+     -43.52250516414642,
+     172.5811064243317
+    ]
+   },
+   "annotations": {
+    "labels": {},
+    "styles": []
+   }
+  },
+  {
+   "link": "hphex=9562528335DFA0218C73E9499BEFCB39705AFBD14381608C5760390830BEABDC6009F1@138",
+   "want": {
+    "point": [
+     -43.52250516414642,
+     172.5811064243317
+    ]
+   },
+   "decoded": {
+    "point": [
+     -43.52250516414642,
+     172.5811064243317
+    ]
+   },
+   "annotations": {
+    "labels": {},
+    "styles": []
+   }
+  },
+  {
+   "link": "hp64=9ViUoM136AhjHPpSZvvyzlwWvvRQ4FgjFdgOQgwvqvcYAnxHuP-yKNwpl7MkPjJd6sdKA1rQdLdeltcGU_gIZ_cz4fu8r19h0zmkLPVR2vwLuYg9IGpWWMyfHMI5r_2JfbkD5y6ZN0Jk9YWHATWFH9_G7oJggIL6qNNEF1QoNDrpLWtLMyyg2jqpQkLMoKiZjEqnOvlFZ4sfM3oQEbIXirNMjkhGfFBTYQWh_Uw4uFfwM0h8rthHT0OLfqzDsKoyr4_VxmtB4n2mY7Ega1k4ViJweGqo4sFaNe5AU0b84joczAdsg5WVyiVrYUckzG8LKdG3Le6GzZBIgP@999",
+   "want": {
+    "point": [
+     -43.52250516414642,
+     172.5811064243317
+    ]
+   },
+   "decoded": {
+    "point": [
+     -43.52250516414642,
+     172.5811064243317
+    ]
+   },
+   "annotations": {
+    "labels": {},
+    "styles": []
+   }
   }
  ]
 }

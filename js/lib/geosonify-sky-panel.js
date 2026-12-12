@@ -49,7 +49,7 @@
   var ORDER_KEY = 'geosonify-sky-panel-order';
   var DEFAULT_ORDER = 22;
   var MIN_ORDER = 1;
-  var MAX_ORDER = 73;
+  var MAX_ORDER = 999;   // as HEALPix codes (core profile §7, v1.4); was 73
   var STANDARD_MOC_MAX = 29;
   var REDACT = '\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588';
 
@@ -65,9 +65,10 @@
     exactly. Only deriving a code from a double coordinate ceilings here.
 
     Data-dependent by +/-1 (a genuine zero digit at 51 is indistinguishable from
-    padding). The real fix is ingesting through GeoPrecision's Decimal path
-    (geosonify-precision.js, 120 significant digits); that is deliberate later
-    work, not a tweak.
+    padding). Fixed 12 Dec 2026: with geosonify-precision.js loaded, past order
+    26 HealpixGrids.nestIndex takes every digit from the exact projection of the
+    exact point (HealpixGrids.setExactIngest), so no digit is padding. This
+    limit and its warning now apply only where that module is absent.
   */
   var INGESTION_ORDER_LIMIT = 52;
 
@@ -232,9 +233,11 @@
       out.bits = ipix.toString(2).length;
     }
 
-    // Past the double-precision ingestion limit the deep digits are padding.
-    // Say so rather than letting a run of zeros pass for measurement.
-    if (k > INGESTION_ORDER_LIMIT) {
+    // Past the double-precision ingestion limit the deep digits would be padding.
+    // With geosonify-precision.js loaded, HealpixGrids takes them from the exact
+    // projection instead (12 Dec 2026), so this warning is only for pages
+    // without it. Say so rather than letting a run of zeros pass for measurement.
+    if (k > INGESTION_ORDER_LIMIT && !(HP.hasExactIngest && HP.hasExactIngest())) {
       out.paddedDigits = k - INGESTION_ORDER_LIMIT;
       out.informativeOrder = INGESTION_ORDER_LIMIT;
     }

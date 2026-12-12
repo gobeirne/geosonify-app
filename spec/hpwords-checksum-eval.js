@@ -61,7 +61,7 @@ for (const [lang, L] of Object.entries(WL.lists)) {
   if (h !== WL.sha256[lang]) { console.error('HASH MISMATCH ' + lang); process.exit(2); }
 }
 say(`lists: ${Object.keys(WL.lists).length} pinned lists verified by SHA-256`);
-if (HW.DOMAIN !== 120 || WT.join(',') !== '1,140,819,343,884,825,620,515') { console.error('checksum constants changed'); process.exit(2); }
+if (HW.DOMAIN !== 120 || WT.slice(0, 8).join(',') !== '1,140,819,343,884,825,620,515') { console.error('checksum constants changed'); process.exit(2); }   // 9–182: FROZEN-HEALPIX-BIP39-LONG-V1.md
 say('checksum: C = (120 + 101·N + Σ w_i·x_i) mod 997, w = [1,140,819,343,884,825,620,515], N = 1..8');
 
 // ── A. exhaustive guarantees ──

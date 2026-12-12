@@ -134,7 +134,7 @@ function obfuscatePath(f, digits, mode) {
  * is case-sensitive). serHex has an opt.separateFace branch that NO shipped
  * caller activates; the folded form below is the only live form. */
 const B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
-const MIN_ORDER = 1, MAX_ORDER = 73;
+const MIN_ORDER = 1, MAX_ORDER = 999;   // 73 until 12 Dec 2026: FROZEN-HEALPIX-KEYED-ORDERS-V1.md
 function clampOrder(k) { k = parseInt(k, 10) || MIN_ORDER; return Math.max(MIN_ORDER, Math.min(MAX_ORDER, k)); }
 function faceToken12(f) { return '0123456789AB'[f]; }
 function parseToken12(ch) { return '0123456789AB'.indexOf(String(ch || '').toUpperCase()); }

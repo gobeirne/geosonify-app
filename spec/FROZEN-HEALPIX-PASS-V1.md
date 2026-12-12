@@ -1,5 +1,7 @@
 # Geosonify healpix-pass-v1 — FROZEN FORMAT SPECIFICATION (minimal)
 
+> **Note, 12 December 2026.** The order bound in §1.0 (1–73) is raised to 1–999 by FROZEN-HEALPIX-KEYED-ORDERS-V1.md. Nothing else changes, and every code and vector at orders 1–73 is unchanged.
+
 **Purpose.** A passphrase-protected or obfuscated HEALPix code (schemes
 `hpquad`, `hphex`, `hp64`) generated today must remain decodable in 30–100
 years. That holds only if a future implementation reproduces the *exact* keyed

@@ -39,7 +39,11 @@ class Vectors(unittest.TestCase):
                 same(G.parse_annotations(v['link']), v['annotations'])
 
     def test_refuses_outside_core(self):
-        for q in ['b64o=v-dzcFN-', 'hphexj=9562528335F', 'enc=abc']:
+        for q in ['b64o=v-dzcFN-', 'hphexj=9562528335F', 'enc=abc',
+                  # core profile section 7 (v1.4, B23): characters outside the alphabet
+                  'hp64=9ViUm2XE@A0', 'hphex=95625281C9B@A0', 'hphex=95625281C9B@1000',
+                  'hp64=9ViUm2XE@1000', 'hphex=9562528335G@20', 'hp64=9ViUm2X!@18',
+                  'hphex=95625281C9B@', 'hp64=9ViUm2XE@-5', 'hphex=9562528335F@\u0662\u0660']:
             with self.assertRaises(ValueError):
                 G.decode_link(q)
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /*
   core-profile-v1-reference.js — reference decoder for spec/CORE-PROFILE-V1.md
-  (Base64 and HEALPix points, paths, groups, holes, linear segments, shape suffixes and annotations; core profile v1.3). Independent of the app:
+  (Base64 and HEALPix points, paths, groups, holes, linear segments, shape suffixes and annotations; core profile v1.4). Independent of the app:
   no app code is loaded. Run:  node spec/core-profile-v1-reference.js --selftest
   The vectors below were produced by the live app (15 Nov 2026).
 */
@@ -95,6 +95,9 @@ function decodeShape(payload, graticule) {        // §4
 // §7 HEALPix: (face, quaternary digits) -> NESTED pixel centre (Górski et al. 2005).
 const JRLL = [2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4], JPLL = [1, 3, 5, 7, 0, 2, 4, 6, 1, 3, 5, 7];
 function healpixCentre(f, digits) {
+  // v1.4: past order 500, 3·ns² overflows a double; the order-500 ancestor's
+  // centre is the same point to double precision (2^-500 of a face).
+  if (digits.length > 500) digits = digits.slice(0, 500);
   const ns = 2 ** digits.length; let x = 0, y = 0;
   for (const d of digits) { x = x * 2 + (d & 1); y = y * 2 + (d >> 1); }   // x in the even bits, y in the odd
   const jr = JRLL[f] * ns - x - y - 1; let nr, z, ks;
@@ -109,12 +112,12 @@ function healpixCentre(f, digits) {
 function decodeHealpix(code, scheme, order) {
   let s = code.trim(), k = order;
   const at = s.lastIndexOf('@');
-  if (at > 0 && /^@\d{1,2}$/.test(s.slice(at))) { k = +s.slice(at + 1); s = s.slice(0, at); }
+  if (at > 0 && /^@\d{1,3}$/.test(s.slice(at))) { k = +s.slice(at + 1); s = s.slice(0, at); }   // v1.4: up to 3 digits
   const f = '0123456789AB'.indexOf(s[0].toUpperCase()); if (f < 0) throw new Error('bad face');
   const d = [];
-  for (const ch of s.slice(1)) {
-    if (scheme === 'hphex') { const n = parseInt(ch, 16); d.push(n >> 2, n & 3); }
-    else { const n = A.indexOf(ch); d.push(n >> 4, (n >> 2) & 3, n & 3); }
+  for (const ch of s.slice(1)) {                   // v1.4 (B23): a character outside the alphabet is refused
+    if (scheme === 'hphex') { if (!/^[0-9A-Fa-f]$/.test(ch)) throw new Error('not hex: ' + ch); const n = parseInt(ch, 16); d.push(n >> 2, n & 3); }
+    else { const n = A.indexOf(ch); if (n < 0) throw new Error('not Base64: ' + ch); d.push(n >> 4, (n >> 2) & 3, n & 3); }
   }
   if (k == null) k = d.length;                    // no @k: the length's maximum order
   return healpixCentre(f, d.slice(0, k));
@@ -270,7 +273,18 @@ const VECTORS = [
   ['b64d=v-dzcFN-~4=dA8rdpn8lcKRl3Ot&lin=1-', { n: 5, modes: 'GGGGG' }],                        // malformed: ignored
   ['b64d=v-dzcFN-~4=dA8r~~~MqSvSsWo~d6Th4BPv&lin=2', { groups: 2, gmodes: 'GG|LG' }],            // counted through groups
   ['b64dr=v-dr27bv~d5s38ar8P0yz7Ozz3r27bv~~~:v-d0Rhi1~d4Umj10Or1xJq1Rhi1&lin=*', { groups: 2, holes: 1, gmodes: 'LLLLL|LLLLL' }],
+  // §7 (v1.4, 12 December 2026): three-digit @k, and orders past 73. Made by the
+  // app's exact path from a point typed to 60 decimal places; past order 500 the
+  // centre is the order-500 ancestor's (§7).
+  ['hphex=9562528335F@020', { point: [-43.522490267319796, 172.58105911920643] }],   // = @20
+  ['hp64=9ViUoM136AhjHPpSZvvyzlwWvvRQ4FgjFdg@100', { point: [-43.52250516414642, 172.5811064243317] }],
+  ['hphex=9562528335DFA0218C73E9499BEFCB39705AFBD14381608C5760390830BEABDC6009F1@138', { point: [-43.52250516414642, 172.5811064243317] }],
+  ['hp64=9ViUoM136AhjHPpSZvvyzlwWvvRQ4FgjFdgOQgwvqvcYAnxHuP-yKNwpl7MkPjJd6sdKA1rQdLdeltcGU_gIZ_cz4fu8r19h0zmkLPVR2vwLuYg9IGpWWMyfHMI5r_2JfbkD5y6ZN0Jk9YWHATWFH9_G7oJggIL6qNNEF1QoNDrpLWtLMyyg2jqpQkLMoKiZjEqnOvlFZ4sfM3oQEbIXirNMjkhGfFBTYQWh_Uw4uFfwM0h8rthHT0OLfqzDsKoyr4_VxmtB4n2mY7Ega1k4ViJweGqo4sFaNe5AU0b84joczAdsg5WVyiVrYUckzG8LKdG3Le6GzZBIgP@999', { point: [-43.52250516414642, 172.5811064243317] }],
 ];
+// §7 (v1.4, B23): links a decoder must refuse. A character outside the code's
+// alphabet, including an "@k" it does not recognise, is refused, not read.
+const REFUSALS = ['hp64=9ViUm2XE@A0', 'hphex=95625281C9B@A0', 'hphex=95625281C9B@1000', 'hp64=9ViUm2XE@1000',
+  'hphex=9562528335G@20', 'hp64=9ViUm2X!@18', 'hphex=95625281C9B@', 'hp64=9ViUm2XE@-5'];
 if (process.argv.includes('--selftest')) {
   let bad = 0;
   for (const [q, want] of VECTORS) {
@@ -286,7 +300,11 @@ if (process.argv.includes('--selftest')) {
     if (want.ann) { const a = parseAnnotations(q); ok = JSON.stringify(a.labels) === JSON.stringify(want.ann.labels) && a.styles.length === want.ann.styles; }
     if (!ok) { bad++; console.log('FAIL', q, JSON.stringify(got)); }
   }
-  console.log(bad ? `self-test: FAIL (${bad})` : `self-test: PASS (${VECTORS.length} vectors)`);
+  for (const q of REFUSALS) {
+    let refused = false; try { decodeLink(q); } catch (e) { refused = true; }
+    if (!refused) { bad++; console.log('FAIL not refused', q); }
+  }
+  console.log(bad ? `self-test: FAIL (${bad})` : `self-test: PASS (${VECTORS.length} vectors, ${REFUSALS.length} refusals)`);
   process.exit(bad ? 1 : 0);
 }
-module.exports = { decodeCode, decodePath, decodeShape, decodeLink, decodeHealpix, healpixCentre, parseAnnotations, parseLinear, queryOf, VECTORS };
+module.exports = { decodeCode, decodePath, decodeShape, decodeLink, decodeHealpix, healpixCentre, parseAnnotations, parseLinear, queryOf, VECTORS, REFUSALS };

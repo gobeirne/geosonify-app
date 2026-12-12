@@ -39,6 +39,8 @@
   }
   const api = factory(Decimal, HG, global);
   global.GeoPrecision = api;
+  // Deep HEALPix digits come from the exact projection, not double padding.
+  if (HG && typeof HG.setExactIngest === 'function' && api.exactIngest) HG.setExactIngest(api.exactIngest);
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : this, function (Decimal, HealpixGrids, global) {
   'use strict';
@@ -207,6 +209,19 @@
     });
   }
 
+  // A HEALPix cell given by (order, nested index) → its exact centre. Used for
+  // word codes, whose cells are known as indices rather than as a code string.
+  function fromHealpixCell(order, ipix, meta) {
+    if (!HealpixGrids || !HealpixGrids.nestPath) return null;
+    const p = HealpixGrids.nestPath(BigInt(ipix), order);
+    const { x, y } = digitsToXy(p.digits);
+    const { lat, lon } = fxyToLatlon(p.f, x, y, order);
+    return new ExactPoint(lat, lon, Object.assign({
+      source: 'healpix', depth: order,
+      uncertaintyMetres: healpixCellMetres(order), basis: 'HEALPix cell, order ' + order
+    }, meta || {}));
+  }
+
   // ── Lossy view ────────────────────────────────────────────
   ExactPoint.prototype.toLatLon = function () {
     return { lat: this.lat.toNumber(), lon: this.lon.toNumber() };
@@ -295,92 +310,153 @@
     return pt.toGeosonifyCode(grid2D, iterations);
   }
 
-  // ── Arbitrary-precision HEALPix forward projection ────────
-  function sigmaDec(z) {
-    if (z.isNegative()) return sigmaDec(z.neg()).neg();
-    return new Decimal(2).minus(Decimal.sqrt(new Decimal(3).times(new Decimal(1).minus(z))));
+  // ── Working precision that grows with the order ────────────
+  // The exact projection needs about 2·order·log10(2) ≈ 0.61·order significant
+  // digits near the poles (1 − z ~ 4^−order) plus headroom; at the default 120
+  // digits it round-trips cleanly to about order 190 and fails near the poles
+  // by order 200. So each order gets a Decimal clone with enough digits
+  // (rounded up to a multiple of 20, cached), never less than the default, so
+  // every order up to ~130 computes exactly as before. decimal.js keeps π to
+  // about 1,025 digits, which bounds trig precision: order 999 needs 660.
+  function precisionFor(order) {
+    const need = Math.ceil(0.61 * (order || 0)) + 40;
+    return Math.max(DEFAULT_PRECISION, Math.ceil(need / 20) * 20);
   }
-  function za2tuDec(z, a) {
-    if (z.abs().lte(TWO_THIRDS)) {
-      return { t: a, u: new Decimal(3).times(PI_8).times(z) };
+  const _projCache = {};
+  function projFor(order) {
+    const p = precisionFor(order);
+    if (!_projCache[p]) {
+      _projCache[p] = makeProj(p === DEFAULT_PRECISION ? Decimal : Decimal.clone({ precision: p }));
     }
-    const p_t = a.mod(PI_2);
-    const sz = sigmaDec(z);
-    return { t: a.minus(sz.abs().minus(1).times(p_t.minus(PI_4))), u: PI_4.times(sz) };
-  }
-  function tu2fpqDec(t, u) {
-    t = t.div(PI_4); u = u.div(PI_4);
-    t = t.mod(8); if (t.isNegative()) t = t.plus(8);
-    t = t.minus(4); u = u.plus(5);
-    let pp = u.plus(t).div(2); pp = Decimal.max(0, Decimal.min(5, pp));
-    const PP = pp.floor();
-    let qq = u.minus(t).div(2); qq = Decimal.max(new Decimal(3).minus(PP), Decimal.min(new Decimal(6).minus(PP), qq));
-    const QQ = qq.floor();
-    const V = new Decimal(5).minus(PP.plus(QQ));
-    if (V.isNegative()) return { f: 0, p: new Decimal(1), q: new Decimal(1) };
-    const H = PP.minus(QQ).plus(4);
-    const f = 4 * V.toNumber() + (Math.floor(H.toNumber() / 2) % 4);
-    return { f, p: pp.minus(pp.floor()), q: qq.minus(qq.floor()) };
+    return _projCache[p];
   }
   function latlonToFxy(latDec, lonDec, order) {
-    const theta = D90.minus(latDec).times(PI).div(D180);
-    const phi = lonDec.mod(360).plus(360).mod(360).times(PI).div(D180);
-    const z = Decimal.cos(theta);
-    const { t, u } = za2tuDec(z, phi);
-    const { f, p, q } = tu2fpqDec(t, u);
-    let px = p, qy = q, x = 0n, y = 0n;
-    const TWO = new Decimal(2);
-    for (let i = 0; i < order; i++) {
-      px = px.times(TWO); const xb = px.gte(1) ? 1 : 0; if (xb) px = px.minus(1);
-      qy = qy.times(TWO); const yb = qy.gte(1) ? 1 : 0; if (yb) qy = qy.minus(1);
-      x = (x << 1n) | BigInt(xb);
-      y = (y << 1n) | BigInt(yb);
-    }
-    return { f, x, y };
+    return projFor(order).latlonToFxy(latDec, lonDec, order);
+  }
+  // Results come back as ordinary Decimals carrying every digit computed.
+  function fxyToLatlon(f, x, y, order) {
+    const r = projFor(order).fxyToLatlon(f, x, y, order);
+    return { lat: new Decimal(r.lat), lon: new Decimal(r.lon) };
   }
 
-  // Arbitrary-precision INVERSE: (f, x, y, order) → exact {lat,lon} Decimals.
-  // Mirrors the engine's fxy2tu → tu2za → (theta=acos z, phi=a), in Decimal, so
-  // a deep HEALPix cell yields an exact representative lat/lon (cell centre uses
-  // x+0.5, y+0.5). This is what makes HEALPix → exact-point lossless at depth.
-  function fxyToLatlon(f, x, y, order) {
-    const nside = new Decimal(2).pow(order);           // exact 2^order
-    // Match the engine's fxy2tu convention exactly: it maps INTEGER (x,y) to the
-    // cell centre (the half-cell offset is baked into the formula constants), so
-    // we use x,y directly — adding +0.5 would double-shift by half a cell.
-    const xD = new Decimal(x.toString());
-    const yD = new Decimal(y.toString());
-    const f_row = Math.floor(f / 4);
-    const f1 = new Decimal(f_row + 2);
-    const f2 = new Decimal(2 * (f % 4) - (f_row % 2) + 1);
-    const v = xD.plus(yD), h = xD.minus(yD);
-    const iD = f1.times(nside).minus(v).minus(1);
-    const kD = f2.times(nside).plus(h).plus(nside.times(8));
-    const t = kD.div(nside).times(PI_4);
-    const u = PI_2.minus(iD.div(nside).times(PI_4));
-    const { z, a } = tu2zaDec(t, u);
-    // clamp z to [-1,1] for acos
-    let zc = z; if (zc.gt(1)) zc = new Decimal(1); if (zc.lt(-1)) zc = new Decimal(-1);
-    const theta = Decimal.acos(zc);
-    const lat = D90.minus(theta.times(D180).div(PI));
-    let lon = a.times(D180).div(PI);
-    // normalize lon to [-180,180]
-    lon = lon.mod(360); if (lon.gt(180)) lon = lon.minus(360); if (lon.lt(-180)) lon = lon.plus(360);
-    return { lat, lon };
-  }
-  function tu2zaDec(t, u) {
-    const abs_u = u.abs();
-    if (abs_u.gte(PI_2)) return { z: u.isNegative() ? new Decimal(-1) : new Decimal(1), a: new Decimal(0) };
-    if (abs_u.lte(PI_4)) {
-      const z = new Decimal(8).div(new Decimal(3).times(PI)).times(u);
-      return { z, a: t };
+  function makeProj(D) {
+    const PI = D.acos(-1);
+    const PI_2 = PI.div(2), PI_4 = PI.div(4), PI_8 = PI.div(8);
+    const TWO_THIRDS = new D(2).div(3);
+    const D180 = new D(180), D90 = new D(90);
+    // decimal.js reduces a cosine's argument with its stored π (about 1,025
+    // digits) at twice the working precision, so D.cos fails past about 500
+    // digits (order ~770). There, cosD sums the Taylor series itself on
+    // [0, π/2] (the argument is a colatitude in [0, π]); below it, D.cos is
+    // used exactly as before.
+    const OWN_COS = 2 * D.precision + 20 > 1000;
+    function cosD(x) {
+      if (!OWN_COS) return D.cos(x);
+      let y = x.abs(), neg = false;
+      if (y.gt(PI)) y = y.mod(PI.times(2));
+      if (y.gt(PI)) y = PI.times(2).minus(y);
+      if (y.gt(PI_2)) { y = PI.minus(y); neg = true; }
+      const y2 = y.times(y), eps = new D(10).pow(-(D.precision + 5));
+      let term = new D(1), sum = new D(1);
+      for (let n = 1; n < 10000; n++) {
+        term = term.times(y2).div((2 * n - 1) * (2 * n)).neg();
+        sum = sum.plus(term);
+        if (term.abs().lt(eps)) break;
+      }
+      return neg ? sum.neg() : sum;
     }
-    const t_t = t.mod(PI_2);
-    const a = t.minus(abs_u.minus(PI_4).div(abs_u.minus(PI_2)).times(t_t.minus(PI_4)));
-    const sgn = u.isNegative() ? new Decimal(-1) : new Decimal(1);
-    const inner = new Decimal(2).minus(new Decimal(4).times(abs_u).div(PI));
-    const z = sgn.times(new Decimal(1).minus(new Decimal(1).div(3).times(inner.times(inner))));
-    return { z, a };
+    // ── Arbitrary-precision HEALPix forward projection ────────
+    function sigmaDec(z) {
+      if (z.isNegative()) return sigmaDec(z.neg()).neg();
+      return new D(2).minus(D.sqrt(new D(3).times(new D(1).minus(z))));
+    }
+    function za2tuDec(z, a) {
+      if (z.abs().lte(TWO_THIRDS)) {
+        return { t: a, u: new D(3).times(PI_8).times(z) };
+      }
+      const p_t = a.mod(PI_2);
+      const sz = sigmaDec(z);
+      return { t: a.minus(sz.abs().minus(1).times(p_t.minus(PI_4))), u: PI_4.times(sz) };
+    }
+    function tu2fpqDec(t, u) {
+      t = t.div(PI_4); u = u.div(PI_4);
+      t = t.mod(8); if (t.isNegative()) t = t.plus(8);
+      t = t.minus(4); u = u.plus(5);
+      let pp = u.plus(t).div(2); pp = D.max(0, D.min(5, pp));
+      const PP = pp.floor();
+      let qq = u.minus(t).div(2); qq = D.max(new D(3).minus(PP), D.min(new D(6).minus(PP), qq));
+      const QQ = qq.floor();
+      const V = new D(5).minus(PP.plus(QQ));
+      if (V.isNegative()) return { f: 0, p: new D(1), q: new D(1) };
+      const H = PP.minus(QQ).plus(4);
+      const f = 4 * V.toNumber() + (Math.floor(H.toNumber() / 2) % 4);
+      return { f, p: pp.minus(pp.floor()), q: qq.minus(qq.floor()) };
+    }
+    function latlonToFxy(latDec, lonDec, order) {
+      const theta = D90.minus(latDec).times(PI).div(D180);
+      const phi = lonDec.mod(360).plus(360).mod(360).times(PI).div(D180);
+      const z = cosD(theta);
+      const { t, u } = za2tuDec(z, phi);
+      const { f, p, q } = tu2fpqDec(t, u);
+      let px = p, qy = q, x = 0n, y = 0n;
+      const TWO = new D(2);
+      for (let i = 0; i < order; i++) {
+        px = px.times(TWO); const xb = px.gte(1) ? 1 : 0; if (xb) px = px.minus(1);
+        qy = qy.times(TWO); const yb = qy.gte(1) ? 1 : 0; if (yb) qy = qy.minus(1);
+        x = (x << 1n) | BigInt(xb);
+        y = (y << 1n) | BigInt(yb);
+      }
+      return { f, x, y };
+    }
+
+    // Arbitrary-precision INVERSE: (f, x, y, order) → exact {lat,lon} Decimals.
+    // Mirrors the engine's fxy2tu → tu2za → (theta=acos z, phi=a), in Decimal, so
+    // a deep HEALPix cell yields an exact representative lat/lon (cell centre uses
+    // x+0.5, y+0.5). This is what makes HEALPix → exact-point lossless at depth.
+    function fxyToLatlon(f, x, y, order) {
+      const nside = new D(2).pow(order);           // exact 2^order
+      // Match the engine's fxy2tu convention exactly: it maps INTEGER (x,y) to the
+      // cell centre (the half-cell offset is baked into the formula constants), so
+      // we use x,y directly — adding +0.5 would double-shift by half a cell.
+      const xD = new D(x.toString());
+      const yD = new D(y.toString());
+      const f_row = Math.floor(f / 4);
+      const f1 = new D(f_row + 2);
+      const f2 = new D(2 * (f % 4) - (f_row % 2) + 1);
+      const v = xD.plus(yD), h = xD.minus(yD);
+      const iD = f1.times(nside).minus(v).minus(1);
+      const kD = f2.times(nside).plus(h).plus(nside.times(8));
+      const t = kD.div(nside).times(PI_4);
+      const u = PI_2.minus(iD.div(nside).times(PI_4));
+      const { z, a } = tu2zaDec(t, u);
+      // clamp z to [-1,1] for acos
+      let zc = z; if (zc.gt(1)) zc = new D(1); if (zc.lt(-1)) zc = new D(-1);
+      const theta = D.acos(zc);
+      const lat = D90.minus(theta.times(D180).div(PI));
+      let lon = a.times(D180).div(PI);
+      // normalize lon to [-180,180]
+      lon = lon.mod(360); if (lon.gt(180)) lon = lon.minus(360); if (lon.lt(-180)) lon = lon.plus(360);
+      return { lat, lon };
+    }
+    function tu2zaDec(t, u) {
+      const abs_u = u.abs();
+      if (abs_u.gte(PI_2)) return { z: u.isNegative() ? new D(-1) : new D(1), a: new D(0) };
+      if (abs_u.lte(PI_4)) {
+        const z = new D(8).div(new D(3).times(PI)).times(u);
+        return { z, a: t };
+      }
+      const t_t = t.mod(PI_2);
+      const a = t.minus(abs_u.minus(PI_4).div(abs_u.minus(PI_2)).times(t_t.minus(PI_4)));
+      const sgn = u.isNegative() ? new D(-1) : new D(1);
+      const inner = new D(2).minus(new D(4).times(abs_u).div(PI));
+      const z = sgn.times(new D(1).minus(new D(1).div(3).times(inner.times(inner))));
+      return { z, a };
+    }
+
+    return {
+      latlonToFxy: (latDec, lonDec, order) => latlonToFxy(new D(latDec), new D(lonDec), order),
+      fxyToLatlon
+    };
   }
 
   // ── helpers ───────────────────────────────────────────────
@@ -459,6 +535,37 @@
     return { x, y };
   }
 
+  // ── Exact ingestion for deep HEALPix cells (12 Dec 2026) ───
+  // Registered with HealpixGrids.setExactIngest: past order 26 its nestIndex
+  // asks here for (f, x, y). The point is the app's current exact point when
+  // (lat, lon) is its double view (within 1e-9°, about 0.1 mm), so a deep code
+  // that was decoded comes back exactly; otherwise it is the decimal value of
+  // the doubles as written (String(lat)). Digits at a lower order are the
+  // prefix of a deeper result, so one projection per point serves every card.
+  const _ingest = new Map();          // key → { order, f, x, y }, most recent last
+  function exactIngest(lat, lon, order) {
+    let latS = null, lonS = null;
+    const AS = global && global.AppState;
+    const ex = (AS && typeof AS.get === 'function') ? AS.get('exact') : null;
+    if (ex && ex.latStr != null && ex.lonStr != null) {
+      const el = Number(ex.latStr), eo = Number(ex.lonStr);
+      const dLon = Math.abs(((((lon - eo) % 360) + 540) % 360) - 180);
+      if (Math.abs(el - lat) < 1e-9 && dLon < 1e-9) { latS = String(ex.latStr); lonS = String(ex.lonStr); }
+    }
+    if (latS === null) { latS = String(lat); lonS = String(lon); }
+    const key = latS + '|' + lonS;
+    const hit = _ingest.get(key);
+    if (hit && hit.order >= order) {
+      const s = BigInt(hit.order - order);
+      return { f: hit.f, x: hit.x >> s, y: hit.y >> s };
+    }
+    const r = latlonToFxy(new Decimal(latS), new Decimal(lonS), order);
+    _ingest.delete(key);
+    _ingest.set(key, { order, f: r.f, x: r.x, y: r.y });
+    if (_ingest.size > 16) _ingest.delete(_ingest.keys().next().value);
+    return { f: r.f, x: r.x, y: r.y };
+  }
+
   function makeStub() {
     const err = () => { throw new Error('[geosonify-precision] decimal.js not loaded'); };
     return { fromLatLon: err, fromGeosonifyCode: err, fromHealpixCode: err,
@@ -473,12 +580,13 @@
     makeExactPoint: function (latStr, lonStr, meta) {
       return new ExactPoint(new Decimal(latStr), new Decimal(lonStr), meta || {});
     },
-    fromLatLon, fromGeosonifyCode, fromHealpixCode,
+    fromLatLon, fromGeosonifyCode, fromHealpixCode, fromHealpixCell,
     distance,
     convertGeosonifyToHealpix, convertHealpixToGeosonify,
     // formatting + cell-size helpers (for the Cell size / Uncertainty readout)
     formatMetres: fmtM,
     equirectCellMetres, healpixCellMetres, decimalsToMetres, pinMetres,
+    exactIngest,
     // exposed for tests
     _proj: { latlonToFxy }, _grid: { tokenizeGeo, fxyToDigits }
   };

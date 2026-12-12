@@ -631,6 +631,7 @@
 
   // hpwords decode: parse words (+ optional checksum) → centre of the word
   // cell; the ENTERED word count becomes the card's precision.
+  let _lastWordsDecode = null;
   function decodeHpWordsCode(gridKey, code, deobfuscate) {
     const gd = CARD_GRIDS[gridKey];
     if (!gd || !gd.hpwords || typeof HealpixWords === 'undefined') return null;
@@ -646,6 +647,10 @@
     if (tru[0] >= HealpixWords.FIRST_WORD_LIMIT) return null;   // face rule on the TRUE index
     const c = HealpixWords.centreForIndices(tru);
     if (!c) return null;
+    // Remember the cell exactly, so the provenance stamp can hold the exact
+    // point (a double cannot carry a deep word cell; see stampDecodedProvenance).
+    const cells = HealpixWords.cellsForIndices ? HealpixWords.cellsForIndices(tru) : null;
+    _lastWordsDecode = (cells && cells[0]) ? { gridKey, code, cell: cells[0] } : null;
     cardState.iterations[gridKey] = r.indices.length;
     saveCardState();
     const out = [c[0], c[1]];
@@ -7515,7 +7520,11 @@ if (gridDef.hpwords && typeof HPWordsEntry !== 'undefined' && !gisRedact) {
         pt = GeoPrecision.fromHealpixCode(code, gd.healpix, ord);
       } else if (gd && gd.hpwords && typeof HealpixWords !== 'undefined') {
         // Word cell (incl. odd-count half cells): uncertainty = its square-equivalent width.
-        pt = GeoPrecision.fromLatLon(lat, lon, {});
+        // The exact point is the centre of the word cell (for a half cell, of
+        // its first child), so deep word codes come back exactly.
+        const wc = (_lastWordsDecode && _lastWordsDecode.gridKey === gridKey && _lastWordsDecode.code === code) ? _lastWordsDecode.cell : null;
+        pt = (wc && GeoPrecision.fromHealpixCell) ? GeoPrecision.fromHealpixCell(wc.order, wc.ipix, {})
+                                                 : GeoPrecision.fromLatLon(lat, lon, {});
         const n = cardState.iterations[gridKey] || gd.defaultIterations;
         if (pt && pt.meta) pt.meta.uncertaintyMetres = HealpixWords.cellMetres(n).w;
       } else if (gd && gd.gis) {
@@ -7537,6 +7546,10 @@ if (gridDef.hpwords && typeof HPWordsEntry !== 'undefined' && !gisRedact) {
       }
       // If in Match mode, recompute every card from the freshly-stamped provenance.
       if (getPrecisionMode() === 'auto') applyPrecisionMode();
+      // A code deeper than the double projection (order > 26): the cards were
+      // drawn from the double before this exact point existed. Draw them again
+      // so their deep digits come from it, and the code just read comes back.
+      else if (pt.meta && pt.meta.depth > 26) renderCards();
       return true;
     } catch (e) { return false; }
   }

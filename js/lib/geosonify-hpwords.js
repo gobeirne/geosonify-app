@@ -19,7 +19,8 @@
  * FROZEN CHECKSUM
  *   The three checksum digits:
  *     C = (D + 101·N + Σ w_i·x_i) mod 997,  D = CRC32C("healpix-bip39-v1") mod 997 = 120
- *     w = [1, 140, 819, 343, 884, 825, 620, 515]   (supports 1–8 words)
+ *     w = [1, 140, 819, 343, 884, 825, 620, 515, …]   (1–182 words; 9–182 from
+ *     FROZEN-HEALPIX-BIP39-LONG-V1.md)
  *   Running checksum after k words = C over those k words (N = k).
  *   Values 997–999 never occur. The checksum DETECTS errors; it never corrects.
  *
@@ -51,8 +52,22 @@ const HealpixWords = (function () {
   'use strict';
 
   const FORMAT_ID = 'healpix-bip39-v1';
-  const MIN_WORDS = 1, MAX_WORDS = 8, DEFAULT_WORDS = 4;
-  const WEIGHTS = [1, 140, 819, 343, 884, 825, 620, 515];
+  // 1–182 words (12 Dec 2026, was 1–8): 182 words = 2,002 bits = order 999,
+  // the deepest HEALPix order. Words 9–182 and their checksum weights are
+  // FROZEN-HEALPIX-BIP39-LONG-V1.md; codes of 1–8 words are unchanged.
+  const MIN_WORDS = 1, MAX_WORDS = 182, DEFAULT_WORDS = 4;
+  const WEIGHTS = [1, 140, 819, 343, 884, 825, 620, 515,
+    213, 951, 720, 264, 353, 233, 967, 390, 786, 417, 760, 959, 891, 122, 669, 171,
+    823, 958, 856, 811, 402, 27, 320, 385, 896, 673, 48, 293, 628, 219, 21, 460,
+    591, 661, 850, 289, 750, 100, 659, 371, 646, 167, 148, 133, 225, 861, 361, 126,
+    616, 5, 728, 568, 613, 319, 362, 6, 231, 395, 276, 621, 99, 215, 953, 270,
+    623, 109, 330, 312, 263, 610, 64, 483, 806, 579, 769, 416, 407, 8, 666, 175,
+    536, 111, 36, 801, 521, 253, 562, 945, 29, 629, 271, 681, 214, 80, 302, 570,
+    765, 477, 882, 489, 292, 892, 803, 532, 400, 560, 651, 688, 596, 102, 543, 49,
+    73, 297, 545, 370, 153, 913, 977, 159, 711, 682, 592, 9, 741, 918, 510, 145,
+    589, 931, 414, 821, 329, 603, 278, 154, 221, 69, 134, 758, 82, 938, 119, 718,
+    525, 366, 530, 398, 326, 307, 493, 972, 299, 468, 150, 397, 962, 912, 420, 497,
+    317, 155, 817, 903, 475, 283, 942, 872, 473, 13, 246, 593, 619, 866];
   const P = 997;
   const FIRST_WORD_LIMIT = 1536;                    // 12 faces × 128
 
@@ -514,8 +529,9 @@ const HealpixWords = (function () {
   function cellMetres(n) {
     const H = HG(); n = clampWords(n);
     const e = effectiveOrder(n), k = Math.floor(e);
-    const a = H ? H.cellAreaM2(k) : NaN;
-    const s = Math.sqrt(Number.isInteger(e) ? a : a / 2);
+    // The side, not √area: a cell's area underflows a double past order ~560.
+    const side = H ? H.SCHEMES.hphex.cellMetres(k).w : NaN;
+    const s = Number.isInteger(e) ? side : side / Math.SQRT2;
     return { w: s, h: s };
   }
   function cellArcsec(n) {
@@ -654,7 +670,8 @@ const HealpixWords = (function () {
     ok(pc('nice-barely-parrot-need.090').valid === false && pc('nice-barely-parrot-need.090').checksumStatus === 'mismatch', 'mismatch rejects');
     ok(pc('nice-barely-parrot-need.91').valid === false && pc('nice-barely-parrot-need.0910').valid === false, 'checksum must be exactly 3 digits');
     ok(pc('nice-barely-parrot-need.998').valid === false, '997–999 rejected');
-    ok(pc('').valid === false && pc('.091').valid === false && pc('nice nice nice nice nice nice nice nice nice').valid === false, 'zero words / more than eight rejected');
+    ok(pc('').valid === false && pc('.091').valid === false && pc(Array(183).fill('nice').join(' ')).valid === false, 'zero words / more than 182 rejected');
+    ok(pc(Array(9).fill('nice').join(' ')).valid === true && pc(Array(182).fill('nice').join(' ')).valid === true, '9 and 182 words accepted (FROZEN-HEALPIX-BIP39-LONG-V1)');
     ok(pc('zoo').valid === false, 'invalid first index rejected');
     ok(pc('nice-barely-parrot-xyzzy').valid === false && pc('nice-barely-par-need').valid === false, 'unknown token / short prefix rejected');
     ok(parse('nice-barely-parrot-need.091', 'klingon').valid === false, 'language required');
