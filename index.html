@@ -1126,7 +1126,7 @@ window.GeosonifyGeoHack = (function () {
 
     <!-- Tab 4: FAQ / Examples / Credits -->
     <div class="tab-content" id="tab-examples">
-      <button type="button" id="tourBtn" class="btn btn-secondary" style="margin:12px 16px 0;" onclick="GeosonifyTour.start('intro')">▶ Take the tour</button>
+      <button type="button" id="tourBtn" class="btn btn-secondary" style="margin:12px 16px 0;" aria-expanded="false" onclick="GeosonifyTour.toggleList(this)">▶ Guided tours</button>
       <div id="faq-root"></div>
       <!-- Examples, FAQ and Credits are now rendered from js/lib/faq-data.js by js/ui/faq-ui.js -->
     </div>
@@ -1467,7 +1467,7 @@ window.GeosonifyGeoHack = (function () {
 <!-- The FAQ and Examples text (70 KB) loads when its tab first opens (WP1.3). -->
 <script>window.GEOSONIFY_FAQ_SRC = 'js/lib/faq-data.js?v=20261212';</script>
 <script src="js/ui/faq-ui.js?v=20261206"></script>
-<script src="js/ui/tour.js?v=20261202a"></script>
+<script src="js/ui/tour.js?v=20261212a"></script>
   <script>
     // ============== GeoMath Module Compatibility ==============
     // These aliases allow existing code to work with the extracted geo-math module

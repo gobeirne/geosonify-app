@@ -11,7 +11,9 @@ Serves the repo locally and checks, in headless Chromium at phone size:
      same place as spec/core-profile-v1-reference.js (the app and the spec agree);
   3. the Wikipedia landing appears for ?geohack=, not for a plain ?r= link;
   4. a display link of a route shows its length;
-  5. the introductory tour finds and highlights every control it points at.
+  5. every guided tour, at phone and desktop widths, finds and highlights every
+     control it points at, and a tour that opens its own link (startAt) ends
+     back at the address it started from, with the tour ticked as done.
 Libraries load from their CDNs, so this needs the network (GitHub Actions has it).
 Exit status 1 if anything fails.
 """
@@ -62,17 +64,40 @@ def main():
         n = pg.evaluate("document.querySelectorAll('#cardsContainer .format-card').length")
         check('home: cards render', n >= 5, n)
         check('home: no script errors', not real(errs), real(errs)[:2])
-        # 5. tour
-        pg.evaluate("GeosonifyTour.start('intro')"); pg.wait_for_timeout(700)
-        missing = []
-        steps = pg.evaluate("GeosonifyTour.check('intro').length")
-        for k in range(steps):
-            st = pg.evaluate("(()=>{const t=document.querySelector('.gs-tour-tip'), r=document.querySelector('.gs-tour-ring'); return t ? {title: t.querySelector('h3').textContent, ring: r.style.display !== 'none'} : null})()")
-            want = pg.evaluate("i => GeosonifyTour.check('intro')[i].target", k)
-            if st and want and not st['ring']: missing.append(st['title'])
-            if k < steps - 1: pg.click('.gs-tour-tip button.pri'); pg.wait_for_timeout(700)
-        check('tour: every step finds its control', not missing, missing)
         ctx.close()
+        # 5. tours: every step of every tour, phone and desktop. A step marked
+        # optional shows its control only once the person has done the step
+        # before; passed with Next it is a centred message, by design.
+        TIP = "(()=>{const t=document.querySelector('.gs-tour-tip'), r=document.querySelector('.gs-tour-ring'); return t ? {title: t.querySelector('h3').textContent, ring: r.style.display !== 'none'} : null})()"
+        def tour_page(w, h):
+            # A fresh context for every load, without the offline worker: a
+            # second load in one context can find Leaflet missing (cache and
+            # routes), which is not what is under test here.
+            c = b.new_context(viewport={'width': w, 'height': h}, service_workers='block'); p = c.new_page()
+            if router: p.route('**/*', router(base, []))
+            p.goto(base + 'index.html?b64=v-dzcFN-'); p.wait_for_timeout(3500)
+            return c, p
+        c, p = tour_page(390, 760); ids = p.evaluate("GeosonifyTour.list().map(t => t.id)"); c.close()
+        for w, h, size in ((390, 760, 'phone'), (1280, 860, 'desktop')):
+            for tid in ids:
+                b2, pg = tour_page(w, h)
+                start = pg.url
+                pg.evaluate("id => GeosonifyTour.start(id)", tid)
+                try: pg.wait_for_selector('.gs-tour-tip', timeout=30000)
+                except Exception: check('tour %s (%s): starts' % (tid, size), False, pg.url); b2.close(); continue
+                pg.wait_for_timeout(800)
+                info = pg.evaluate("id => GeosonifyTour.check(id)", tid)
+                missing = []
+                for k, want in enumerate(info):
+                    st = pg.evaluate(TIP)
+                    if not st: missing.append('tip gone at step %d' % k); break
+                    if want['target'] and not want['optional'] and not st['ring']: missing.append(st['title'])
+                    pg.click('.gs-tour-tip button.pri'); pg.wait_for_timeout(800)
+                check('tour %s (%s): every step finds its control' % (tid, size), not missing, missing)
+                pg.wait_for_timeout(3000)
+                ticked = pg.evaluate("id => GeosonifyTour.list().find(t => t.id === id).done", tid)
+                check('tour %s (%s): ends where it started, ticked' % (tid, size), pg.url == start and ticked, [pg.url, ticked])
+                b2.close()
 
         # 2. core-profile vectors: app == reference decoder
         for v in reference_vectors():
