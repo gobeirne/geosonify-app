@@ -55,7 +55,7 @@
   var PENDING_KEY = 'gsTourPendingStart', FINISHED_KEY = 'gsToursDone';
   function finished() { try { return JSON.parse(localStorage.getItem(FINISHED_KEY) || '{}') || {}; } catch (e) { return {}; } }
   function markFinished(id) {
-    try { var f = finished(); f[id] = new Date().toISOString().slice(0, 10); localStorage.setItem(FINISHED_KEY, JSON.stringify(f)); } catch (e) {}
+    try { var f = finished(); var d = new Date(); f[id] = d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2); localStorage.setItem(FINISHED_KEY, JSON.stringify(f)); } catch (e) {}
   }
 
   function injectCSS() {
@@ -403,7 +403,7 @@
         done: function () { return !!global.__gsTourShared; },
         doneText: '✓ Shared. That is the heart of Geosonify.' },
       { title: 'That’s Geosonify!',
-        text: 'Now try a place of your own. More guided tours, on passphrases, aerial imagery and old maps, and pictures on the map, are under Guided tours on the FAQ tab.',
+        text: 'Now try a place of your own. More guided tours, on passphrases, imagery, pictures, shapes, sharing and the sky, are under Guided tours on the FAQ tab.',
         primary: { label: 'Start exploring', action: 'end' } }
     ]
   });
@@ -635,6 +635,236 @@
         target: '.import-pill[data-source="picture"]' },
       { title: 'That’s pictures',
         text: 'An old map, a site plan or a drone photo, lined up and shared in one link, with no file to send. Done puts everything back as it was.',
+        primary: { label: 'Done', action: 'end' } }
+    ]
+  });
+
+  // ── WP3.11 slice 2 (13 Dec 2026): shapes, imports, sharing, the sky ──
+  function sol() { try { return (typeof lastSolution !== 'undefined' && lastSolution) || null; } catch (e) { return null; } }
+  function solType() { var x = sol(); return x ? x.type : ''; }
+  function pins() { try { return typeof markers !== 'undefined' && markers ? markers.length : 0; } catch (e) { return 0; } }
+  function shapeMode() { var r = document.querySelector('input[name="shapeMode"]:checked'); return r ? r.value : ''; }
+  function modeLabel(v) { var r = document.querySelector('input[name="shapeMode"][value="' + v + '"]'); return r ? r.parentNode : null; }
+  function row(id) { var e = document.getElementById(id); return e ? e.closest('.list-row') : null; }
+  function onTab(id, el) { tab(id); into(typeof el === 'string' ? document.querySelector(el) : el); }
+  var HAGLEY = '?r=-43.53050,172.62200&zoom=15';
+
+  // 5. Drawing shapes
+  API.register('shapes', {
+    title: 'Drawing shapes',
+    description: 'Draw a path or an area on the map, close it, cut a hole, and put the whole shape in one link.',
+    minutes: 3,
+    startAt: HAGLEY,
+    steps: [
+      { title: 'Drawing shapes',
+        text: 'A link can hold a whole shape, not just a point: a route, a boundary, a set of places. This tour draws one over Hagley Park. When it ends, the page goes back as it was.',
+        primary: { label: 'Show me', action: 'next' },
+        secondary: { label: 'Not now', action: 'end' } },
+      { title: 'Four kinds of shape',
+        text: 'Rectangle: tap three corners and the fourth is completed for you. Graticule: a box along lines of latitude and longitude. Path: as many points as you like, open or closed. Points: separate places, each encoded on its own.',
+        before: function () { onTab('input', '#shapeModeCard'); },
+        target: '#shapeModeCard .segmented-control' },
+      { title: 'Path',
+        text: 'Tap Path.',
+        hint: 'Waiting for Path…',
+        before: function () { onTab('input', '#shapeModeCard'); },
+        target: function () { return modeLabel('pathpoly'); },
+        done: function () { return shapeMode() === 'pathpoly'; },
+        doneText: '✓', pause: 500 },
+      { title: 'How the sides run',
+        text: 'Geodesic sides take the shortest way over the globe. Rhumb sides keep one compass bearing, so they are straight on this map. Linear sides are straight in latitude and longitude, as GeoJSON, WKT and shapefiles read them. For a small shape like this one they all look the same.',
+        before: function () { tab('input'); var r = document.querySelector('input[name="shapeMode"][value="pathpoly"]'); if (r && !r.checked) r.click(); into(document.getElementById('pathpolyInfo')); },
+        target: function () { return shown(document.getElementById('pathpolyInfo')); } },
+      { title: 'Tap the corners',
+        text: 'Tap the map at four or more places around the park. Each tap drops a pin, which you can drag later. Pinch or use + and − to zoom.',
+        hint: 'Waiting for three pins…',
+        before: function () { tab('input'); var r = document.querySelector('input[name="shapeMode"][value="pathpoly"]'); if (r && !r.checked) r.click(); into(theMap(), 'start'); },
+        target: theMap,
+        done: function () { return pins() >= 3; },
+        doneText: '✓ Add more if you like.', autoAdvance: false },
+      { title: 'Close it, or keep it open', optional: true,
+        text: 'To make an area, tap close to the first pin and say OK. To keep a route, tap Create Path/Polygon instead.',
+        hint: 'Waiting for the shape…',
+        before: function () { tab('input'); into(document.getElementById('calcBtn')); },
+        target: function () { var b = document.getElementById('calcBtn'); return b && pins() >= 3 ? b.parentNode : null; },
+        done: function () { return /path|polygon/.test(solType()); },
+        doneText: '✓ The shape is made.' },
+      { title: 'The pins as text',
+        text: 'Every pin is here as latitude, longitude, one per line. You can type or paste points instead of tapping; a line with just “hole” starts a hole and “---” a separate part.',
+        before: function () { onTab('input', '#inputCoords'); },
+        target: '#inputCoords' },
+      { title: 'Holes and parts',
+        text: '◌ Start a hole: the next taps cut a hole out of the area, such as a lake in a park. ＋ Start a new part: the next taps make a separate piece of the same shape, such as an island.',
+        before: function () { onTab('input', '#shapePartRow'); },
+        target: '#shapePartRow' },
+      { title: 'It’s all in the link',
+        text: function () {
+          return /path|polygon/.test(solType())
+            ? 'Your shape is now this code: every point, packed small by storing each one as a step from the last. The Output tab shares it as a link, a QR code or a file.'
+            : 'Once a shape is made, its code appears here: every point, packed small by storing each one as a step from the last. The Output tab shares it as a link, a QR code or a file.';
+        },
+        before: function () { onTab('output', '#compactOutput'); },
+        target: '#compactOutput' },
+      { title: 'That’s shapes',
+        text: 'Draw, close, cut holes, add parts, and send the lot as one link. Done puts everything back as it was.',
+        primary: { label: 'Done', action: 'end' } }
+    ]
+  });
+
+  // 6. Bringing shapes in
+  var EXAMPLE_WKT = 'POLYGON ((172.6195 -43.5245, 172.6262 -43.5245, 172.6262 -43.5318, 172.6195 -43.5318, 172.6195 -43.5245))';
+  API.register('imports', {
+    title: 'Bringing shapes in',
+    description: 'Fetch a real boundary by name, from Wikidata or OpenStreetMap, from a file, or pasted as GeoJSON or WKT.',
+    minutes: 2,
+    startAt: HAGLEY,
+    steps: [
+      { title: 'Bringing shapes in',
+        text: 'Real boundaries and routes can come straight in, instead of being drawn by hand. When the tour ends, the page goes back as it was.',
+        primary: { label: 'Show me', action: 'next' },
+        secondary: { label: 'Not now', action: 'end' } },
+      { title: 'Search by name',
+        text: 'Type a place, such as a country, a city, a lake or a park, and tap Search. Its outline comes from OpenStreetMap; when several places match, you choose.',
+        before: function () { onTab('input', '#importPanel_place'); },
+        target: '#importPanel_place' },
+      { title: 'Other sources',
+        text: 'File: GPX, GeoJSON or KML. URL: the same, from the web. Wikidata: a Wikipedia title or link, or a Q-number. OSM ID: an OpenStreetMap relation. Parcel: a property boundary at an address, where open cadastral data exists. Paste: GeoJSON, WKT or KML text.',
+        before: function () { onTab('input', '#importSourcePills'); },
+        target: '#importSourcePills' },
+      { title: 'Paste',
+        text: 'Tap Paste.',
+        hint: 'Waiting for Paste…',
+        before: function () { onTab('input', '#importSourcePills'); },
+        target: '.import-pill[data-source="paste"]',
+        done: function () { return !!shown(document.getElementById('importPanel_paste')); },
+        doneText: '✓', pause: 500 },
+      { title: 'Load it', optional: true,
+        text: 'Here is a rectangle as WKT, longitude first, as WKT always is. Tap Load.',
+        hint: 'Waiting for Load…',
+        before: function () {
+          tab('input');
+          var t = document.getElementById('pasteShapeText');
+          if (t && !t.value.trim()) t.value = EXAMPLE_WKT;
+          into(document.getElementById('importPanel_paste'));
+        },
+        target: function () { return shown(document.getElementById('importPanel_paste')); },
+        done: function () { return !!shown(document.getElementById('gpxPreviewContainer')); },
+        doneText: '✓', pause: 700 },
+      { title: 'Simplify, or keep every point', optional: true,
+        text: 'Big outlines can have thousands of points. Epsilon smooths away the smallest wiggles: red shows what is kept, blue the original. Import Simplified keeps the smoothed one, Import All Points every point. Tap one.',
+        hint: 'Waiting for an import…',
+        before: function () { tab('input'); into(document.getElementById('importGpxBtn')); },
+        target: function () { var c = shown(document.getElementById('gpxPreviewContainer')); return c ? document.getElementById('importGpxBtn').parentNode : null; },
+        snapshot: solType,
+        done: function () { return solType() === 'polygon' || solType() === 'path'; },
+        doneText: '✓', pause: 700 },
+      { title: 'How faithful is the link?', optional: true,
+        text: 'This report compares the shape the link brings back with what came in: how many points, and how far any moved. Encoded at full precision, nothing moves.',
+        before: function () { onTab('input', '#gpxInfo'); },
+        target: function () { return shown(document.getElementById('gpxInfo')); } },
+      { title: 'That’s importing',
+        text: 'A name, a file, a Wikidata entry or pasted text: each ends as a shape in a link. Done puts everything back as it was.',
+        primary: { label: 'Done', action: 'end' } }
+    ]
+  });
+
+  // 7. Sharing your place
+  function genOpen() { return !!shown(document.getElementById('generaliseBox')); }
+  API.register('sharing', {
+    title: 'Sharing a place',
+    description: 'Links, QR codes, display links, directions, sharing less precisely, files, and labels and colours.',
+    minutes: 3,
+    startAt: CHRISTCHURCH,
+    steps: [
+      { title: 'Sharing a place',
+        text: 'Everything about sharing is on the Output tab. This tour uses Cathedral Square, Christchurch. When it ends, the page and your settings go back as they were.',
+        primary: { label: 'Show me', action: 'next' },
+        secondary: { label: 'Not now', action: 'end' } },
+      { title: 'The code and the link',
+        text: 'Copy copies the code itself. Share URL shares a link that reopens the place exactly. Visit opens that link here.',
+        before: function () { onTab('output', '#copyURLBtn'); },
+        target: function () { var b = document.getElementById('copyURLBtn'); return b && b.parentNode; } },
+      { title: 'As a QR code',
+        text: 'Share as QR code shows the link as a QR code, with its size and how large to print it. Scanning it opens the same link.',
+        before: function () { onTab('output', '#shareQRBtn'); },
+        target: function () { return shown(document.getElementById('shareQRBtn')); } },
+      { title: 'Less precisely',
+        text: 'Tap Share less precisely. Instead of the place, the link then holds an area around it, about 100 m to 100 km across, so you can say roughly where without saying exactly where.',
+        hint: 'Waiting for a tap…',
+        before: function () { onTab('output', '#generaliseToggle'); },
+        target: '#generaliseToggle',
+        done: genOpen,
+        doneText: '✓', pause: 1500 },
+      { title: 'Offer directions', optional: true,
+        text: 'Switched on, the recipient sees the pin, then a small panel offering directions in Google Maps, Apple Maps or another maps app. Nothing opens until they tap.',
+        before: function () { onTab('output', row('shareNavMode')); },
+        target: function () { return shown(row('shareNavMode')); } },
+      { title: 'A display link',
+        text: 'Switch on Share as display link for a clean, read-only map of the place or shape: you choose the map, whether it shows measurements, which files the viewer may download, and the zoom it opens at.',
+        hint: 'Waiting for the switch…',
+        before: function () { onTab('output', row('shareDisplayMode')); },
+        target: function () { return row('shareDisplayMode'); },
+        done: function () { var c = document.getElementById('shareDisplayMode'); return !!(c && c.checked); },
+        doneText: '✓', pause: 700 },
+      { title: 'What the viewer sees', optional: true,
+        text: 'Choose here. The link in the box above changes as you do.',
+        before: function () { onTab('output', '#displaySharePanel'); },
+        target: function () { return shown(document.getElementById('displaySharePanel')); } },
+      { title: 'Files',
+        text: 'For other software: GPX for GPS units and apps, KML for Google Earth, GeoJSON and WKT for GIS. In the sky, CSV, DS9 and MOC files for astronomers appear here too.',
+        before: function () { onTab('output', '#exportGpxBtn'); },
+        target: function () { var b = document.getElementById('exportGpxBtn'); return b && b.parentNode; } },
+      { title: 'Labels and colours',
+        text: 'Name points and colour sides, one per line, written as in a link: lbl=0:Home names point 0; sty=s0:y,w3 draws side 0 yellow and 3 pixels wide. They travel in the link and never change where it points.',
+        before: function () { onTab('output', '#annotationsInput'); },
+        target: '#annotationsInput' },
+      { title: 'That’s sharing',
+        text: 'A link, a QR code, a display link or a file, as precise or as vague as you choose. Done puts everything back as it was.',
+        primary: { label: 'Done', action: 'end' } }
+    ]
+  });
+
+  // 8. The sky
+  function skyBtn(start) {
+    return [].filter.call(document.querySelectorAll('button'), function (b) {
+      return visible(b) && b.textContent.replace(/^\s+/, '').indexOf(start) === 0;
+    })[0] || null;
+  }
+  function skyHost() { var b = skyBtn('🖼 Pictures here') || skyBtn('Earth'); var h = b; while (h && h.parentNode && h.parentNode !== document.body && !/fixed|absolute/.test(h.style.position || '') ) h = h.parentNode; return h && h !== document.body ? h : null; }
+  function skyOpen() { try { return !!(global.GeosonifySkyView && global.GeosonifySkyView.isOpen && global.GeosonifySkyView.isOpen()); } catch (e) { return false; } }
+  API.register('sky', {
+    title: 'The sky',
+    description: 'Places in the sky as codes and links, like places on Earth: Matariki’s stars named, pictures, and astronomers’ files.',
+    minutes: 2,
+    startAt: '?hphexd=01DA08C76E9C~d9AA1C745BB8B95D1A4F8B25B5402~dACFDD8560CD~d8F66EF94CC916E2214FEA8545E53BC70E&frame=icrs&epoch=J2000&lbl=0:Matariki&lbl=1:P%C5%8Dhutukawa&lbl=2:Tupu%C4%81nuku&lbl=3:Tupu%C4%81rangi&lbl=4:Wait%C4%AB&lbl=5:Wait%C4%81&lbl=6:Waipuna-%C4%81-rangi&lbl=7:Ururangi&lbl=8:Hiwa-i-te-rangi&sty=p0:y,w3',
+    ready: function () { return skyOpen() && !!skyBtn('Earth'); },
+    steps: [
+      { title: 'The sky',
+        text: 'Geosonify addresses the sky the way it addresses the Earth: the same kinds of codes, in the frame astronomers use (ICRS). This link holds the nine stars of Matariki. When the tour ends, the page goes back as it was.',
+        primary: { label: 'Show me', action: 'next' },
+        secondary: { label: 'Not now', action: 'end' } },
+      { title: 'Matariki',
+        text: 'The link names each star, and draws Matariki itself in yellow. Drag to look around; pinch, scroll or use + and − to zoom.',
+        before: function () { tab('home'); into(skyHost(), 'start'); },
+        target: skyHost },
+      { title: 'Pictures here',
+        text: 'Lists the observatories’ press pictures (Webb, Hubble, ESO) that cover this view, with whose they are. Choose one to see it in place on the sky. Elsewhere, sky surveys fill in.',
+        before: function () { tab('home'); into(skyHost(), 'start'); },
+        target: function () { return skyBtn('🖼 Pictures here'); } },
+      { title: 'A point in the sky',
+        text: 'Tap the sky anywhere and that point is encoded on the cards, exactly as a place on Earth is: letters, words, emoji, colours, music. Its link opens on the same point of the sky.',
+        before: function () { tab('home'); into(skyHost(), 'start'); },
+        target: skyHost },
+      { title: 'For astronomers',
+        text: 'On the Output tab, the sky adds a CSV target list, a DS9 region file, and MOCs (the cells the points lie in, or the area a shape encloses) for Aladin, MOCPy, TOPCAT or an archive.',
+        before: function () { onTab('output', '#skyExportRow'); },
+        target: function () { return shown(document.getElementById('skyExportRow')); } },
+      { title: 'Back to Earth',
+        text: 'Earth returns to the map. Sky, on the map or under Map imagery, comes back here.',
+        before: function () { tab('home'); into(skyHost(), 'start'); },
+        target: function () { return skyBtn('Earth'); } },
+      { title: 'That’s the sky',
+        text: 'Stars, cells and shapes in the sky, named, coloured and shared in a link. Done puts everything back as it was.',
         primary: { label: 'Done', action: 'end' } }
     ]
   });
