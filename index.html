@@ -1472,7 +1472,7 @@ window.GeosonifyGeoHack = (function () {
 <script src="js/lib/geosonify-bip39-entry.js?v=20261115a"></script>
 <script src="js/lib/geosonify-hpwords-entry.js?v=20261212"></script>
 <!-- The FAQ and Examples text (70 KB) loads when its tab first opens (WP1.3). -->
-<script>window.GEOSONIFY_FAQ_SRC = 'js/lib/faq-data.js?v=20261218';</script>
+<script>window.GEOSONIFY_FAQ_SRC = 'js/lib/faq-data.js?v=20261218b';</script>
 <script src="js/ui/faq-ui.js?v=20261206"></script>
 <script src="js/ui/tour.js?v=20261212a"></script>
   <script>
@@ -12915,8 +12915,16 @@ function encodeRaw(sol) {
           document.getElementById('importGpxBtn').click();
         }
       } else {
-        // No epsilon specified — use all points by default for pipeline
-        document.getElementById('importAllBtn').click();
+        // No epsilon: the suggested tolerance, already set when the shape
+        // loaded (TrackSimplify.suggest). A small closed ring (a parcel) still
+        // keeps every vertex, because its suggestion is 0.
+        if (typeof TrackSimplify !== 'undefined') {
+          _setTolM(_tolAuto);
+          updateGpxPreview(false, { toleranceOnly: true });
+          document.getElementById('importGpxBtn').click();
+        } else {
+          document.getElementById('importAllBtn').click();
+        }
       }
       
       // Step 2: Configure encoding (after a tick to let import complete)
