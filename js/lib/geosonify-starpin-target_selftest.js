@@ -95,5 +95,18 @@ eq(T.parseIdentity('starpin:name:Gaia DR3 5382128182680588160'), null, 'a name f
 eq(T.displayName('starpin:gdr5:5382128182680588160'), 'starpin:gdr5:5382128182680588160',
    'an unknown key is shown as it is, not relabelled');
 
+console.log('release-qualified keys (v0.3)');
+eq(T.keyOf('starpin:gdr3:5382128182680588160'), 'gdr3:5382128182680588160', 'key of a DR3 identity');
+eq(T.keyOf('Gaia DR4 5382128182680588160'), 'gdr4:5382128182680588160', 'key of a DR4 display name');
+ok(T.keyOf('Gaia DR3 5382128182680588160') !== T.keyOf('Gaia DR4 5382128182680588160'), 'same digits, different keys');
+eq(T.keyOf({ starpin: 'starpin:gdr4:123456' }), 'gdr4:123456', 'key of a target');
+eq(T.keyOf({ name: 'Gaia DR3 123456' }), 'gdr3:123456', 'key of a star object');
+eq(T.keyOf('starpin:name:Gaia DR3 5382127323687128576'), 'gdr3:5382127323687128576', 'key of a name fallback keeps its release');
+eq(T.keyOf(T.displayName('starpin:gdr4:5382128182680588160')), T.keyOf('starpin:gdr4:5382128182680588160'),
+   'a find and the star drawn for it key the same');
+eq(T.keyOf('Gaia DR5 123456'), '', 'unknown release: no key');
+eq(T.keyOf('starpin:gdr5:123456'), '', 'unknown identity key: no key');
+eq(T.keyOf(''), '', 'empty: no key');
+
 console.log('\n' + pass + ' passed, ' + fail + ' failed');
 if (fail) process.exit(1);

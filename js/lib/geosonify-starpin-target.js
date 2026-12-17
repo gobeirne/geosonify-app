@@ -1,5 +1,5 @@
 /*
-  geosonify-starpin-target.js  v0.2 — the ONE place a Starpin target string is built.
+  geosonify-starpin-target.js  v0.3 — the ONE place a Starpin target string is built.
 
   Why this exists: the sharing/handle layer keys a group folder on the EXACT
   string in target.starpin / target.cornerstone (see canonicalTarget() in
@@ -36,9 +36,10 @@
   star that names a release this table does not know is REFUSED, never guessed:
   a DR5 id filed as DR3 would be a wrong starpin with nothing to notice it.
 
-  DR3 output is byte-identical to v0.1. DR4 is in the table but nothing serves
-  DR4 stars yet, so nothing can produce a gdr4 identity until a catalogue
-  source does.
+  DR3 output is byte-identical to v0.1. Since v0.3 (Dec 2026) the game's star
+  layer is DR4 (GAVO's gaia.dr4lite), so new finds are gdr4; DR3 finds stay
+  valid and are re-identified as the map passes over them
+  (geosonify-starpin-reidentify.js).
 */
 (function (root) {
   'use strict';
@@ -135,6 +136,29 @@
     return p ? GAIA[p.release].short + ' ' + p.id : String(s == null ? '' : s);
   }
 
+  // The key "have I got this star?" compares, on both sides, with the release
+  // in it: "gdr3:5382…" or "gdr4:5382…". Bare digits are not enough once two
+  // releases are in play, because a DR3 id and a DR4 id can share digits
+  // without being the same star. Accepts an identity string, a target, a star
+  // object, or a display name ("Gaia DR4 5382…"); '' when there is no id.
+  function keyOf(v) {
+    if (v == null || v === '') return '';
+    if (typeof v === 'object') {
+      if (v.starpin != null) return keyOf(String(v.starpin));
+      var id0 = gaiaIdFrom(v);
+      if (!id0) return '';
+      var r0 = null;
+      try { r0 = releaseOf(v); } catch (e) { return ''; }
+      return GAIA[r0].key + ':' + id0;
+    }
+    var s = String(v);
+    var p = parseIdentity(s);
+    if (p) return p.key + ':' + p.id;
+    if (s.indexOf('starpin:name:') === 0) return keyOf({ name: s.slice('starpin:name:'.length) });
+    if (s.indexOf('starpin:') === 0) return '';
+    return keyOf({ name: s });
+  }
+
   // Full target object for a star: identity + optional noisy fields the caller
   // passes through (kept out of the handle by canonicalTarget). extra is merged
   // shallowly and never overrides the identity.
@@ -157,7 +181,7 @@
   }
 
   var api = {
-    VERSION: '0.2',
+    VERSION: '0.3',
     GAIA: GAIA,
     DEFAULT_RELEASE: DEFAULT_RELEASE,
     releaseOf: releaseOf,
@@ -167,6 +191,7 @@
     displayName: displayName,
     shortName: shortName,
     gaiaIdFrom: gaiaIdFrom,
+    keyOf: keyOf,
     starpinIdentity: starpinIdentity,
     starTarget: starTarget,
     cornerstoneTarget: cornerstoneTarget

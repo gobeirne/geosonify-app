@@ -492,6 +492,7 @@ body{padding:0;display:block;gap:0;background:#070A14;overscroll-behavior:none}
   <button type="button" data-go="log" aria-selected="false"><span>▤</span>Log</button>
 </nav>
   <div class="sheet-body">
+  <p class="hint" id="stars-note" hidden style="margin:.35rem 0 .2rem;color:var(--rust)"></p>
 
 <section id="clock-panel" data-tab="sky">
   <h2>the clock</h2>
@@ -825,7 +826,8 @@ body{padding:0;display:block;gap:0;background:#070A14;overscroll-behavior:none}
     <p>Star positions and photometry from the <a href="https://www.cosmos.esa.int/gaia" target="_blank" rel="noopener"><b>ESA Gaia</b></a> mission, processed by
        the <a href="https://www.cosmos.esa.int/web/gaia/dpac" target="_blank" rel="noopener">Gaia Data Processing and Analysis Consortium (DPAC)</a>. Funding for DPAC
        has been provided by national institutions, in particular those
-       participating in the Gaia Multilateral Agreement.</p>
+       participating in the Gaia Multilateral Agreement. Gaia DR4 star lookups via the
+       <a href="https://dc.g-vo.org/" target="_blank" rel="noopener"><b>GAVO Data Centre</b></a>, Heidelberg.</p>
     <p>Sky images from <a href="https://cds.unistra.fr/" target="_blank" rel="noopener"><b>CDS, Strasbourg</b></a> (hips2fits / DSS2). Cross-identifications
        via <a href="https://vizier.cds.unistra.fr/" target="_blank" rel="noopener"><b>VizieR</b></a> and <a href="https://simbad.cds.unistra.fr/simbad/" target="_blank" rel="noopener"><b>SIMBAD</b></a>. Sky tessellation uses <a href="https://healpix.sourceforge.io/" target="_blank" rel="noopener"><b>HEALPix</b></a>
        (Górski et&nbsp;al. 2005).</p>
@@ -861,7 +863,7 @@ body{padding:0;display:block;gap:0;background:#070A14;overscroll-behavior:none}
 <script src="js/lib/bip39-official-wordlists.js?v=20260929c"></script>
 <script src="js/lib/geosonify-hpwords.js?v=20261212"></script>
 <script src="js/ui/card-renderer.js?v=20261212"></script>
-<script src="js/lib/geosonify-sky-neighbour.js?v=20261207"></script>
+<script src="js/lib/geosonify-sky-neighbour.js?v=20261218"></script>
 <script src="js/lib/geosonify-sky-stars.js?v=20260801"></script>
 <script src="js/lib/geosonify-starpin.js?v=20261111b"></script>
 <script src="js/lib/geosonify-starpin-next.js?v=20261119"></script>
@@ -871,7 +873,7 @@ body{padding:0;display:block;gap:0;background:#070A14;overscroll-behavior:none}
 <script src="js/lib/geosonify-scales-v1.js?v=20261009"></script>
 <script src="js/lib/geosonify-starpin-feedback.js?v=20261130c"></script>
 <script src="js/lib/geosonify-starpin-replay.js?v=20261207"></script>
-<script src="js/lib/geosonify-starpin-map.js?v=20261119"></script>
+<script src="js/lib/geosonify-starpin-map.js?v=20261218"></script>
 <script src="js/lib/geosonify-sky-renderer.js?v=20260731"></script>
 <script src="js/lib/geosonify-sky-aladin.js?v=20261101d"></script>
 <script src="js/lib/geosonify-sky-cutout.js?v=20261101"></script>
@@ -889,8 +891,9 @@ body{padding:0;display:block;gap:0;background:#070A14;overscroll-behavior:none}
      async boot, because it imports the Firebase SDK from gstatic. All of these
      are ADDITIVE — if any fail to load, ordinary Starpin must still work. -->
 <script src="js/lib/vendor/starpin-crypto-noble-h1.8.0-c1.3.0.js?v=20260919"></script>
-<script src="js/lib/geosonify-starpin-target.js?v=20261207"></script>
-<script src="js/lib/starpin-faq-data.js?v=20261119"></script>
+<script src="js/lib/geosonify-starpin-target.js?v=20261218"></script>
+<script src="js/lib/geosonify-starpin-reidentify.js?v=20261218"></script>
+<script src="js/lib/starpin-faq-data.js?v=20261218"></script>
 <script src="js/lib/geosonify-starpin-group.js?v=20260919"></script>
 <script src="js/lib/geosonify-starpin-storage.js?v=20260919"></script>
 <script src="js/lib/geosonify-starpin-sharing.js?v=20260919"></script>
@@ -921,7 +924,7 @@ body{padding:0;display:block;gap:0;background:#070A14;overscroll-behavior:none}
   var nextHeading = null;
   // A stop is done when collected: a corner by name, a starpin by source id.
   function stopDone(st) {
-    return st.kind === 'star' ? !!starsHave[sourceIdOf(st.name)] : !!collected[csName(st.name)];
+    return st.kind === 'star' ? !!starsHave[starKey(st.name)] : !!collected[csName(st.name)];
   }
   // Stops skipped on the map (tap a numbered stop): left out of plans and
   // walks for the rest of this visit. Keyed by position.
@@ -1032,6 +1035,62 @@ body{padding:0;display:block;gap:0;background:#070A14;overscroll-behavior:none}
   function sourceIdOf(v) {
     return (String(v == null ? '' : v).match(/(\d{5,})\s*$/) || [])[1] || '';
   }
+  // "Have I got this star?" compares THIS, not the bare digits: the key carries
+  // the catalogue release ("gdr3:5382…", "gdr4:5382…"), because a DR3 id and a
+  // DR4 id can share digits without being the same star. sourceIdOf() stays
+  // for what really is just the number (the tune's seed, the sky address).
+  function starKey(v) { return GeosonifyStarpinTarget.keyOf(v); }
+  // The catalogue the game's stars come from: Gaia DR4 since Dec 2026 (GAVO's
+  // gaia.dr4lite, its only source so far). DR3 finds stay valid and are
+  // re-identified as the map passes over them: see reidentifyAround().
+  var STAR_CATALOGUE = 'gaia4';
+  // When DR4 cannot be reached at all, the game falls back to DR3 rather than
+  // showing nothing. A DR3 star bagged then is a normal DR3 find: it moves to
+  // DR4 the next time the map sees its DR4 counterpart (reidentifyAround).
+  var STAR_FALLBACK = 'gaia';
+
+  /*
+    The game's star lookup: DR4, or DR3 if DR4 could not be reached.
+    Resolves { list, fallback } or null when neither could be read.
+    Only "could not look" (null from lookupRemote) falls back: an empty answer
+    means the sky there is genuinely empty in DR4, and DR3 would not be truer.
+  */
+  function lookupGameStars(lat, lon, o) {
+    function ask(cat) {
+      return Promise.resolve(SN.lookupRemote(lat, lon, { radiusArcmin: o.radiusArcmin, limit: o.limit, catalogue: cat }))
+        .catch(function () { return null; });
+    }
+    return ask(STAR_CATALOGUE).then(function (list) {
+      if (list !== null && list !== undefined) { starsFallback(false); return { list: list, fallback: false }; }
+      return ask(STAR_FALLBACK).then(function (l3) {
+        if (l3 === null || l3 === undefined) return null;
+        starsFallback(true);
+        return { list: l3, fallback: true };
+      });
+    });
+  }
+  // DR3 stars sitting within the re-identification match radius of a DR4
+  // find you hold: the same star, already yours, so not drawn again.
+  function hideHeldAsDr4(stars) {
+    var RI = (typeof GeosonifyStarpinReidentify !== 'undefined') ? GeosonifyStarpinReidentify : null;
+    if (!RI) return stars;
+    var held = log.current().filter(function (r) {
+      var p = r.target && GeosonifyStarpinTarget.parseIdentity(r.target.starpin);
+      return p && p.release === 'gaia-dr4' && r.target.ra_deg != null && r.target.dec_deg != null;
+    }).map(function (r) { return r.target; });
+    if (!held.length) return stars;
+    return stars.filter(function (st) {
+      return !held.some(function (t) {
+        return RI.sepArcsec(Number(t.ra_deg), Number(t.dec_deg), Number(st.ra), Number(st.dec)) <= RI.MATCH_ARCSEC;
+      });
+    });
+  }
+  function starsFallback(on) {
+    var n = $('stars-note'); if (!n) return;
+    n.hidden = !on;
+    n.textContent = on ? 'Gaia DR4 is not answering, so the stars shown are from Gaia DR3. ' +
+      'Anything you bag still counts, and moves to DR4 the next time the map can see it there.' : '';
+  }
   // Every "have I got this one?" in the app compares a name from the lattice
   // against a name in a record, and those two are not always spelled the same:
   // four cornerstones were logged before names carried a corner. Compare the
@@ -1048,7 +1107,7 @@ body{padding:0;display:block;gap:0;background:#070A14;overscroll-behavior:none}
     var best = null;
     log.current().forEach(function (r) {
       var k = r.target.cornerstone ? csName(r.target.cornerstone)
-                                   : sourceIdOf(r.target.starpin);
+                                   : starKey(r.target.starpin);
       if (k !== csName(key)) return;
       var a = null;
       try { a = S.assessRecord(r); } catch (e) {}
@@ -1061,7 +1120,7 @@ body{padding:0;display:block;gap:0;background:#070A14;overscroll-behavior:none}
   function visitedOn(key) {    if (!key) return null;
     var hits = log.current().filter(function (r) {
       if (r.target.cornerstone) return csName(r.target.cornerstone) === csName(key);
-      return r.target.starpin && sourceIdOf(r.target.starpin) === key;
+      return r.target.starpin && starKey(r.target.starpin) === key;
     });
     hits.sort(function (a, b) { return a.event.time_ms - b.event.time_ms; });
     return hits[0] || null;
@@ -1182,7 +1241,7 @@ body{padding:0;display:block;gap:0;background:#070A14;overscroll-behavior:none}
       // goes to the thin needle's corner (the one that moves a cell along)
       // instead, or nowhere.
       if (activeTab === 'star') {
-        g = nearestStar && !starsHave[sourceIdOf(nearestStar.star.name)] ? nearestStar.star : null;
+        g = nearestStar && !starsHave[starKey(nearestStar.star.name)] ? nearestStar.star : null;
       } else {
         var have = function (c) { return c && collected[csName(c.name)]; };
         g = thinPrimary ? thinCs : lastCs;
@@ -1249,12 +1308,12 @@ body{padding:0;display:block;gap:0;background:#070A14;overscroll-behavior:none}
       detailRow(dl, 'visit', verdictText(vr.verdict),
         vr.verdict === 'well-supported' ? 'ok' : vr.verdict === 'not-supported' ? 'bad' : null);
       b.appendChild(dl);
-      var vd = visitedOn(sourceIdOf(sp.name));
+      var vd = visitedOn(starKey(sp.name));
       if (vd) b.appendChild(visitedLine(vd));
       var supported = vr.verdict === 'well-supported' || vr.verdict === 'compatible';
       // "Closest approach so far" has to mean it. Offering to save 252 m when
       // the log already holds 1.9 m for the same star is a lie in the label.
-      var bestSoFar = bestApproachTo(sourceIdOf(sp.name));
+      var bestSoFar = bestApproachTo(starKey(sp.name));
       var wouldImprove = supported || bestSoFar == null || vr.distanceM < bestSoFar - 0.5;
       var sb = el('button', null, supported ? 'Bag this starpin'
         : wouldImprove
@@ -1897,16 +1956,17 @@ body{padding:0;display:block;gap:0;background:#070A14;overscroll-behavior:none}
     var at = { lat: cLat, lon: cLon, olat: o.lat, olon: o.lon, kmh: kmh, endKey: endKey };
     var radiusArcmin = Math.max(0.3, reachM / S.M_PER_ARCSEC / 60);
     nextStars = null; nextStarsDown = false; done();
-    // lookupRemote tries the last source that worked, then Strasbourg and
-    // GAVO together, then the VizieR mirrors, 12 s each. This is a backstop
-    // over all of them, so the card can never be left "looking" forever;
-    // pressing the button again retries.
+    // lookupGameStars asks GAVO for Gaia DR4 (its only source so far) and,
+    // only if that cannot be reached, the DR3 sources (Strasbourg, GAVO, the
+    // VizieR mirrors). This is a backstop over all of it, so the card can
+    // never be left "looking" forever; pressing the button again retries.
     var timer = new Promise(function (res) { setTimeout(function () { res('timeout'); }, NEXT_STARS_TIMEOUT_MS); });
-    Promise.race([Promise.resolve(SN.lookupRemote(at.lat, at.lon, { radiusArcmin: radiusArcmin, limit: limit })), timer])
-      .then(function (list) {
-        if (list === 'timeout' || list === null) {          // null: could not look
+    Promise.race([lookupGameStars(at.lat, at.lon, { radiusArcmin: radiusArcmin, limit: limit }), timer])
+      .then(function (got) {
+        if (got === 'timeout' || got === null) {            // null: could not look
           nextStars = []; nextStarsDown = true; nextStarsAt = at; nextReplan(); return;
         }
+        var list = got.list;
         nextStars = (list || []).map(function (n) {
           var s2 = n.star, a = S.starpinAddress(String(s2.ra), String(s2.dec));
           return { name: s2.name, ra: s2.ra, dec: s2.dec, mag: s2.mag,
@@ -1927,7 +1987,7 @@ body{padding:0;display:block;gap:0;background:#070A14;overscroll-behavior:none}
         skip: function (st) { return !!nextSkip[stopKey(st)]; },
         isCollected: function (n) { return !!collected[csName(n)]; },
         stars: nextStars || undefined,
-        starHave: function (st) { return !!starsHave[sourceIdOf(st.name)]; },
+        starHave: function (st) { return !!starsHave[starKey(st.name)]; },
         rarity: function (m) { return F.starTier(m).rarity; }
       });
       nextPlan.from = o;                                   // where the trip starts (and ends, if round)
@@ -1955,8 +2015,8 @@ body{padding:0;display:block;gap:0;background:#070A14;overscroll-behavior:none}
     card('star', st, rare ? 'A rare starpin' : 'A starpin', 'star',
          st ? 'A starpin you have not collected, ' + st.detail : null,
          st === undefined ? 'Looking for starpins near you\u2026'
-         : nextStarsDown ? 'The star catalogue is not answering: VizieR in Strasbourg, its mirrors and ' +
-                           'GAVO in Heidelberg all failed. Press \u201cWhat should I do next?\u201d to try again.'
+         : nextStarsDown ? 'The star catalogue is not answering: neither Gaia DR4 (from GAVO in Heidelberg) nor ' +
+                           'the Gaia DR3 backups replied. Press \u201cWhat should I do next?\u201d to try again.'
          : 'No starpins you have not collected within reach.');
 
     function freshLine(t) {
@@ -2860,8 +2920,8 @@ body{padding:0;display:block;gap:0;background:#070A14;overscroll-behavior:none}
       out.driveBy = /drive-?by/i.test(ar) || (r.fix && r.fix.source === 'drive-by');
       var t = r.target || {};
       if (t.starpin) {
-        var sid = sourceIdOf(t.starpin);
-        var live = map.stars().filter(function (x) { return sourceIdOf(x.name) === sid; })[0];
+        var sid = starKey(t.starpin);
+        var live = map.stars().filter(function (x) { return starKey(x.name) === sid; })[0];
         var mg = t.mag_g != null ? t.mag_g : (live && live.mag != null ? live.mag : null);
         var dly = t.dist_ly != null ? t.dist_ly : (live && live.distLy != null ? live.distLy : null);
         if (mg != null) { var st = F.starTier(mg); out.rarityKey = st.key; out.rarityLevel = Math.min(4, Math.round(st.rarity * 4)); out.extra = 'G ' + Number(mg).toFixed(1); }
@@ -2939,8 +2999,8 @@ body{padding:0;display:block;gap:0;background:#070A14;overscroll-behavior:none}
         // stars need coords; the feed item may carry them, else look up the catalogue
         if (target.lat_1e7 != null && target.lon_1e7 != null) { lat = target.lat_1e7 / 1e7; lon = target.lon_1e7 / 1e7; }
         else {
-          var sid = sourceIdOf(target.starpin);
-          var live = map.stars().filter(function (x) { return sourceIdOf(x.name) === sid; })[0];
+          var sid = starKey(target.starpin);
+          var live = map.stars().filter(function (x) { return starKey(x.name) === sid; })[0];
           if (live && live.ra != null) { var addr = S.starpinAddress(String(live.ra), String(live.dec)); lat = addr.lat_1e7 / 1e7; lon = addr.lon_1e7 / 1e7; }
         }
       }
@@ -3318,7 +3378,7 @@ body{padding:0;display:block;gap:0;background:#070A14;overscroll-behavior:none}
     th.appendChild(frame);
 
     var others = map.stars().filter(function (x) {
-      return sourceIdOf(x.name) !== sourceIdOf(st.name) && x.ra != null;
+      return starKey(x.name) !== starKey(st.name) && x.ra != null;
     });
     var marks = [];
     try {
@@ -3474,7 +3534,7 @@ body{padding:0;display:block;gap:0;background:#070A14;overscroll-behavior:none}
         row('from you', walk(dm, bb) + '  (' + skySep(dm) + ')');
         row('visit', verdictText(S.assessVisit(fix, { lat: st.lat, lon: st.lon }).verdict));
       }
-      var vrec = visitedOn(sourceIdOf(st.name));
+      var vrec = visitedOn(starKey(st.name));
       if (vrec) sm.appendChild(visitedLine(vrec));
       box.appendChild(sm);
       // You can always log. The verdict is DERIVED, so a record made from
@@ -3565,17 +3625,72 @@ body{padding:0;display:block;gap:0;background:#070A14;overscroll-behavior:none}
       // 1 arcsec is 30.92 m of ground at every latitude, so the cone that covers
       // the view is just the view in metres / 30.92 / 60.
       var radiusArcmin = Math.min(12, Math.max(0.3, spanM * 0.75 / S.M_PER_ARCSEC / 60));
-      Promise.resolve(SN.lookupRemote(lat, lon, { radiusArcmin: radiusArcmin, limit: 40 }))
-        .then(function (list) {
+      lookupGameStars(lat, lon, { radiusArcmin: radiusArcmin, limit: 40 })
+        .then(function (got) {
+          var list = got && got.list;
           if (!list || !list.length) { flip.setStars([]); return; }
-          flip.setStars(list.map(function (n) {
+          var stars = list.map(function (n) {
             var s2 = n.star, a = S.starpinAddress(String(s2.ra), String(s2.dec));
             return { name: s2.name, ra: s2.ra, dec: s2.dec, mag: s2.mag,
                      distLy: n.distLy, links: n.links, lat: a.lat, lon: a.lon };
-          }));
+          });
+          // Re-identify any DR3 finds in this cone BEFORE drawing, so a
+          // converted find is drawn once, as the DR4 star, not twice. (Never
+          // from a DR3 fallback list: plan() only accepts DR4 stars anyway.)
+          if (!got.fallback)
+            reidentifyAround(stars, { ra: ((lon % 360) + 360) % 360, dec: lat,
+                                      radiusArcmin: radiusArcmin, limit: 40 });
+          // On a DR3 fallback day, a star you already hold as a DR4 find would
+          // otherwise be drawn as an uncollected DR3 star on top of it.
+          else stars = hideHeldAsDr4(stars);
+          flip.setStars(stars);
         })
         .catch(function () { flip.setStars([]); });
     }, 450);
+  }
+
+  /*
+    DR3 -> DR4, AS YOU GO. When the map fetches DR4 stars, any live DR3 find
+    inside that cone whose DR4 counterpart is unambiguous (one DR4 star within
+    0.5" of its stored position and 0.3 mag of its stored G) gets superseding
+    records naming the DR4 star. The originals stay in the log, and the new
+    records say what changed and why (provenance.revision, as the cornerstone
+    rename did). See geosonify-starpin-reidentify.js. A find that is not clear
+    stays a DR3 find. No extra lookups: only stars the map already fetched.
+  */
+  function reidentifyAround(stars, cone) {
+    var RI = (typeof GeosonifyStarpinReidentify !== 'undefined') ? GeosonifyStarpinReidentify : null;
+    if (!RI) return;
+    var plan;
+    try {
+      plan = RI.plan({ records: log.current(), stars: stars, cone: cone, T: GeosonifyStarpinTarget,
+                       address: function (ra, dec) { return S.starpinAddress(String(ra), String(dec)); } });
+    } catch (e) { console.warn('[starpin] DR4 re-identification:', e); return; }
+    if (!plan.length) return;
+    var added = 0, finds = {};
+    plan.forEach(function (p) {
+      var rec, before, after;
+      try { rec = L.build(p.old.kind, p.next); before = !!S.collects(p.old); after = !!S.collects(rec); }
+      catch (e) { console.warn('[starpin] DR4 re-identification of ' + p.dr3 + ':', e); return; }
+      // A new label must never gain or lose a collection.
+      if (before !== after) {
+        console.warn('[starpin] left ' + p.dr3 + ' as DR3: as ' + p.dr4 + ' it would ' +
+                     (after ? 'start' : 'stop') + ' counting as collected');
+        return;
+      }
+      log.add(rec); added++;
+      finds[p.dr3] = p;
+    });
+    if (!added) return;
+    var keys = Object.keys(finds);
+    console.info('[starpin] moved ' + keys.length + ' find' + (keys.length === 1 ? '' : 's') +
+                 ' to Gaia DR4 (' + added + ' record' + (added === 1 ? '' : 's') + '): ' +
+                 keys.map(function (k) { return GeosonifyStarpinTarget.displayName(k) + ' \u2192 ' +
+                   GeosonifyStarpinTarget.displayName(finds[k].dr4) + ' (' + finds[k].sep.toFixed(3) + '\u2033)'; }).join('; '));
+    $('fix').textContent = keys.length === 1
+      ? GeosonifyStarpinTarget.displayName(keys[0]) + ' is now ' + GeosonifyStarpinTarget.displayName(finds[keys[0]].dr4)
+      : keys.length + ' of your finds moved to Gaia DR4';
+    paintTargets();
   }
 
   $('haptic-note').textContent = F.hapticsAvailable()
@@ -4537,7 +4652,7 @@ body{padding:0;display:block;gap:0;background:#070A14;overscroll-behavior:none}
     flip.setBagged(Object.keys(collected));
     starsHave = {};
     log.current().forEach(function (r) {
-      if (r.target && r.target.starpin && S.collects(r)) starsHave[sourceIdOf(r.target.starpin)] = 1;
+      if (r.target && r.target.starpin && S.collects(r)) starsHave[starKey(r.target.starpin)] = 1;
     });
     // One pass at orders 12-14 feeds the map's patches; the log's cells
     // (orders 13 and 14, S.CELL_ORDERS) are the same result with order 12
@@ -4570,7 +4685,7 @@ body{padding:0;display:block;gap:0;background:#070A14;overscroll-behavior:none}
       return r.target && r.target.starpin &&
              r.target.lat_1e7 != null && r.target.lon_1e7 != null;
     }).map(function (r) {
-      return { id: sourceIdOf(r.target.starpin),
+      return { id: starKey(r.target.starpin),
                name: GeosonifyStarpinTarget.displayName(r.target.starpin),
                lat: r.target.lat_1e7 / 1e7, lon: r.target.lon_1e7 / 1e7,
                star: { name: GeosonifyStarpinTarget.displayName(r.target.starpin),
@@ -5160,8 +5275,8 @@ body{padding:0;display:block;gap:0;background:#070A14;overscroll-behavior:none}
       // magnitude is right there in the target; the card already prints it.
       if (r.target.mag_g != null && isFinite(r.target.mag_g))
         return Math.max(1, r.target.mag_g - 2);
-      var sid = sourceIdOf(r.target.starpin);
-      var cached = map.stars().filter(function (x) { return sourceIdOf(x.name) === sid; })[0];
+      var sid = starKey(r.target.starpin);
+      var cached = map.stars().filter(function (x) { return starKey(x.name) === sid; })[0];
       return cached && cached.mag != null ? Math.max(1, cached.mag - 2) : 13;
     }
     var mode = $('lg-sort').value;
@@ -5280,9 +5395,9 @@ body{padding:0;display:block;gap:0;background:#070A14;overscroll-behavior:none}
         // Records written before magnitudes were stored fall back to whatever
         // the catalogue is showing now; only if BOTH are silent is the class
         // omitted, rather than labelling half the log "unmeasured".
-        var sid0 = sourceIdOf(r.target.starpin);
+        var sid0 = starKey(r.target.starpin);
         var live = map.stars().filter(function (x) {
-          return sourceIdOf(x.name) === sid0; })[0];
+          return starKey(x.name) === sid0; })[0];
         var mg = r.target.mag_g != null ? r.target.mag_g
                : (live && live.mag != null ? live.mag : null);
         var dly = r.target.dist_ly != null ? r.target.dist_ly
@@ -5507,7 +5622,7 @@ body{padding:0;display:block;gap:0;background:#070A14;overscroll-behavior:none}
     }
     var sid = sourceIdOf(r.target.starpin);
     var cached = map.stars().filter(function (x) {
-      return sourceIdOf(x.name) === sid; })[0] || {};
+      return starKey(x.name) === starKey(r.target.starpin); })[0] || {};
     var addr = null;
     try { addr = S.decodeSourceId(sid).quaternary; } catch (e) {}
     var n = 0, seen = {};
@@ -5617,10 +5732,14 @@ body{padding:0;display:block;gap:0;background:#070A14;overscroll-behavior:none}
     }
 
     if (!SN || !SN.lookupRemote || !sid) { write(null); return Promise.resolve(false); }
-    return Promise.resolve(SN.lookupRemote(dec, ra, { radiusArcmin: 0.4, limit: 20 }))
+    // Ask the catalogue the record belongs to: a DR3 record's id means
+    // nothing in DR4, and the other way round.
+    var cat = GeosonifyStarpinTarget.releaseOfTarget(r.target) === 'gaia-dr4' ? 'gaia4' : 'gaia';
+    var want = starKey(r.target.starpin);
+    return Promise.resolve(SN.lookupRemote(dec, ra, { radiusArcmin: 0.4, limit: 20, catalogue: cat }))
       .then(function (list) {
         var hit = (list || []).map(function (n) { return n; }).filter(function (n) {
-          return sourceIdOf(n.star && n.star.name) === sid; })[0];
+          return starKey(n.star && n.star.name) === want; })[0];
         if (!hit) { write(null); return false; }
         write({ mag_g: hit.star.mag == null ? null : Number(hit.star.mag),
                 dist_ly: hit.distLy == null ? null : Number(hit.distLy),

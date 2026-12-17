@@ -38,6 +38,17 @@ var GeosonifyStarpinMap = (function () {
   var S = (typeof GeosonifyStarpin !== 'undefined') ? GeosonifyStarpin
         : (typeof require === 'function' ? (function () {
             try { return require('./geosonify-starpin.js'); } catch (e) { return null; } })() : null);
+  // The release-qualified key of a star or find name ("Gaia DR4 5382…" ->
+  // "gdr4:5382…"). Looked up when called, not when this file loads: pages load
+  // geosonify-starpin-target.js after this one. Without it, the bare digits.
+  var TG = null;
+  function starKeyOf(name) {
+    if (!TG) TG = (typeof GeosonifyStarpinTarget !== 'undefined') ? GeosonifyStarpinTarget
+                : (typeof require === 'function' ? (function () {
+                    try { return require('./geosonify-starpin-target.js'); } catch (e) { return null; } })() : null);
+    if (TG && TG.keyOf) return TG.keyOf(name) || null;
+    return S && S.sourceIdOf ? S.sourceIdOf(name) : null;
+  }
   var HP = (typeof HealpixGrids !== 'undefined') ? HealpixGrids
         : (typeof require === 'function' ? (function () {
             try { return require('./geosonify-healpix.js'); } catch (e) { return null; } })() : null);
@@ -937,16 +948,19 @@ var GeosonifyStarpinMap = (function () {
       // "starpin:gdr3:5382..."). S.sourceIdOf is the ONE helper for the
       // trailing digit run; do not open-code it, the naive \D strip turns
       // "Gaia DR3 5382" into "35382" and this bug has shipped three times.
+      // Since Dec 2026 the key carries the catalogue release ("gdr3:5382…" /
+      // "gdr4:5382…"), from GeosonifyStarpinTarget.keyOf: a DR3 id and a DR4
+      // id can share digits without being the same star.
       var found = {};
       finds.forEach(function (f) {
-        var k = f.id || (S.sourceIdOf ? S.sourceIdOf(f.name) : null);
+        var k = f.id || starKeyOf(f.name);
         if (k) found[k] = 1;
       });
 
       // Stars first, so a bagged cornerstone on the same spot sits on top.
       stars.forEach(function (st) {
         if (st.lat == null || st.lon == null) return;
-        var stKey = st.id || (S.sourceIdOf ? S.sourceIdOf(st.name) : null);
+        var stKey = st.id || starKeyOf(st.name);
         if (stKey && found[stKey]) return;              // drawn as a find below
         var xy = pt(st.lat, st.lon);
         if (xy[0] < -30 || xy[0] > size.x + 30 || xy[1] < -30 || xy[1] > size.y + 30) return;

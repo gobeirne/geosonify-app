@@ -78,8 +78,11 @@ button{font:inherit;font-weight:700;padding:.7rem 1rem;border-radius:12px;border
                "CIRCLE('ICRS', 172.635500, -43.533300, 0.016667)) ORDER BY sep"), want: 'csv' }
     ]},
     /*
-      GAIA DR4 (released 2 Dec 2026). Not used by Starpin yet: this group says
-      when a browser can get it, which is what switching needs. Each row asks
+      GAIA DR4 (released 2 Dec 2026). Starpin's star layer since 18 Dec 2026,
+      from GAVO's gaia.dr4lite, its only browser-readable source so far. This
+      group shows which services serve it; a VizieR row belongs here once the
+      CDS gives DR4 a catalogue id (and then CATALOGUES.gaia4.source in
+      geosonify-sky-neighbour.js gets that id). Each row asks
       the service's own table list (TAP_SCHEMA) for a table whose name has
       "gaia" and then "dr4" in it, rather than guessing the exact name, and
       lists what it finds. ("dr4" alone also matches other surveys' fourth
@@ -92,7 +95,7 @@ button{font:inherit;font-weight:700;padding:.7rem 1rem;border-radius:12px;border
       busy. VizieR is not listed: the CDS has not
       given DR4 a catalogue id yet; it goes here when it does.
     */
-    { title: 'Gaia DR4 (not used yet: shows when Starpin could switch)', items: [
+    { title: 'Gaia DR4 (Starpin\'s star catalogue since Dec 2026; GAVO is its only source so far)', items: [
       { name: 'GAVO data centre, Heidelberg: DR4 tables',
         url: 'https://dc.g-vo.org/tap/sync?REQUEST=doQuery&LANG=ADQL&FORMAT=csv&QUERY=' +
              encodeURIComponent("SELECT TOP 50 table_name FROM tap_schema.tables WHERE table_name LIKE '%gaia%dr4%'"),

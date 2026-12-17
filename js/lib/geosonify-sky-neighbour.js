@@ -253,17 +253,29 @@
     ("Gaia DR3 5382…"), which is how a star carries its release through the
     map and into the log. `gavoTable` is GAVO's copy of the same release.
 
-    Gaia DR4 (2 Dec 2026) is NOT here yet, on purpose: no source a browser can
-    reach serves it (CDS is down and has no DR4 catalogue id yet; GAVO has not
-    announced a DR4 table; the ESA archive refuses synchronous jobs when busy).
-    sky-check.html probes for it. When a source turns green, DR4 is one entry
-    here, with its own source and gavoTable, and nothing else in this file
-    changes. Its source_ids are NOT DR3's: a row must never be relabelled.
+    Gaia DR4 (released 2 Dec 2026) is `gaia4`, and Starpin's star layer asks
+    for it by name. Its ONLY source so far is GAVO's gaia.dr4lite (published
+    9-15 Dec 2026, same column names as dr3lite): VizieR has no DR4 catalogue
+    id yet, so `source` is null and catalogueFetch() skips the VizieR hosts
+    for it. When the CDS gives DR4 an id, put it in `source` and the mirrors
+    join the race with no other change. sky-check.html shows when that
+    happens. DR4 source_ids are NOT DR3's: a row must never be relabelled
+    from one release to the other.
+
+    The default (no opts.catalogue) stays `gaia`, DR3, for Geosonify's own
+    star card; Starpin passes { catalogue: 'gaia4' }.
   */
   var CATALOGUES = {
     gaia: {
       source: 'I/355/gaiadr3', label: 'Gaia DR3',
       release: 'gaia-dr3', gavoTable: 'gaia.dr3lite',
+      cols: 'RA_ICRS,DE_ICRS,Source,Plx,Gmag',
+      idCol: 'Source', plxCol: 'Plx', magCol: 'Gmag',
+      raCol: 'RA_ICRS', decCol: 'DE_ICRS'
+    },
+    gaia4: {
+      source: null, label: 'Gaia DR4',
+      release: 'gaia-dr4', gavoTable: 'gaia.dr4lite',
       cols: 'RA_ICRS,DE_ICRS,Source,Plx,Gmag',
       idCol: 'Source', plxCol: 'Plx', magCol: 'Gmag',
       raCol: 'RA_ICRS', decCol: 'DE_ICRS'
@@ -349,9 +361,12 @@
          so an outage at either costs nothing;
       3. the VizieR mirrors, one at a time.
     Resolves { text, host } or null when nothing could be read.
+
+    A null `query` means the catalogue is not on VizieR (Gaia DR4, for now):
+    only GAVO is asked.
   */
   function catalogueFetch(query, isTable, gavoUrl) {
-    var sources = VIZIER_HOSTS.map(function (h) {
+    var sources = (query ? VIZIER_HOSTS : []).map(function (h) {
       // A table always counts. Strasbourg's table-less answer counts as an
       // empty cone only when it is VizieR's own TSV (its '#' header names
       // VizieR) rather than, say, an outage page: otherwise that page could
@@ -404,9 +419,9 @@
     var last = vizierLast;
     if (!last) { try { last = JSON.parse(localStorage.getItem(VIZIER_KEY) || 'null'); } catch (e) { last = null; } }
     var sticky = last && last.host && Date.now() - (last.ms || 0) < VIZIER_STICKY_MS ? byId(last.host) : null;
-    var wave = [sources[0]].concat(gavoUrl ? [byId(GAVO_TAP)] : [])
-      .filter(function (s) { return s !== sticky; });
-    var rest = sources.slice(1, VIZIER_HOSTS.length)
+    var wave = (query ? [sources[0]] : []).concat(gavoUrl ? [byId(GAVO_TAP)] : [])
+      .filter(function (s) { return s && s !== sticky; });
+    var rest = (query ? sources.slice(1, VIZIER_HOSTS.length) : [])
       .filter(function (s) { return s !== sticky; });
     return (sticky ? one(sticky) : Promise.resolve(null))
       .then(function (got) { return got || race(wave); })
@@ -491,7 +506,7 @@
     */
     var limit = POOL;
 
-    var query = '/viz-bin/asu-tsv' +
+    var query = !cat.source ? null : '/viz-bin/asu-tsv' +
       '?-source=' + encodeURIComponent(cat.source) +
       '&-c=' + encodeURIComponent(ra.toFixed(6) + (lat < 0 ? '' : '+') + lat.toFixed(6)) +
       '&-c.rm=' + radiusArcmin +
@@ -509,6 +524,7 @@
         return l.charAt(0) !== '#' && l.split('\t').indexOf(cat.raCol) !== -1; });
     }
     var gavoUrl = cat.gavoTable ? gavoQuery(ra, lat, radiusArcmin, limit, cat.gavoTable) : null;
+    if (!query && !gavoUrl) return Promise.resolve(null);        // nowhere to look
     return catalogueFetch(query, isTable, gavoUrl)
       .then(function (got) {
         if (!got) return null;

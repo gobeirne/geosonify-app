@@ -144,6 +144,14 @@
 <p>Following a suggestion, Starpin tracks your location by itself and stops when you finish or press <strong>stop</strong>, so the compass and map keep up without draining your battery the rest of the time. Tracking also pauses whenever the app is out of sight. <strong>Track me</strong> turns it on for good, and the locate button on the map finds you once and centres the map.</p>`
           },
           {
+            id: 'gaia-dr4',
+            q: 'Why did some of my finds change their names?',
+            a: `<p>Starpin's stars come from the European Space Agency's <strong>Gaia</strong> catalogue. Since December 2026 Starpin uses Gaia's fourth data release (DR4), which measures about two billion stars more precisely than the third release (DR3) it used before.</p>
+<p>Gaia numbers its stars afresh in each release, so the same star can have a different number in DR4. When the map shows a star you collected under DR3, Starpin checks for exactly one DR4 star in the same place (within half an arcsecond, about 15 metres on the ground) with the same brightness. If it finds one, your find takes the DR4 name. The visit, when it happened and where you stood stay exactly as they were, and your log keeps a note of the old DR3 name and how closely the two matched.</p>
+<p>If the match is not clear, the find keeps its DR3 name and still counts.</p>
+<p>New finds are DR4. On the rare day DR4 cannot be reached, Starpin shows DR3 stars instead and says so. Anything you bag then is a DR3 find, and it moves to DR4 in the same way once the map can see it there.</p>`
+          },
+          {
             id: 'log-split',
             q: 'Why did my log change into four tiles?',
             a: `<p>For your first 25 finds the log is one list, a card for each. After that a single list gets long, so the <strong>Log</strong> tab becomes a summary: your counts of starpins, cornerstones, cells and rare finds, and your five most recent finds. Tap a count to open everything of that kind. Starpins and cornerstones are listed one line each; tap one to open it. Cells shows lit cells, starlit first, then every cell you have started, nearest to lighting first, with <strong>guide me</strong> beside each, and any large patches you have lit, which are not counted as cells. Your phone's back gesture returns to the summary.</p>`
@@ -271,7 +279,7 @@
             a: `<p>Your log stays on your device. To draw the map and the sky, Starpin asks these services for pictures and names of the area you are looking at:</p>
 <ul>
 <li><strong>OpenFreeMap</strong> for the streets, coasts, and borders, and <strong>OpenStreetMap</strong> or <strong>Esri</strong> for ground imagery.</li>
-<li><strong>CDS Strasbourg</strong> for the sky photographs and the star catalogue.</li>
+<li><strong>GAVO Data Centre, Heidelberg</strong> for the star catalogue (Gaia DR4), and <strong>CDS Strasbourg</strong> for the sky photographs. If you fill in details for finds logged before December 2026, their Gaia DR3 entries come from CDS, GAVO, or VizieR's copies at Harvard and in South Africa.</li>
 <li><strong>OpenStreetMap's Overpass</strong> service, when you tap a starpin's ring on the sky view, to see whether a mapped street or path reaches it.</li>
 <li><strong>OpenStreetMap's Nominatim</strong> for the place name on a find's card. Starpin asks once, the first time you open that card, and keeps the answer on your device.</li>
 </ul>

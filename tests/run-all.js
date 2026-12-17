@@ -58,6 +58,8 @@ const TESTS = [
   ['Starpin map (jsdom)',                  'js/lib/geosonify-starpin-map_selftest.js', []],
   ['Starpin map wrap (jsdom)',             'js/lib/geosonify-starpin-map-wrap_selftest.js', []],
   ['Starpin vector tiles',                 'js/lib/geosonify-starpin-vtiles_selftest.js', []],
+  ['Starpin target (catalogue releases)',  'js/lib/geosonify-starpin-target_selftest.js', []],
+  ['Starpin DR3 -> DR4 re-identification', 'js/lib/geosonify-starpin-reidentify_selftest.js', []],
 ];
 
 if (process.argv.includes('--list')) { TESTS.forEach(t => console.log(t[1])); process.exit(0); }
