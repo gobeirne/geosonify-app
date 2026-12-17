@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /*
   core-profile-v1-reference.js — reference decoder for spec/CORE-PROFILE-V1.md
-  (Base64 and HEALPix points, paths, groups, holes, linear segments, shape suffixes and annotations; core profile v1.4). Independent of the app:
+  (Base64 and HEALPix points, paths, groups, holes, linear segments, shape suffixes, annotations and frames; core profile v1.5). Independent of the app:
   no app code is loaded. Run:  node spec/core-profile-v1-reference.js --selftest
   The vectors below were produced by the live app (15 Nov 2026).
 */
@@ -22,7 +22,7 @@ function decodePath(value, rFlag, decodeOne) {    // §3; decodeOne defaults to 
   const parts = value.split('~'), first = parts[0], L = first.length;
   const codes = [first], R = [];
   let global = !!rFlag, p = parts[1];
-  if (p && /^R[0-9a-f]/i.test(p)) { global = true; parts[1] = p = p.slice(1); }
+  if (p && /^R[0-9A-Fa-f]/.test(p)) { global = true; parts[1] = p = p.slice(1); }   // capital R only (B26)
   const legacy = (() => { const m = p.match(/^([0-9A-Fa-f])(.+)$/); if (!m) return 0;
     const n = parseInt(m[1], 16); return (n > 0 && n < L && !p.includes('=') && m[2].length >= n && m[2].length % n === 0) ? n : 0; })();
   if (/^[0-9A-Fa-f]=/.test(p)) {                                         // fixed width
@@ -211,9 +211,46 @@ function applyLinear(groups, spec) {
   return groups;
 }
 
+// §1 (v1.5): the core parameter is the first parameter, anywhere in the
+// query, whose name is a core name; parameters before it are skipped.
+const CORE_NAME = /^(?:b64[odrc]*|hphex[odrcj]*|hp64[odrcj]*)$/;
+function coreParam(q) {
+  for (const part of q.split('&')) {
+    const eq = part.indexOf('=');
+    if (eq > 0 && CORE_NAME.test(part.slice(0, eq))) return { name: part.slice(0, eq), value: decodeURIComponent(part.slice(eq + 1)) };
+  }
+  throw new Error('not a core parameter');
+}
+// §1.2 (v1.5): frame= and epoch=. No frame (or frame=earth) is the Earth,
+// WGS84; another frame is a sphere of the sky, where [latitude, longitude]
+// is that frame's [latitude, longitude] (in ICRS: declination, and right
+// ascension folded into [-180, 180)). An unknown frame or epoch is refused.
+const FRAMES = ['earth', 'icrs', 'galactic', 'ecliptic', 'date'];
+function frameOf(q) {
+  let frame = null, epoch = null;
+  for (const part of q.split('&')) {
+    const eq = part.indexOf('='); if (eq < 0) continue;
+    const k = part.slice(0, eq), v = decodeURIComponent(part.slice(eq + 1)).trim();
+    if (k === 'frame' && frame === null) frame = v.toLowerCase();
+    if (k === 'epoch' && epoch === null) epoch = v;
+  }
+  if (frame === null || frame === 'earth') return {};
+  if (!FRAMES.includes(frame)) throw new Error('unknown frame: ' + frame);
+  const out = { frame };
+  if (epoch !== null) {
+    const m = epoch.match(/^([JB])(\d{4}(?:\.\d+)?)$/) || (/^\d{4}(\.\d+)?$/.test(epoch) ? ['', 'J', epoch] : null);
+    if (!m || +m[2] < 1000 || +m[2] > 3000) throw new Error('bad epoch: ' + epoch);
+    out.epoch = m[1] + m[2];
+  }
+  return out;
+}
+
 function decodeLink(query) {                      // §1
-  const q = queryOf(query), eq = q.indexOf('=');   // a whole link (either form) or just its query
-  const name = q.slice(0, eq), value = decodeURIComponent(q.slice(eq + 1).split('&')[0]);
+  const q = queryOf(query);                        // a whole link (either form) or just its query
+  return Object.assign(decodeCore(q), frameOf(q));
+}
+function decodeCore(q) {
+  const { name, value } = coreParam(q);
   const hp = name.match(/^(hphex|hp64)([odrcj]*)$/);
   if (hp) {
     if (/[oj]/.test(hp[2])) throw new Error('obfuscated: outside the core profile');
@@ -222,7 +259,7 @@ function decodeLink(query) {                      // §1
     if (hp[2].includes('d')) return { groups: applyLinear(groupsOf(value, g => decodePath(g, hp[2].includes('r'), one)), parseLinear(q)) };
     return { point: one(value) };
   }
-  const m = name.match(/^b64([odrc]*)$/); if (!m) throw new Error('not a core parameter');
+  const m = name.match(/^b64([odrc]*)$/);
   if (m[1].includes('o')) throw new Error('obfuscated: outside the core profile');
   if (m[1].includes('d')) return { groups: applyLinear(groupsOf(value, g => decodePath(g, m[1].includes('r'))), parseLinear(q)) };
   const t = value.indexOf('~');
@@ -280,11 +317,23 @@ const VECTORS = [
   ['hp64=9ViUoM136AhjHPpSZvvyzlwWvvRQ4FgjFdg@100', { point: [-43.52250516414642, 172.5811064243317] }],
   ['hphex=9562528335DFA0218C73E9499BEFCB39705AFBD14381608C5760390830BEABDC6009F1@138', { point: [-43.52250516414642, 172.5811064243317] }],
   ['hp64=9ViUoM136AhjHPpSZvvyzlwWvvRQ4FgjFdgOQgwvqvcYAnxHuP-yKNwpl7MkPjJd6sdKA1rQdLdeltcGU_gIZ_cz4fu8r19h0zmkLPVR2vwLuYg9IGpWWMyfHMI5r_2JfbkD5y6ZN0Jk9YWHATWFH9_G7oJggIL6qNNEF1QoNDrpLWtLMyyg2jqpQkLMoKiZjEqnOvlFZ4sfM3oQEbIXirNMjkhGfFBTYQWh_Uw4uFfwM0h8rthHT0OLfqzDsKoyr4_VxmtB4n2mY7Ega1k4ViJweGqo4sFaNe5AU0b84joczAdsg5WVyiVrYUckzG8LKdG3Le6GzZBIgP@999', { point: [-43.52250516414642, 172.5811064243317] }],
+  // §3 (v1.5, B26): only a capital R is the global rhumb flag. Written by the app; a
+  // lower-case r followed by a hex digit is the start of an ordinary delta.
+  ['b64d=hJqH1oPR~rAycUM~fxfgW~rQo9JP~euENM', { n: 5, modes: 'GGGGG', first: [-4.606817364692688, -127.29735016822815], last: [-4.729716181755066, -127.3690402507782] }],
+  // §1 (v1.5): the core parameter need not come first.
+  ['zoom=15&b64=v-dzcFN-', { point: [-43.522505164, 172.581106424] }],
+  ['https://geosonify.org/?basemap=aerial&lbl=0:Here&b64=v-dzcFN-', { point: [-43.522505164, 172.581106424], ann: { labels: { 0: 'Here' }, styles: 0 } }],
+  // §1.2 (v1.5): frames. A sky link says which sphere; the Earth says nothing.
+  ['b64=v-dzcFN-&frame=earth', { point: [-43.522505164, 172.581106424], frame: null }],
+  ['hphexd=01DA08C76E9C~d9AA1C745BB8B95D1A4F8B25B5402~dACFDD8560CD~d8F66EF94CC916E2214FEA8545E53BC70E&frame=icrs&epoch=J2000&lbl=0:Matariki', { n: 9, frame: 'icrs', epoch: 'J2000', ann: { labels: { 0: 'Matariki' }, styles: 0 } }],
+  ['frame=galactic&hphex=4AAAAAAAAAA@22', { frame: 'galactic' }],
 ];
 // §7 (v1.4, B23): links a decoder must refuse. A character outside the code's
 // alphabet, including an "@k" it does not recognise, is refused, not read.
 const REFUSALS = ['hp64=9ViUm2XE@A0', 'hphex=95625281C9B@A0', 'hphex=95625281C9B@1000', 'hp64=9ViUm2XE@1000',
-  'hphex=9562528335G@20', 'hp64=9ViUm2X!@18', 'hphex=95625281C9B@', 'hp64=9ViUm2XE@-5'];
+  'hphex=9562528335G@20', 'hp64=9ViUm2X!@18', 'hphex=95625281C9B@', 'hp64=9ViUm2XE@-5',
+  // §1, §1.2 (v1.5): no core parameter; an unknown frame or epoch.
+  'zoom=15&a=9c7e88a7b', 'b64=v-dzcFN-&frame=moon', 'b64=v-dzcFN-&frame=icrs&epoch=J20'];
 if (process.argv.includes('--selftest')) {
   let bad = 0;
   for (const [q, want] of VECTORS) {
@@ -297,7 +346,9 @@ if (process.argv.includes('--selftest')) {
     if (want.groups) ok = got.groups.length === want.groups && (want.holes == null || got.groups.filter(g => g.hole).length === want.holes);
     if (want.gmodes) ok = ok && got.groups.map(g => g.modes.join('')).join('|') === want.gmodes;
     if (want.shape) ok = Object.keys(want.shape).every(k => got.shape[k] === want.shape[k]);
-    if (want.ann) { const a = parseAnnotations(q); ok = JSON.stringify(a.labels) === JSON.stringify(want.ann.labels) && a.styles.length === want.ann.styles; }
+    if ('frame' in want) ok = ok && (got.frame || null) === want.frame;
+    if (want.epoch) ok = ok && got.epoch === want.epoch;
+    if (want.ann) { const a = parseAnnotations(q); ok = ok && JSON.stringify(a.labels) === JSON.stringify(want.ann.labels) && a.styles.length === want.ann.styles; }
     if (!ok) { bad++; console.log('FAIL', q, JSON.stringify(got)); }
   }
   for (const q of REFUSALS) {

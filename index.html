@@ -9106,16 +9106,6 @@ function encodeRaw(sol) {
       const hasRhumb = segmentModes && segmentModes.some(m => m === 'R');
       const allRhumb = hasRhumb && segmentModes.every(m => m === 'R');
       
-      if (hasRhumb && !allRhumb) {
-        // Mixed mode: use variable-width encoding with per-delta R prefixes
-        // (Fixed-width and gear-change can't cleanly represent per-segment mode flags)
-        const variableWithRhumb = deltaInfos.map((d, i) => {
-          const prefix = (segmentModes && segmentModes[i] === 'R') ? 'R' : '';
-          return prefix + d.delta;
-        }).join('~');
-        return variableWithRhumb;
-      }
-      
       // All-rhumb: use best encoding as normal — the global R prefix is added by the caller
       // All-geodesic: also use best encoding as normal
 
@@ -9144,6 +9134,57 @@ function encodeRaw(sol) {
           for (let i = 0; i < expectRaw.length; i++) if (got.raw[i] !== expectRaw[i]) return false;
           return true;
         } catch (e) { return false; }
+      }
+
+      if (hasRhumb && !allRhumb) {
+        // Mixed mode: variable-width deltas, an R before each rhumb one (only
+        // this form can carry per-segment flags). B27: a geodesic delta that
+        // happens to begin with R was written as it was, and read back as a
+        // rhumb flag with its first character eaten, moving the vertex. Such a
+        // delta is lengthened (a longer end of the same code is still a correct
+        // delta), then the whole payload must read back with these codes AND
+        // these flags; the first delta is lengthened if it reads as another form.
+        const wantR = deltaInfos.map((_, i) => segmentModes[i] === 'R');
+        const obfEnc = d => (obfuscated && flat && GeoCodec.applyObfuscation) ? GeoCodec.applyObfuscation('encode', d, flat) : d;
+        const plainDelta = info => {
+          for (let w = Math.max(1, info.rawDeltaLen); w <= info.fullCode.length; w++) {
+            const d = w === info.rawDeltaLen ? info.delta : obfEnc(info.fullCode.slice(-w));
+            if (!d.startsWith('R')) return d;
+          }
+          return null;
+        };
+        function readsBackMixed(enc) {
+          try {
+            const gr = stripGlobalRhumb([firstCode].concat(enc.split('~')));
+            if (gr.globalRhumb) return false;
+            if (classifyDeltaPayload(firstCode, (gr.parts[1] || '').trim()).kind !== 'variable') return false;
+            const firstRawChk = (obfuscated && flat && GeoCodec.applyObfuscation)
+              ? GeoCodec.applyObfuscation('decode', firstCode, flat) : firstCode;
+            const got = expandDeltaPayloadRaw(gr.parts, firstRawChk, 'variable', deobfForCheck, flat, obfuscated);
+            if (got.raw.length !== expectRaw.length) return false;
+            for (let i = 0; i < expectRaw.length; i++) {
+              if (got.raw[i] !== expectRaw[i] || !!got.rhumb[i] !== wantR[i]) return false;
+            }
+            return true;
+          } catch (e) { return false; }
+        }
+        const pieces = deltaInfos.map((info, i) => wantR[i] ? 'R' + info.delta : plainDelta(info));
+        if (pieces.every(p => p !== null)) {
+          let enc = pieces.join('~');
+          if (readsBackMixed(enc)) return enc;
+          const info0 = deltaInfos[0];
+          for (let w = Math.max(1, info0.rawDeltaLen) + 1; w <= info0.fullCode.length; w++) {
+            const d0 = obfEnc(info0.fullCode.slice(-w));
+            if (!wantR[0] && d0.startsWith('R')) continue;
+            enc = [(wantR[0] ? 'R' : '') + d0].concat(pieces.slice(1)).join('~');
+            if (readsBackMixed(enc)) return enc;
+          }
+        }
+        // No exact form exists (core profile section 6): a geodesic vertex whose
+        // whole code begins with R, or a rhumb first side whose delta can only
+        // begin with a hexadecimal digit. Keep every vertex exact and write the
+        // sides as geodesics, rather than move a vertex.
+        console.warn('[geosonify] This mix of geodesic and rhumb sides has no exact form; sides written as geodesics, vertices exact.');
       }
 
       let safe = candidates.filter(c => readsBack(c.encoded));

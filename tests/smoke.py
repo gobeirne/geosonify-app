@@ -34,7 +34,7 @@ def serve():
 def reference_vectors():
     js = ("const R=require('./spec/core-profile-v1-reference.js');"
           "const out=R.VECTORS.filter(([q,w])=>w.point||w.n).map(([q,w])=>{const g=R.decodeLink(q);"
-          "const pts=g.point?[g.point]:g.groups[0].pts;return {q:q.split('&')[0],n:pts.length,first:pts[0],last:pts[pts.length-1]};});"
+          "const pts=g.point?[g.point]:g.groups[0].pts;return {q:R.queryOf(q),n:pts.length,first:pts[0],last:pts[pts.length-1]};});"
           "console.log(JSON.stringify(out));")
     return json.loads(subprocess.check_output(['node', '-e', js], cwd=ROOT))
 

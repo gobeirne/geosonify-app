@@ -2,9 +2,9 @@
 import json, math, os, sys, unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, '..', 'src'))
-import geosonify_decode as G
+import geosonify as G
 
-VECTORS = os.path.join(HERE, '..', 'src', 'geosonify_decode', 'vectors.json')
+VECTORS = os.path.join(HERE, '..', 'src', 'geosonify', 'vectors.json')
 
 
 def same(a, b, path='$'):
@@ -32,7 +32,7 @@ class Vectors(unittest.TestCase):
     def test_all(self):
         with open(VECTORS, encoding='utf-8') as f:
             data = json.load(f)
-        self.assertGreaterEqual(len(data['vectors']), 24)
+        self.assertGreaterEqual(len(data['vectors']), 48)
         for v in data['vectors']:
             with self.subTest(link=v['link']):
                 same(G.decode_link(v['link']), v['decoded'])
@@ -40,10 +40,12 @@ class Vectors(unittest.TestCase):
 
     def test_refuses_outside_core(self):
         for q in ['b64o=v-dzcFN-', 'hphexj=9562528335F', 'enc=abc',
-                  # core profile section 7 (v1.4, B23): characters outside the alphabet
+                  # section 7 (v1.4, B23): characters outside the alphabet
                   'hp64=9ViUm2XE@A0', 'hphex=95625281C9B@A0', 'hphex=95625281C9B@1000',
                   'hp64=9ViUm2XE@1000', 'hphex=9562528335G@20', 'hp64=9ViUm2X!@18',
-                  'hphex=95625281C9B@', 'hp64=9ViUm2XE@-5', 'hphex=9562528335F@\u0662\u0660']:
+                  'hphex=95625281C9B@', 'hp64=9ViUm2XE@-5', 'hphex=9562528335F@٢٠',
+                  # sections 1 and 1.2 (v1.5): no core parameter; an unknown frame or epoch
+                  'zoom=15&a=9c7e88a7b', 'b64=v-dzcFN-&frame=moon', 'b64=v-dzcFN-&frame=icrs&epoch=J20']:
             with self.assertRaises(ValueError):
                 G.decode_link(q)
 

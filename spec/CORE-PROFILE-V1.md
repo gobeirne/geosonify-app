@@ -1,6 +1,6 @@
-# Geosonify core profile v1.4 — points, paths, holes, shapes and annotations
+# Geosonify core profile v1.5 — points, paths, holes, shapes, annotations and frames
 
-Status: stable, part of Geosonify specification v1.0 (28 November 2026; see `spec/README.md`). First drafted 15 November 2026; v1.1 added holes (22 November), v1.2 the fragment carrier (§1.1, 28 November), v1.3 linear segments (§3.4, 5 December), v1.4 three-digit HEALPix orders and the refusal of stray characters (§7, 12 December). Describes the live code with the B13 (segment modes), B14 (shape suffixes) and B23 (HEALPix characters) fixes. Reference decoder: `spec/core-profile-v1-reference.js` (`node spec/core-profile-v1-reference.js --selftest`), which loads no app code. Everything in this document is covered by the reference decoder's vectors.
+Status: stable, part of Geosonify specification v1.0 (28 November 2026; see `spec/README.md`). First drafted 15 November 2026; v1.1 added holes (22 November), v1.2 the fragment carrier (§1.1, 28 November), v1.3 linear segments (§3.4, 5 December), v1.4 three-digit HEALPix orders and the refusal of stray characters (§7, 12 December), v1.5 the core parameter anywhere in the query (§1), frames (§1.2) and the capital-R rule (§3, 13 December). Describes the live code with the B13 (segment modes), B14 (shape suffixes), B23 (HEALPix characters) and B26 (rhumb flag) fixes. Reference decoder: `spec/core-profile-v1-reference.js` (`node spec/core-profile-v1-reference.js --selftest`), which loads no app code. Everything in this document is covered by the reference decoder's vectors.
 
 The `?enc=` carrier is already specified, byte for byte, in FROZEN-AES-URL-V1.md; the core profile adopts it unchanged. Obfuscation, grid passphrases, BIP39 words and the other grids are outside the core profile.
 
@@ -17,6 +17,8 @@ A point or path is carried in one query parameter whose name is the grid code `b
 
 Examples: `b64=`, `b64d=`, `b64dr=`. Parameters are only ever added to the grammar, never repurposed; a decoder ignores parameters it does not know.
 
+The core parameter may stand anywhere in the query (v1.5): a decoder reads the first parameter whose name is a core name (`b64`, `hphex` or `hp64` with their flags, §7) and skips the parameters before it (`?basemap=aerial&b64=…`). The app has always read links this way; the reference decoder read only the first parameter until v1.5.
+
 ### 1.1 Link forms (v1.2, 28 November 2026)
 
 The query may follow `?` or `#?`:
@@ -31,6 +33,19 @@ Both mean the same; what follows `#?` is the same query, byte for byte. Browsers
 3. otherwise the whole text, which is then a bare query.
 
 A fragment that does not begin with `?` (such as `#faq-offline`) is not a carrier. Decoders apply this to every parameter, the annotations of §8 included. Vectors: the four `https://geosonify.org/…` links.
+
+### 1.2 Frames (v1.5, 13 December 2026)
+
+A link with no `frame=` is a place on the Earth: latitude and longitude on WGS84. Every link written before sky links existed is one, and stays one; `frame=earth` means the same and is never written. Any other frame puts the same codes on a sphere of the sky:
+
+| `frame=` | Latitude | Longitude |
+|---|---|---|
+| `icrs` | declination | right ascension |
+| `galactic` | galactic latitude b | galactic longitude l |
+| `ecliptic` | ecliptic latitude | ecliptic longitude |
+| `date` | declination, equator of date | right ascension, equinox of date |
+
+Longitudes are carried in [−180°, 180°), so a right ascension over 180° decodes as that value minus 360°. `epoch=` (`J2000`, `J2016.0`, `B1950`, or a bare year, which is Julian, between 1000 and 3000) says when the frame's orientation is taken; `date` needs one. A decoder returns the frame (and the epoch, if given) with the coordinates, and refuses an unknown frame or a malformed epoch rather than read the codes as Earth coordinates. The exact definitions of `ecliptic` and `date` are left to the app for now; ICRS and galactic are the standard IAU frames.
 
 ## 2. The Base64 grid
 
@@ -57,7 +72,7 @@ Encoding is the same descent: at each level take row ⌊(latMax − lat)/(latMax
 
 The value of a `d` parameter is the first vertex's code, then `~`, then a payload in one of the forms below. Every vertex code in one path has the same length L as the first.
 
-If the first payload part begins with `R` followed by a hexadecimal digit, that `R` is a **global rhumb flag**: remove it; every segment is a rhumb line (as with the `r` flag).
+If the first payload part begins with `R` followed by a hexadecimal digit, that `R` is a **global rhumb flag**: remove it; every segment is a rhumb line (as with the `r` flag). Only a capital `R` is the flag (B26, v1.5): a delta beginning with a lower-case `r` and a hexadecimal digit (`rAycUM`) is an ordinary delta, as the app has always read it.
 
 The payload form is decided by the first payload part p (after removing a global `R`), in this order:
 
@@ -153,11 +168,17 @@ Vector 2 decodes to: -43.522505164, 172.581106424; -43.522998691, 172.584990263;
 Vector 3 decodes to: -43.499996066, 172.600010633; -43.400003314, 172.799996138; -43.299999833, 172.600010633; -43.199996352, 172.799996138 — segment modes GRGG
 Vector 4 decodes to: 52.499998212, 13.299990892; 52.519996762, 13.450001478; 52.450001836, 13.499997854; 52.499998212, 13.299990892 — segment modes RRRR
 
-Decoded values are cell centres, given to 9 decimal places. A decoder written from this document alone reproduced all four (to 5 × 10⁻¹⁰°, the rounding of this table) before it was published. The reference decoder carries these and more: a legacy gear path (checked against the app's own `DeltaGear`), two `~~~` groups, every circle form including the older ones and the D7 tie (`~1I` reads as Base64url, 856 m), Base36 and Base64url rectangles, and Base64url and raw graticules, and (v1.3) eight `lin=` vectors: all linear, with `r`, beside a per-delta `R`, a range, through `~~~` groups and holes, and two that must be ignored, and (v1.4) four HEALPix vectors (a three-digit `@020`, and codes at orders 100, 138 and 999 made by the app's exact path) and eight links a decoder must refuse (`REFUSALS`).
+Decoded values are cell centres, given to 9 decimal places. A decoder written from this document alone reproduced all four (to 5 × 10⁻¹⁰°, the rounding of this table) before it was published. The reference decoder carries these and more: a legacy gear path (checked against the app's own `DeltaGear`), two `~~~` groups, every circle form including the older ones and the D7 tie (`~1I` reads as Base64url, 856 m), Base36 and Base64url rectangles, and Base64url and raw graticules, and (v1.3) eight `lin=` vectors: all linear, with `r`, beside a per-delta `R`, a range, through `~~~` groups and holes, and two that must be ignored, and (v1.4) four HEALPix vectors (a three-digit `@020`, and codes at orders 100, 138 and 999 made by the app's exact path) and eight links a decoder must refuse (`REFUSALS`), and (v1.5) a path the app wrote whose first delta begins `rA` (B26), two links whose core parameter is not first, three frames, and three more refusals: no core parameter, an unknown frame and a malformed epoch.
 
 ## 6. Compatibility policy
 
 A link that decodes today decodes to the same vertices forever. New behaviour is a new flag, parameter or payload form that older decoders either ignore or refuse; it never changes the meaning of an existing link. The one exception made so far is B13, which corrected the decoder to match what the encoder had always written; it moves no vertex, only which segment of a mixed path is drawn as a rhumb line. B14 (15 November 2026) made shape suffixes that were refused or misread decode as their encoder meant; the only links whose reading was decided rather than recovered are two-character circles valid in both Base36 and Base64url, which keep the Base64url reading they always had (D7). B23 (12 December 2026) made decoders refuse a HEALPix code containing a character outside its alphabet: the reference decoder had read such a character (an `@k` it did not recognise, say) as extra digits and returned a nearby point at the wrong order, where the app refused it. No encoder has ever written such a code, so refusing it moves no vertex of any link an encoder made; it is what lets §7's `@k` grow.
+
+B26 (13 December 2026) corrected the reference decoder, and the Python port, to the app's own reading of the global rhumb flag. They matched `R` followed by a hexadecimal digit without regard to case, so a variable payload whose first delta begins with a lower-case `r` and a hexadecimal digit, which the app writes (`b64d=hJqH1oPR~rAycUM~…`), lost its `r`: the second vertex moved (by about 70 km in that example) and every segment became a rhumb line. The app always read such links correctly, and no decoder outside this repository has been published, so the correction moves no vertex as the app has drawn it.
+
+One limit of the format, found while writing an encoder: a path that mixes geodesic and rhumb sides is written in the variable form with an `R` before each rhumb delta (§3.1), so a geodesic side whose delta can only begin with `R` (the vertex's whole code begins with `R`), or a rhumb first side whose delta can only begin with a hexadecimal digit (read as the global flag), has no exact form. The Python encoder refuses such a path and says why. The app (since 14 December, B27) writes it with every side geodesic, keeping every vertex exact; before, it wrote such paths as they came and read them back with a vertex moved or every side rhumb.
+
+B27 (14 December 2026) was in the app's encoder, not the format: in a path mixing geodesic and rhumb sides, a geodesic side whose delta began with `R` was written as it was, and read back as a rhumb flag with the delta's first character eaten, moving the vertex (by about 10 km in the example found). The app now lengthens such a delta and checks that the payload reads back with the same codes and side types, as it already did for unmixed paths. Links written before the fix stay as they are: what they say is legitimate in its own reading.
 
 ## 7. HEALPix codes
 

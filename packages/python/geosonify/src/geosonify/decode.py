@@ -1,15 +1,17 @@
 """
-geosonify-decode: decode Geosonify links (core profile v1) in Python.
+geosonify.decode: read Geosonify links (core profile v1.5).
 
 A faithful port of spec/core-profile-v1-reference.js
 (https://github.com/gobeirne/geosonify-app). It reads the core profile only:
 Base64-grid and HEALPix (hphex, hp64) points and paths in every payload form,
-groups, holes, linear segments (lin=), circle/rectangle/graticule suffixes, and
-lbl=/sty= annotations.
+groups, holes, linear segments (lin=), circle/rectangle/graticule suffixes,
+lbl=/sty= annotations, and frame=/epoch= (v1.5).
 Obfuscated, passphrase and encrypted links are outside the core profile and
-raise ValueError. Coordinates are [latitude, longitude] in degrees, WGS84.
+raise ValueError. Coordinates are [latitude, longitude] in degrees: WGS84 on
+the Earth; in a sky frame, that frame's latitude and longitude (ICRS:
+declination, and right ascension folded into [-180, 180)).
 
-    >>> from geosonify_decode import decode_link
+    >>> from geosonify import decode_link
     >>> decode_link('b64=v-dzcFN-')['point']
     [-43.52250516414642, 172.58110642433167]
 """
@@ -18,8 +20,7 @@ import re
 from urllib.parse import unquote
 
 __all__ = ['decode_link', 'query_of', 'decode_code', 'decode_path', 'decode_shape', 'decode_healpix',
-           'healpix_centre', 'parse_annotations', 'parse_linear']
-__version__ = '1.4.0'
+           'healpix_centre', 'parse_annotations', 'parse_linear', 'parse_frame']
 
 A = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_'
 HEX = '0123456789abcdefABCDEF'
@@ -49,7 +50,7 @@ def decode_path(value, r_flag=False, decode_one=None):
     codes = [first]; R = []
     glob = bool(r_flag)
     p = parts[1] if len(parts) > 1 else ''
-    if p and re.match(r'^R[0-9a-f]', p, re.I):
+    if p and re.match(r'^R[0-9A-Fa-f]', p):          # capital R only (B26)
         glob = True; p = p[1:]; parts[1] = p
     legacy = 0
     m = re.match(r'^([0-9A-Fa-f])(.+)$', p or '', re.S)
@@ -385,11 +386,57 @@ def _apply_linear(groups, spec):
     return groups
 
 
+CORE_NAME = re.compile(r'^(?:b64[odrc]*|hphex[odrcj]*|hp64[odrcj]*)$')
+FRAMES = ('earth', 'icrs', 'galactic', 'ecliptic', 'date')
+
+
+def _core_param(q):
+    """Section 1 (v1.5): the first parameter, anywhere in the query, with a core name."""
+    for part in q.split('&'):
+        eq = part.find('=')
+        if eq > 0 and CORE_NAME.match(part[:eq]):
+            return part[:eq], _uri_decode(part[eq + 1:])
+    raise ValueError('not a core parameter')
+
+
+def parse_frame(query):
+    """frame= and epoch= (section 1.2, v1.5). {} for the Earth (no frame, or
+    frame=earth); otherwise {'frame': ...} and, if given, {'epoch': 'J2000'}.
+    An unknown frame or a malformed epoch raises ValueError."""
+    frame = epoch = None
+    for part in query_of(query).split('&'):
+        eq = part.find('=')
+        if eq < 0:
+            continue
+        k, v = part[:eq], _uri_decode(part[eq + 1:]).strip()
+        if k == 'frame' and frame is None:
+            frame = v.lower()
+        if k == 'epoch' and epoch is None:
+            epoch = v
+    if frame is None or frame == 'earth':
+        return {}
+    if frame not in FRAMES:
+        raise ValueError('unknown frame: ' + frame)
+    out = {'frame': frame}
+    if epoch is not None:
+        m = re.fullmatch(r'([JB]?)(\d{4}(?:\.\d+)?)', epoch)   # a bare year is Julian
+        if not m or not (1000 <= float(m.group(2)) <= 3000):
+            raise ValueError('bad epoch: ' + epoch)
+        out['epoch'] = (m.group(1) or 'J') + m.group(2)
+    return out
+
+
 def decode_link(query):
-    """A Geosonify link (or just its query) to a point, groups of paths, or a shape (section 1)."""
+    """A Geosonify link (or just its query) to a point, groups of paths, or a
+    shape (section 1), with 'frame' (and 'epoch') added for a sky link."""
     q = query_of(query)
-    eq = q.find('=')
-    name = q[:eq]; value = _uri_decode(q[eq + 1:].split('&')[0])
+    out = _decode_core(q)
+    out.update(parse_frame(q))
+    return out
+
+
+def _decode_core(q):
+    name, value = _core_param(q)
     hp = re.match(r'^(hphex|hp64)([odrcj]*)$', name)
     if hp:
         if re.search(r'[oj]', hp.group(2)):
@@ -399,8 +446,6 @@ def decode_link(query):
             return {'groups': _apply_linear(_groups_of(value, lambda g: decode_path(g, 'r' in hp.group(2), one)), parse_linear(q))}
         return {'point': one(value)}
     m = re.match(r'^b64([odrc]*)$', name)
-    if not m:
-        raise ValueError('not a core parameter')
     if 'o' in m.group(1):
         raise ValueError('obfuscated: outside the core profile')
     if 'd' in m.group(1):

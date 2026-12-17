@@ -6,7 +6,7 @@ Published 28 November 2026. This folder is the specification of what a Geosonify
 
 | Document | What it specifies | Status | Check |
 |---|---|---|---|
-| [CORE-PROFILE-V1.md](CORE-PROFILE-V1.md) | The core profile, v1.4: Base64-grid and HEALPix points and paths, segment modes (geodesic, rhumb, and linear from `lin=`), `~~~` groups, holes, circle, rectangle and graticule suffixes, `lbl=`/`sty=` annotations, and the two link forms (`?…` and `#?…`) | Stable | `node spec/core-profile-v1-reference.js --selftest` (42 vectors, 8 refusals); `spec/core-profile-v1-vectors.json` |
+| [CORE-PROFILE-V1.md](CORE-PROFILE-V1.md) | The core profile, v1.5: Base64-grid and HEALPix points and paths, segment modes (geodesic, rhumb, and linear from `lin=`), `~~~` groups, holes, circle, rectangle and graticule suffixes, `lbl=`/`sty=` annotations, frames (`frame=`, `epoch=`), and the two link forms (`?…` and `#?…`) | Stable | `node spec/core-profile-v1-reference.js --selftest` (48 vectors, 11 refusals); `spec/core-profile-v1-vectors.json` |
 | [FROZEN-AES-URL-V1.md](FROZEN-AES-URL-V1.md) | The `?enc=` carrier: AES-256 encryption of a whole link | Frozen | `node spec/aes-url-v1-reference.js --selftest` |
 | [FROZEN-FORMAT-SPEC.md](FROZEN-FORMAT-SPEC.md) | The grid passphrase (keyed grid shuffle), v1 | Frozen | `node spec/grid-passphrase-v1-reference.js --selftest` |
 | [FROZEN-GEOCODEC-OBFUSCATION.md](FROZEN-GEOCODEC-OBFUSCATION.md) | GeoCodec obfuscation (the `o` flag on grid codes) | Frozen | `node spec/geocodec-obfuscation-reference.js --selftest` |
@@ -27,7 +27,7 @@ Statuses: **Frozen** means byte for byte final: no change of any kind, ever, bec
 2. **Frozen formats never change.** New behaviour is a new, versioned format beside the old one (healpix-obf-v2 beside the original obfuscation, for example), and the old decode path is kept forever.
 3. **The link grammar only grows.** Parameters, flags and payload forms are added; none is ever repurposed or given a second meaning. A decoder ignores parameters it does not know, and refuses (rather than guesses at) payloads it does not support, such as an obfuscated code in a core-profile decoder.
 4. **Both link forms are permanent.** The query may follow `?` or `#?` (core profile §1.1); a link in either form means the same.
-5. **Corrections are rare, documented and conservative.** A correction is allowed only where the decoder disagreed with what the encoder had always written, and it must recover the encoder's meaning, not choose a new one. There have been two, both recorded in the core profile §6: B13 (which segments of a mixed path are rhumb lines; no vertex moved) and B14 (shape suffixes that were refused or misread). Where a reading had to be decided rather than recovered, the existing reading was kept (decision D7).
+5. **Corrections are rare, documented and conservative.** A correction is allowed only where the decoder disagreed with what the encoder had always written, and it must recover the encoder's meaning, not choose a new one. There have been four, all recorded in the core profile §6: B13 (which segments of a mixed path are rhumb lines; no vertex moved), B14 (shape suffixes that were refused or misread), B23 (stray characters in HEALPix codes) and B26 (a lower-case `r` read as the rhumb flag by the reference decoder, though never by the app). Where a reading had to be decided rather than recovered, the existing reading was kept (decision D7).
 6. **Vectors are the arbiter.** Each document's vectors are generated from its reference implementation and checked in CI; an implementation conforms when it reproduces them exactly. Vectors are only ever added; a published vector is never edited or removed.
 
 ## Versions
@@ -40,12 +40,13 @@ The specification as a whole is versioned (this is v1.0); each document also car
 - 5 December 2026, a new frozen document: FROZEN-GIS-PASS-V1.md (rhealpix-pass-v1 and h3-pass-v1), marked in links by `&pass` on `?rhealpix=` and `?h3=`.
 - 12 December 2026, core profile v1.4 (§7): a HEALPix `@k` suffix may have three digits, and the app writes HEALPix codes to order 999 (it stopped at 73). A decoder refuses a HEALPix code with a character outside its alphabet; the reference decoder had read one as extra digits (correction B23, under rule 5: no encoder ever wrote such a code). Past order 500 a decoder takes the centre of the order-500 ancestor, the same point in double precision. 4 vectors and 8 refusals added.
 - 12 December 2026, a new frozen document: FROZEN-HEALPIX-KEYED-ORDERS-V1.md (healpix-keyed-orders-v1). Passphrase and obfuscated HEALPix codes run to order 999 with their derivations unchanged; the order-73 clamp of FROZEN-HEALPIX-PASS-V1.md §1.0 is lifted. Codes at orders 1–73 are byte-identical. A keyed code longer than order 73, which no encoder ever wrote, is read at its full order (decision D10).
+- 13 December 2026, core profile v1.5: the core parameter may stand anywhere in the query (§1), as the app has always read it; `frame=` and `epoch=` are part of the core profile (§1.2), and a decoder returns the frame of a sky link and refuses an unknown one; only a capital `R` is the global rhumb flag (correction B26, §3, §6). 6 vectors and 3 refusals added.
 - 12 December 2026, a new frozen document: FROZEN-HEALPIX-BIP39-LONG-V1.md. HEALPix BIP39 word codes run from 1 to 182 words (182 words = order 999), with 174 new checksum weights; codes of 1–8 words are unchanged, and a healpix-bip39-v1-only decoder refuses longer ones.
 
 ## Implementations
 
-- `spec/core-profile-v1-reference.js`: the reference decoder for the core profile; `packages/js/geosonify-decode/index.js` is the same file, byte for byte (npm package `geosonify-decode`, version 1.4.0).
-- `packages/python/geosonify-decode`: a dependency-free Python port (PyPI package `geosonify-decode`, version 1.4.0), passing the same vectors.
+- `spec/core-profile-v1-reference.js`: the reference decoder for the core profile; `packages/js/geosonify-decode/index.js` is the same file, byte for byte (npm package `geosonify-decode`, version 1.5.0).
+- `packages/python/geosonify`: a dependency-free Python package (PyPI package `geosonify`, version 1.5.0): a port of the reference decoder, passing the same vectors, with encoders that write what the app writes, GeoJSON and Shapely conversion, and Astropy helpers for sky links.
 - `tests/packages.test.js` fails if the npm copy, any copy of the vectors, or the vectors file itself drifts from the reference; `node tools/make-core-vectors.js` regenerates the vectors file.
 
 ## Running every check
