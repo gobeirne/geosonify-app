@@ -779,7 +779,7 @@ sty=s&lt;i&gt;[-j]:&lt;colour&gt;[,w&lt;n&gt;][,dash]   sides i to j</pre>
 <h4>Further pipeline controls</h4>
 <p>Four more optional parameters shape the encoding rather than the flow:</p>
 <ul>
-  <li><strong><code>epsilon</code></strong> - the simplification tolerance. A larger value drops more points for a coarser, shorter code; <code>epsilon=0</code> keeps every point. Omit it and Geosonify picks a sensible default scaled to the size of the region.</li>
+  <li><strong><code>epsilon</code></strong> - the simplification tolerance, in degrees of latitude (<code>0.0001</code> is about 11 m; the importer's own slider shows metres). A larger value drops more points for a coarser, shorter code; <code>epsilon=0</code> keeps every point. Omit it and Geosonify picks a sensible default scaled to the size of the region.</li>
   <li><strong><code>pass</code></strong> - a grid passphrase, applying passphrase mode to the encoded shape.</li>
   <li><strong><code>obf=1</code></strong> - turns on obfuscation.</li>
   <li><strong><code>enc_pass</code></strong> - asks for hard encryption: Geosonify prompts for the passphrase, and the output becomes an encrypted <code>?enc=</code> URL instead of a plain code. A passphrase written into the link (<code>enc_pass=…</code>) is ignored, so the encryption passphrase never travels in a link.</li>
@@ -802,7 +802,7 @@ sty=s&lt;i&gt;[-j]:&lt;colour&gt;[,w&lt;n&gt;][,dash]   sides i to j</pre>
   <tr><td><code>auto</code></td><td>0 / 1 / 2</td><td>Manual preview / run now / brief preview then run</td></tr>
   <tr><td><code>grid</code></td><td>a, e, n, m, c, bip, …</td><td>Encoding vocabulary</td></tr>
   <tr><td><code>result</code></td><td>r / s / c</td><td>Redirect / stay / copy URL</td></tr>
-  <tr><td><code>epsilon</code></td><td>number (0 = all points)</td><td>Simplification tolerance</td></tr>
+  <tr><td><code>epsilon</code></td><td>degrees (0 = all points)</td><td>Simplification tolerance (0.0001 ≈ 11 m)</td></tr>
   <tr><td><code>pass</code></td><td>passphrase</td><td>Passphrase mode</td></tr>
   <tr><td><code>obf</code></td><td>1</td><td>Obfuscation</td></tr>
   <tr><td><code>enc_pass</code></td><td>no value</td><td>Hard AES encryption (<code>?enc=</code> output); asks for the passphrase</td></tr>

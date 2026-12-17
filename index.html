@@ -746,10 +746,16 @@ window.GeosonifyGeoHack = (function () {
               </div>
             </div>
             
-            <div style="display:flex; align-items:center; gap:12px; margin-bottom:12px;">
-              <label style="white-space:nowrap;">Epsilon:</label>
-              <input type="range" id="epsilonSlider" min="0.00001" max="0.01" step="0.00001" value="0.0001" style="flex:1;" />
-              <input type="number" id="epsilonValue" value="0.0001" step="0.00001" min="0.00001" max="0.01" style="width:90px;" />
+            <!-- Simplification tolerance, in metres (js/lib/track-simplify.js).
+                 The slider is logarithmic over a range set for each shape;
+                 its leftmost position keeps every point. Auto restores the
+                 suggested value. -->
+            <div style="display:flex; align-items:center; gap:8px; margin-bottom:12px;">
+              <label for="epsilonSlider" style="white-space:nowrap;" title="The most any original point may lie from the simplified path">Tolerance:</label>
+              <input type="range" id="epsilonSlider" min="0" max="1000" step="1" value="548" style="flex:1; min-width:0;" aria-label="Simplification tolerance" />
+              <input type="number" id="epsilonValue" value="3" step="any" min="0" inputmode="decimal" style="width:64px;" aria-label="Tolerance in metres" />
+              <span style="font-size:13px; color:#888;">m</span>
+              <button type="button" class="btn btn-secondary" id="epsilonAuto" style="flex:0 0 auto; font-size:12px; padding:4px 10px;" title="Use the suggested tolerance">Auto</button>
             </div>
             <div class="info-box" id="gpxSimplifiedInfo">
               <span id="gpxSimplifiedCount"></span>
@@ -1455,6 +1461,7 @@ window.GeosonifyGeoHack = (function () {
 <script src="js/lib/decimal.min.js?v=20260622"></script>
 <script src="js/lib/geosonify-precision.js?v=20261212"></script>
 <script src="js/lib/import-accuracy.js?v=20260613"></script>
+<script src="js/lib/track-simplify.js?v=20261218"></script>
 <script src="js/lib/geosonify-chessboard-lib_v1_0.js?v=20260623"></script>
 <!-- Maps hand-off: pin links and the &nav directions sheet. Before card-renderer and the entry panels, which use it. -->
 <script src="js/ui/geosonify-nav.js?v=20261031a"></script>
@@ -1465,7 +1472,7 @@ window.GeosonifyGeoHack = (function () {
 <script src="js/lib/geosonify-bip39-entry.js?v=20261115a"></script>
 <script src="js/lib/geosonify-hpwords-entry.js?v=20261212"></script>
 <!-- The FAQ and Examples text (70 KB) loads when its tab first opens (WP1.3). -->
-<script>window.GEOSONIFY_FAQ_SRC = 'js/lib/faq-data.js?v=20261212';</script>
+<script>window.GEOSONIFY_FAQ_SRC = 'js/lib/faq-data.js?v=20261218';</script>
 <script src="js/ui/faq-ui.js?v=20261206"></script>
 <script src="js/ui/tour.js?v=20261212a"></script>
   <script>
@@ -11316,40 +11323,50 @@ function encodeRaw(sol) {
     let gpxOriginalCoords = [];
     let gpxSimplifiedCoords = [];
 
-    // Ramer-Douglas-Peucker simplification algorithm
-    function perpendicularDistance(point, lineStart, lineEnd) {
-      const dx = lineEnd.lon - lineStart.lon;
-      const dy = lineEnd.lat - lineStart.lat;
-      const norm = Math.sqrt(dx * dx + dy * dy);
-      if (norm === 0) return Math.sqrt(
-        Math.pow(point.lon - lineStart.lon, 2) + 
-        Math.pow(point.lat - lineStart.lat, 2)
-      );
-      return Math.abs(dy * point.lon - dx * point.lat + lineEnd.lon * lineStart.lat - lineEnd.lat * lineStart.lon) / norm;
+    // ── Simplification tolerance (metres) ─────────────────────
+    // Douglas-Peucker in metres lives in js/lib/track-simplify.js. The slider
+    // is logarithmic over a range set per shape (TrackSimplify.range), its
+    // position 0 keeps every point, and the number box holds metres. A new
+    // shape gets the suggested tolerance (TrackSimplify.suggest); Auto puts
+    // it back. The ?epsilon= pipeline parameter stays in degrees (a public
+    // contract) and is converted with TrackSimplify.degreesToMetres.
+    let _tolRange = { lo: 0.1, hi: 50 };
+    let _tolAuto = 3;
+    let _gpxMaxDevM = 0;
+
+    function _currentTolM() {
+      const v = parseFloat(document.getElementById('epsilonValue').value);
+      return (isFinite(v) && v >= 0) ? v : _tolAuto;
     }
 
-    function rdpSimplify(points, epsilon) {
-      if (points.length < 3) return points;
-      
-      let maxDist = 0;
-      let index = 0;
-      const end = points.length - 1;
-      
-      for (let i = 1; i < end; i++) {
-        const dist = perpendicularDistance(points[i], points[0], points[end]);
-        if (dist > maxDist) {
-          maxDist = dist;
-          index = i;
-        }
-      }
-      
-      if (maxDist > epsilon) {
-        const left = rdpSimplify(points.slice(0, index + 1), epsilon);
-        const right = rdpSimplify(points.slice(index), epsilon);
-        return left.slice(0, -1).concat(right);
-      } else {
-        return [points[0], points[end]];
-      }
+    // Set the tolerance (metres) in both controls without triggering events.
+    function _setTolM(m) {
+      if (typeof TrackSimplify === 'undefined') return;
+      document.getElementById('epsilonValue').value = TrackSimplify.format(m);
+      document.getElementById('epsilonSlider').value = TrackSimplify.tolToPos(m, _tolRange);
+      _markTolAuto();
+    }
+
+    function _markTolAuto() {
+      const btn = document.getElementById('epsilonAuto');
+      if (!btn || typeof TrackSimplify === 'undefined') return;
+      const isAuto = TrackSimplify.format(_currentTolM()) === TrackSimplify.format(_tolAuto);
+      btn.disabled = isAuto;
+      btn.title = 'Use the suggested tolerance (' + (_tolAuto > 0 ? TrackSimplify.format(_tolAuto) + ' m' : 'every point') + ')';
+    }
+
+    // A new shape: set the slider's range for it and the suggested tolerance.
+    // opts.gps marks a recorded GPS track.
+    function _configureTolerance(points, opts) {
+      if (typeof TrackSimplify === 'undefined') return;
+      _tolRange = TrackSimplify.range(points);
+      _tolAuto = TrackSimplify.suggest(points, opts);
+      _setTolM(_tolAuto);
+    }
+
+    function _simplifyTol(points, tolM) {
+      if (typeof TrackSimplify === 'undefined') return points.slice();
+      return TrackSimplify.simplify(points, tolM).points;
     }
 
     function initGpxPreviewMap() {
@@ -11401,16 +11418,36 @@ function encodeRaw(sol) {
       return coords;
     }
 
-    function updateGpxPreview(fitBounds = false) {
+    // opts.toleranceOnly: only the tolerance changed, so skip the round-trip
+    // accuracy readout (it measures the original points, which have not).
+    function updateGpxPreview(fitBounds = false, opts) {
       if (!gpxPreviewMap || gpxOriginalCoords.length === 0) return;
-      
-      const _epsRaw = parseFloat(document.getElementById('epsilonValue').value);
-      const epsilon = isNaN(_epsRaw) ? 0.0001 : _epsRaw;
-      gpxSimplifiedCoords = rdpSimplify(gpxOriginalCoords, epsilon);
-      
-      // Update info
-      document.getElementById('gpxSimplifiedCount').textContent = 
-        `Simplified: ${gpxSimplifiedCoords.length} points (from ${gpxOriginalCoords.length})`;
+      if (fitBounds !== true) fitBounds = false;   // a checkbox's change event is not a request to refit
+
+      const tolM = _currentTolM();
+      if (typeof TrackSimplify !== 'undefined') {
+        const r = TrackSimplify.simplify(gpxOriginalCoords, tolM);
+        gpxSimplifiedCoords = r.points;
+        _gpxMaxDevM = r.maxDevM;
+      } else {
+        gpxSimplifiedCoords = gpxOriginalCoords.slice();
+        _gpxMaxDevM = 0;
+      }
+      _markTolAuto();
+
+      // Update info: points kept, how far the simplified path strays from the
+      // original, and (for a single path) the length of the link it makes.
+      let info = `Simplified: ${gpxSimplifiedCoords.length} points (from ${gpxOriginalCoords.length})`;
+      if (gpxSimplifiedCoords.length < gpxOriginalCoords.length && typeof ImportAccuracy !== 'undefined') {
+        info += ` · within ${ImportAccuracy.fmtError(_gpxMaxDevM)}`;
+      }
+      if (!_pendingImportGroups && gpxSimplifiedCoords.length <= 3000) {
+        try {
+          const len = _pathEncodedLength(gpxSimplifiedCoords.map(c => [c.lat, c.lon]));
+          if (len) info += ` · link ≈ ${len.toLocaleString()} characters`;
+        } catch (e) {}
+      }
+      document.getElementById('gpxSimplifiedCount').textContent = info;
       
       // Clear existing layers
       if (gpxOriginalLayer) gpxPreviewMap.removeLayer(gpxOriginalLayer);
@@ -11445,7 +11482,7 @@ function encodeRaw(sol) {
         }
       }
 
-      updateImportAccuracy();
+      if (!(opts && opts.toleranceOnly)) updateImportAccuracy();
     }
 
     // ── Import accuracy readout ──────────────────────────────
@@ -12098,10 +12135,9 @@ function encodeRaw(sol) {
       document.getElementById('gpxPlayRealtime').title = 'No time data — use Compressed playback';
       document.getElementById('gpxCompressDuration').value = 30;
       
-      // Auto-suggest epsilon based on bounding box
-      const suggestedEps = ShapeImport.suggestEpsilon(coords);
-      document.getElementById('epsilonSlider').value = suggestedEps;
-      document.getElementById('epsilonValue').value = suggestedEps;
+      // Suggested tolerance and slider range for this shape, in metres (the
+      // same points the old degree-based suggestion was taken from).
+      _configureTolerance(gpxOriginalCoords);
       
       // Hide loading indicator
       document.getElementById('shapeImportLoading').style.display = 'none';
@@ -12869,8 +12905,12 @@ function encodeRaw(sol) {
           // epsilon=0 means use all points
           document.getElementById('importAllBtn').click();
         } else {
-          document.getElementById('epsilonSlider').value = p.epsilon;
-          document.getElementById('epsilonValue').value = p.epsilon;
+          // ?epsilon= is in degrees (public contract); the importer works in metres.
+          const tolM = (typeof TrackSimplify !== 'undefined') ? TrackSimplify.degreesToMetres(p.epsilon) : p.epsilon;
+          document.getElementById('epsilonValue').value = tolM;
+          if (typeof TrackSimplify !== 'undefined') {
+            document.getElementById('epsilonSlider').value = TrackSimplify.tolToPos(tolM, _tolRange);
+          }
           updateGpxPreview(false);
           document.getElementById('importGpxBtn').click();
         }
@@ -13094,7 +13134,10 @@ function encodeRaw(sol) {
         document.getElementById('gpxPlayRealtime').disabled = true;
         document.getElementById('gpxPlayRealtime').title = 'GPX has no time data';
       }
-      
+
+      // A recorded GPS track: suggested tolerance with the GPS floor.
+      _configureTolerance(gpxOriginalCoords, { gps: true });
+
       setTimeout(() => {
         initGpxPreviewMap();
         setTimeout(() => {
@@ -13205,14 +13248,36 @@ function encodeRaw(sol) {
       }
     });
 
+    // Tolerance controls. Slider moves are coalesced to one redraw per frame;
+    // none of them refits the map or reruns the accuracy readout.
+    let _tolFrame = 0;
+    function _tolChanged() {
+      if (_tolFrame) return;
+      _tolFrame = requestAnimationFrame(() => {
+        _tolFrame = 0;
+        updateGpxPreview(false, { toleranceOnly: true });
+      });
+    }
+
     document.getElementById('epsilonSlider').addEventListener('input', function() {
-      document.getElementById('epsilonValue').value = this.value;
-      updateGpxPreview(false); // don't reset zoom
+      if (typeof TrackSimplify === 'undefined') return;
+      const m = TrackSimplify.posToTol(parseInt(this.value, 10), _tolRange);
+      document.getElementById('epsilonValue').value = TrackSimplify.format(m);
+      _tolChanged();
     });
 
     document.getElementById('epsilonValue').addEventListener('change', function() {
-      document.getElementById('epsilonSlider').value = this.value;
-      updateGpxPreview(false); // don't reset zoom
+      let m = parseFloat(this.value);
+      if (!isFinite(m) || m < 0) { m = _tolAuto; this.value = (typeof TrackSimplify !== 'undefined') ? TrackSimplify.format(m) : m; }
+      if (typeof TrackSimplify !== 'undefined') {
+        document.getElementById('epsilonSlider').value = TrackSimplify.tolToPos(m, _tolRange);
+      }
+      _tolChanged();
+    });
+
+    document.getElementById('epsilonAuto').addEventListener('click', function() {
+      _setTolM(_tolAuto);
+      _tolChanged();
     });
 
     document.getElementById('showOriginalPath').addEventListener('change', updateGpxPreview);
@@ -13226,10 +13291,9 @@ function encodeRaw(sol) {
       
       // For multi-polygon, apply simplification per group
       if (_pendingImportGroups && _pendingImportGroups.length > 1) {
-        const _epsRaw = parseFloat(document.getElementById('epsilonValue').value);
-      const epsilon = isNaN(_epsRaw) ? 0.0001 : _epsRaw;
+        const tolM = _currentTolM();
         const coordGroups = _pendingImportGroups.map(g => {
-          const simplified = rdpSimplify(g, epsilon);
+          const simplified = _simplifyTol(g, tolM);
           return simplified.map(c => [c.lat, c.lon]);
         });
         coordGroups._roles = _pendingImportGroups.map(g => g._hole ? 'hole' : 'outer');   // WP2.1: holes survive import
