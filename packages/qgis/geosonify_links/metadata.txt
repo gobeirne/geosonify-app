@@ -1,15 +1,19 @@
 [general]
 name=Geosonify Links
-qgisMinimumVersion=3.22
-description=Open Geosonify links as layers, and turn features into Geosonify links.
-about=A Geosonify link (https://geosonify.org) carries a place, a path or a whole shape, with holes, labels and colours, in the URL itself: no server, account or file. This plugin opens such a link as layers (geodesic and rhumb sides drawn as they really run), and copies a link for the selected features of any layer, in any coordinate system, or for a point you click. Works offline; nothing is sent anywhere. Uses the geosonify Python package (bundled), which implements the Geosonify core profile v1.5.
-version=0.1.0
+qgisMinimumVersion=3.28
+description=Share places, paths and areas as links, with their labels, colours, pictures and map imagery, and open such links as layers.
+about=A Geosonify link (https://geosonify.org) carries a place, a path or a whole shape in the address itself, with holes, labels, colours, a picture lined up on the map and the map imagery to show it on: no server, account or file. Anyone can open one on a phone, with nothing installed. This plugin opens such links in QGIS as layers (sides drawn as geodesics or rhumb lines where the link says so, labels, coloured sides, the picture as a georeferenced raster, the imagery as an XYZ layer), and makes links from features in any coordinate system, carrying your labels, layer colours, a placed picture and your XYZ base map. Links can be private as in the app: encrypted with a passphrase, made with a grid passphrase, or obfuscated. Also: drag a link from the browser onto QGIS; Processing algorithms to turn a column of links into features and features into links; and expression functions geosonify_link(), geosonify_geometry() and geosonify_display(). Links are read and made on your computer; the only things fetched are a link's picture and its map imagery, from their own servers. Uses the geosonify Python package (bundled), which implements the Geosonify core profile v1.5.
+version=0.3.0
+changelog=0.3.0 (20 Dec 2026): private links, read and written as the app does: encrypted (?enc=, AES-256-GCM), made with a grid passphrase (&pass asks the recipient), and obfuscated; the passphrase is entered when opening, kept until QGIS closes when making, never saved and never in a link. Links over 8,000 characters go in #? form, and links over 2,000 bring a warning.
+    0.2.0 (20 Dec 2026): labels and colours both ways (the app's GeoJSON field names; QGIS symbol colours, widths and dashes); layers keep the link's own vertices and draw their sides through geosonify_display(); pictures (pic=, picfit=, picop=) open as georeferenced rasters and any georeferenced raster with a web address makes a picture link; map imagery (basemap=) both ways as XYZ layers, never a keyed address; selections across layers; circles, rectangles and graticules stay themselves; the app's GeoJSON export reads back to its own link; drag and drop; Processing algorithms; expression functions; options (precision, sides, display and private links); one group per opened link; its own icons.
+    0.1.0 (14 Dec 2026): open a link as layers, copy a link for a selection, click for a point link.
 author=Greg A. O'Beirne
 email=gregory.obeirne@canterbury.ac.nz
 homepage=https://geosonify.org
 tracker=https://github.com/gobeirne/geosonify-app/issues
 repository=https://github.com/gobeirne/geosonify-app
-tags=url,link,share,geojson,healpix,geocoding
+tags=url,link,share,encryption,privacy,geojson,kml,georeferencing,xyz,processing,healpix,geocoding
 category=Vector
 experimental=True
+hasProcessingProvider=yes
 icon=icon.svg

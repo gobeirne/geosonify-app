@@ -63,6 +63,24 @@ encode_sky(SkyCoord(10.6847 * u.deg, 41.2690 * u.deg), order=24, labels={0: 'M31
 to_skycoord('https://geosonify.org/?hphexd=01DA08C76E9C~...&frame=icrs')   # SkyCoord, every vertex
 ```
 
+## Private links (outside the core profile)
+
+`geosonify.private` reads and writes the app's three private forms for Base64 links, each a frozen format in the repository's `spec/`:
+
+- **Grid passphrase:** the grid is shuffled by the passphrase at every level, so the code is still a real place, but the right place only with the passphrase. `&pass` asks the recipient for it, and the passphrase never travels. A wrong passphrase gives a wrong place, which cannot be detected.
+- **Obfuscation** (`b64o=`, `b64od=`): a public jumble, so neighbouring places don't look alike. It needs no key.
+- **Encryption** (`?enc=`): PBKDF2-HMAC-SHA256 and AES-256-GCM over the whole query (labels, colours and imagery included). This one gives real confidentiality. It uses the `cryptography` package if it is installed, and plain Python otherwise.
+
+```python
+from geosonify import private
+q = private.encode_groups([{'pts': [(-43.52, 172.58), (-43.53, 172.60)], 'modes': ['G'], 'hole': False}],
+                          passphrase='correct horse battery staple')          # 'b64d=…&pass'
+private.decode_link(q, passphrase='correct horse battery staple')['groups']
+blob = private.encrypt_query('b64=v-dzcFN-&lbl=0:Here', 'a long passphrase')  # the enc= value
+private.decode_link('enc=' + blob, passphrase='a long passphrase')['point']
+private.selftest()                                                           # the frozen vectors
+```
+
 ## Command line
 
 ```

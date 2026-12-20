@@ -5496,6 +5496,17 @@ var randominitiallocation = randominitiallocations[Math.floor((randominitialloca
               if (!cardState.visible.includes(config.grid)) {
                 cardState.visible.push(config.grid);
               }
+              // B29: the card renderer keeps its own obfuscation switch, and the
+              // next compact-output refresh copies it back over the one set just
+              // above. Left off, an obfuscated path's first code was read without
+              // undoing the obfuscation, so every b64od= link the app wrote opened
+              // somewhere else. Point links read correctly (decodeCardCode is told
+              // explicitly) but then re-encoded plain. Legacy 'v1' HEALPix codes
+              // keep their own handling.
+              if (config.obf === true && typeof CardRenderer !== 'undefined' && CardRenderer.setObfuscated &&
+                  !CardRenderer.isObfuscated()) {
+                CardRenderer.setObfuscated(true);
+              }
               // Infer iterations from code length to preserve precision
               const urlGridDef = CARD_GRIDS[config.grid];
               if (urlGridDef && urlGridDef.healpix) {
