@@ -1031,7 +1031,8 @@
     if (skyIsOpen() || skyModeOn()) {
       want = 'sky';
     } else {
-      const a = global.__GEOSONIFY_BASEMAP_ACTIVE;
+      // D12: while a link's imagery couldn't load, the chips show what is drawn.
+      const a = global.__GEOSONIFY_BASEMAP_NOT_SHOWN ? _shownInstead : global.__GEOSONIFY_BASEMAP_ACTIVE;
       const k = _kindOf(a);
       want = _isAerialFamily(a) ? 'aerial' : (_isTopoFamily(a) ? 'topo' : (_isStdFamily(a) ? 'osm' : k));
       const nowAny = a || 'osm';
@@ -2010,8 +2011,10 @@
   // page: every share link and the address bar carry it as ?basemap= (built in
   // index.html from __GEOSONIFY_BASEMAP_ACTIVE), so they are rebuilt on each
   // change. (Sky is never recorded here: it is a frame, carried as ?frame=.)
+  let _shownInstead = null;      // D12: the imagery drawn while a link's couldn't load
   function _writeBasemapParam(source) {
     const v = source || null;
+    global.__GEOSONIFY_BASEMAP_NOT_SHOWN = null;     // D12: a choice made here replaces the link's
     const changed = global.__GEOSONIFY_BASEMAP_ACTIVE !== v;
     global.__GEOSONIFY_BASEMAP_ACTIVE = v;
     if (changed) {
@@ -2085,8 +2088,30 @@
     if (!source) return null;
     if (typeof MapManager === 'undefined' || !MapManager.setBasemap) return null;
     const kind = _kindOf(source);
+    /*
+      D12 (20 Dec 2026, B25): imagery a link asked for that doesn't load here
+      (a server down, a blocked network) stays the link's choice. The map
+      falls back to show something, but the address bar and every link made
+      from this page keep basemap= (and the address keeps zoom=), so a
+      temporary failure is never passed on to the next person. The page says
+      so. Choosing imagery by hand replaces it as usual (_writeBasemapParam).
+    */
+    const keepForLinks = (msg, fallback) => {
+      global.__GEOSONIFY_BASEMAP_ACTIVE = source;      // links still carry it; no address rewrite
+      global.__GEOSONIFY_BASEMAP_NOT_SHOWN = source;
+      _shownInstead = fallback && fallback !== 'osm' ? fallback : null;   // what the chips show
+      _resyncChips();
+      const what = _hostOf(source) ? 'The map imagery in this link (from ' + _hostOf(source) + ')' : 'The map imagery in this link';
+      try {
+        if (typeof global.showToast === 'function') {
+          const instead = fallback === 'aerial' ? ', so this is Aerial' : fallback ? ', so this is the standard map' : '';
+          global.showToast(what + ' didn\u2019t load here' + instead + (!fallback && msg ? ' (' + String(msg).replace(/[.\s]+$/, '') + ')' : '') +
+            '. Links made here still carry it, for anyone it loads for.', 'error');
+        }
+      } catch (e) {}
+    };
     const res = MapManager.setBasemap(source, {
-      onError: () => { _writeBasemapParam(null); }
+      onError: (msg, fallback) => { keepForLinks(msg, fallback); }
     });
     const shown = (r) => {
       if (kind === 'custom') {
@@ -2110,6 +2135,7 @@
       if (!r || r.stale) return;
       if (!r.ok) {
         try { console.warn('[geosonify] basemap from link not shown: ' + r.error); } catch (e) {}
+        keepForLinks(r.error);                          // D12: a load that failed, not a refusal
         return;
       }
       shown(r);
