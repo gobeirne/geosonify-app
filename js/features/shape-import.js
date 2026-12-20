@@ -164,6 +164,7 @@ const ShapeImport = (function () {
       // Pick the feature with the richest geometry
       let best = [];
       for (const feature of (geojson.features || [])) {
+        if (isAnnotationFeature(feature)) continue;
         const pts = extractLargestRing(feature.geometry);
         if (pts.length > best.length) best = pts;
       }
@@ -175,6 +176,43 @@ const ShapeImport = (function () {
       geometry = geojson;
     }
     return extractLargestRing(geometry);
+  }
+
+  // ── Geosonify's own labels and colours ──
+  /*
+    A Geosonify GeoJSON export puts the shape in features[0] and its labels
+    and colours (lbl= / sty=) after it, as Point features carrying
+    geosonify_index and line features carrying geosonify_sides
+    (js/features/annotation-export.js). Those are not more shape: they are
+    read back as annotations and matched to the shape's vertices by position.
+  */
+  function isAnnotationFeature(f) {
+    const p = f && f.properties;
+    return !!(p && (p.geosonify_index !== undefined || p.geosonify_sides !== undefined));
+  }
+  function readAnnotationFeature(f) {
+    const p = f.properties || {}, g = f.geometry;
+    if (!g) return null;
+    const style = (colour) => {
+      if (typeof colour !== 'string' || !/^#?[0-9a-fA-F]{6}$/.test(colour)) return null;
+      const w = Number(p['stroke-width'] !== undefined ? p['stroke-width'] : p.geosonify_width);
+      return { color: colour.replace('#', '').toLowerCase(),
+               width: (isFinite(w) && w > 0) ? w : null, dash: p.dash === true };
+    };
+    if (p.geosonify_index !== undefined && g.type === 'Point') {
+      return { kind: 'point', lat: g.coordinates[1], lon: g.coordinates[0],
+               label: typeof p.name === 'string' ? p.name : null, style: style(p['marker-color']) };
+    }
+    if (p.geosonify_sides !== undefined) {
+      const lines = g.type === 'LineString' ? [g.coordinates]
+                  : g.type === 'MultiLineString' ? g.coordinates : [];
+      const st = style(p.stroke);
+      if (!st || !lines.length) return null;
+      const first = lines[0][0], lastLine = lines[lines.length - 1], last = lastLine[lastLine.length - 1];
+      if (!first || !last) return null;
+      return { kind: 'sides', from: { lat: first[1], lon: first[0] }, to: { lat: last[1], lon: last[0] }, style: st };
+    }
+    return null;
   }
 
   // ── Multi-group extraction (preserves all rings / polygons) ──
@@ -249,9 +287,15 @@ const ShapeImport = (function () {
 
     let name = 'GeoJSON';
     const groups = [];
+    const annotations = [];
 
     if (geojson.type === 'FeatureCollection') {
       for (const feature of (geojson.features || [])) {
+        if (isAnnotationFeature(feature)) {
+          const a = readAnnotationFeature(feature);
+          if (a) annotations.push(a);
+          continue;
+        }
         if (!name || name === 'GeoJSON') {
           if (feature.properties && feature.properties.name) {
             name = feature.properties.name;
@@ -273,7 +317,7 @@ const ShapeImport = (function () {
       groups.push(...extractAllRings(geojson));
     }
 
-    return { groups, name };
+    return { groups, name, annotations };
   }
 
   // ── KML Parser ────────────────────────────────────────────
@@ -887,7 +931,7 @@ const ShapeImport = (function () {
     if (pts.length === 0) throw new Error('No usable geometry found in GeoJSON');
 
     // Extract all groups for multi-polygon support
-    const { groups, name: gjName } = extractAllFromGeoJSON(geojson);
+    const { groups, name: gjName, annotations } = extractAllFromGeoJSON(geojson);
 
     // Try to get a name from properties
     let name = gjName || url.split('/').pop().split('?')[0] || 'GeoJSON';
@@ -899,7 +943,7 @@ const ShapeImport = (function () {
     }
 
     setSource({ source: url });
-    return { coords: pts, name, groups };
+    return { coords: pts, name, groups, annotations };
   }
 
   /**
@@ -910,13 +954,13 @@ const ShapeImport = (function () {
     const pts = extractFromGeoJSON(geojson);
     if (pts.length === 0) throw new Error('No usable geometry found in GeoJSON');
 
-    const { groups, name: gjName } = extractAllFromGeoJSON(geojson);
+    const { groups, name: gjName, annotations } = extractAllFromGeoJSON(geojson);
 
     let name = gjName || 'GeoJSON';
     if (geojson.type === 'Feature' && geojson.properties && geojson.properties.name) {
       name = geojson.properties.name;
     }
-    return { coords: pts, name, groups };
+    return { coords: pts, name, groups, annotations };
   }
 
   /**
@@ -968,6 +1012,7 @@ const ShapeImport = (function () {
     extractFromGeoJSON: extractFromGeoJSON,
     extractAllFromGeoJSON: extractAllFromGeoJSON,
     extractAllRings: extractAllRings,
+    isAnnotationFeature: isAnnotationFeature,
     parseKML: parseKML,
 
     // API fetchers (all return Promise<{coords, name, groups?}> except fetchGPX)

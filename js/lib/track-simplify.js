@@ -1,5 +1,5 @@
 /*
-  track-simplify.js  v1.0  — simplifying an imported path, in metres
+  track-simplify.js  v1.1  — simplifying an imported path, in metres
 
   Used by the Shape Import panel (GPX, GeoJSON, KML, OSM, Wikidata, place
   names). Replaces the old inline rdpSimplify(), which had three faults:
@@ -51,7 +51,7 @@
 (function (global) {
   'use strict';
 
-  var VERSION = 'v1.0';
+  var VERSION = 'v1.1';
   var R = 6371008.8;                       // mean Earth radius, m
   var M_PER_DEG = R * Math.PI / 180;       // 111 195 m per degree of latitude
   var SLIDER_STEPS = 1000;
@@ -73,8 +73,10 @@
     the kept points (the same objects passed in), their indices, and the
     largest distance of any dropped point from the simplified path.
     tolM <= 0 (or not a number) keeps every point.
+    keep (optional): indices that must survive, such as labelled points; the
+    path is simplified between them.
   */
-  function simplify(points, tolM) {
+  function simplify(points, tolM, keep) {
     var n = points ? points.length : 0;
     if (n < 3 || !(tolM > 0)) {
       var all = [];
@@ -84,10 +86,15 @@
     var la = new Float64Array(n), lo = new Float64Array(n);
     for (var i = 0; i < n; i++) { la[i] = lat(points[i]); lo[i] = lon(points[i]); }
 
-    var keep = new Uint8Array(n);
-    keep[0] = 1; keep[n - 1] = 1;
+    var kept = new Uint8Array(n);
+    kept[0] = 1; kept[n - 1] = 1;
+    if (keep) for (var q2 = 0; q2 < keep.length; q2++) {
+      var kk = keep[q2];
+      if (kk > 0 && kk < n - 1 && kk === Math.floor(kk)) kept[kk] = 1;
+    }
     var maxDev = 0;
-    var stack = [0, n - 1];
+    var stack = [];
+    for (var s0 = 0, s1 = 1; s1 < n; s1++) if (kept[s1]) { stack.push(s0, s1); s0 = s1; }
     while (stack.length) {
       var b = stack.pop(), a = stack.pop();
       if (b - a < 2) continue;
@@ -112,14 +119,14 @@
       }
       var dev = Math.sqrt(worst);
       if (dev > tolM) {
-        keep[at] = 1;
+        kept[at] = 1;
         stack.push(a, at, at, b);
       } else if (dev > maxDev) {
         maxDev = dev;
       }
     }
     var out = [], idx = [];
-    for (var k = 0; k < n; k++) if (keep[k]) { out.push(points[k]); idx.push(k); }
+    for (var k = 0; k < n; k++) if (kept[k]) { out.push(points[k]); idx.push(k); }
     return { points: out, indices: idx, maxDevM: maxDev };
   }
 

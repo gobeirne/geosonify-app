@@ -1,5 +1,5 @@
 /*
-  geosonify-picture.js v1.4 — a picture lined up on the Earth map, carried in the link
+  geosonify-picture.js v1.6 — a picture lined up on the Earth map, carried in the link
 
   WP3.10 (6 Dec 2026). Any picture on the web (an old plan, a scanned map, a
   drone photo) drawn on the map where it belongs, rotated and stretched, with
@@ -17,6 +17,8 @@
                                    same as a world file.
 
     picop=<0-100>                  optional: how opaque the picture opens (v1.2)
+    picswipe=v50 | h40             optional: a ⇆ divider, the picture on the left
+                                   (or above) of it, at that percentage (v1.6)
 
   Lining a picture up (v1.2, reworked in v1.3 after Greg's first try):
   add(address) puts a picture in the middle of the view at half opacity and
@@ -35,6 +37,15 @@
   A KML GroundOverlay (LatLonBox with rotation, or gx:LatLonQuad) reads in and
   writes out, so pictures aligned for Google Earth, or by Wikimedia's overlay
   tools, carry over.
+
+  A world file reads in and writes out too (v1.5, js/lib/geosonify-worldfile.js),
+  for GIS: the bar's ⤓ menu offers KML or a world file in degrees, with a GDAL
+  .aux.xml naming the coordinate system. A world file is tied to the pixel size
+  of the picture it was made for, so originalSize() asks Wikimedia Commons for
+  the original's size (the map shows a copy at most 2560 pixels wide). The
+  app's KML export puts the picture's GroundOverlay beside the shape.
+
+  ⇆ on the bar (v1.6) compares the picture with the map under a divider.
 
   KML's rotation is counter-clockwise about the box's centre. It is applied
   here in a local plane in metres (longitude scaled by cos latitude), the usual
@@ -60,13 +71,15 @@
     fromUrlParams(params)     read pic=/picfit= (URLSearchParams); true if set
     parseGroundOverlay(text)  { href, pic, name, description, corners } or null
     toKml()                   GroundOverlay KML of the shown picture
+    originalSize(pic)         Promise of [width, height] of the picture's own file
+    downloadWorldFile()       save a world file and .aux.xml for the shown picture
     b64Encode / b64Decode     the core profile's Base64 grid
     boxToCorners / cornersToBox
 */
 (function (global) {
   'use strict';
 
-  var VERSION = 'v1.4';
+  var VERSION = 'v1.6';
   var MAX_STRIPS = 48;
   var A64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
   var LEVELS = 9;
@@ -190,7 +203,7 @@
 
   // ── Drawing ──
   var state = null;      // { pic, corners, url, page, name, opacity, layer, map }
-  var bar = null, barName = null, barOp = null, barKml = null, barAdj = null;
+  var bar = null, barName = null, barOp = null, barKml = null, barAdj = null, barMenu = null, barSwipe = null;
 
   /*
     The picture's pixel (u, v) is at TL + (TR-TL)·u/W + (BL-TL)·v/H in
@@ -293,17 +306,24 @@
     barOp.type = 'range'; barOp.min = '0'; barOp.max = '100'; barOp.value = '100';
     barOp.title = 'Opacity: slide down to see the map under the picture';
     barOp.setAttribute('aria-label', 'Picture opacity');
-    barOp.setAttribute('style', 'flex:0 0 76px; width:76px;');
+    barOp.setAttribute('style', 'flex:0 1 76px; width:76px; min-width:44px;');
     var adj = barAdj = document.createElement('button');
     adj.type = 'button'; adj.textContent = '✎'; adj.title = 'Line the picture up: move, scale, rotate, or match points';
+    var swp = barSwipe = document.createElement('button');
+    swp.type = 'button'; swp.textContent = '⇆'; swp.title = 'Compare: the picture on one side of a divider, the map on the other';
     var kml = barKml = document.createElement('button');
-    kml.type = 'button'; kml.textContent = 'KML'; kml.title = 'Download this alignment as a KML GroundOverlay (Google Earth)';
+    kml.type = 'button'; kml.textContent = '⤓'; kml.title = 'Save this alignment: KML for Google Earth, or a world file for GIS';
+    kml.setAttribute('aria-haspopup', 'true');
     var x = document.createElement('button');
     x.type = 'button'; x.textContent = '✕'; x.title = 'Take the picture off';
-    [adj, kml, x].forEach(function (b) {
+    [adj, swp, kml, x].forEach(function (b) {
       b.setAttribute('style', 'flex:0 0 auto; height:28px; min-width:28px; padding:0 6px; border-radius:8px; border:1px solid #c6c6c8; background:#fff; color:#1c1c1e; cursor:pointer; font-size:12px;');
     });
-    [barName, barOp, adj, kml, x].forEach(function (n) { bar.appendChild(n); });
+    [barName, barOp, adj, swp, kml, x].forEach(function (n) { bar.appendChild(n); });
+    swp.addEventListener('click', function () {
+      if (!state) return;
+      setSwipe(state.swipe ? null : { o: 'v', p: 50 });
+    });
     adj.addEventListener('click', function () { if (adjusting) stopAdjust(); else startAdjust(); });
     if (L && L.DomEvent) { L.DomEvent.disableClickPropagation(bar); L.DomEvent.disableScrollPropagation(bar); }
     barOp.addEventListener('input', function () {
@@ -312,15 +332,28 @@
       if (state.layer) state.layer.setOpacity(state.opacity);
     });
     barOp.addEventListener('change', function () { changed(); });
-    kml.addEventListener('click', function () {
-      var k = toKml();
-      if (!k) return;
-      var a = document.createElement('a');
-      a.href = URL.createObjectURL(new Blob([k], { type: 'application/vnd.google-earth.kml+xml' }));
-      a.download = (state.name || 'picture').replace(/[^\w.-]+/g, '_').slice(0, 60) + '.kml';
-      document.body.appendChild(a); a.click(); a.remove();
-      setTimeout(function () { URL.revokeObjectURL(a.href); }, 5000);
+    // ⤓ opens a small menu: KML (Google Earth) or a world file (GIS).
+    barMenu = document.createElement('div');
+    barMenu.className = 'gs-picture-menu';
+    barMenu.setAttribute('style', 'position:absolute; right:40px; top:42px; display:none; flex-direction:column; gap:4px; padding:6px; ' +
+      'border-radius:10px; background:#fff; box-shadow:0 2px 8px rgba(0,0,0,.3); z-index:1001;');
+    [['KML for Google Earth', function () { saveText(toKml(), fileBase() + '.kml', 'application/vnd.google-earth.kml+xml'); }],
+     ['World file for GIS', function () { downloadWorldFile(); }]].forEach(function (it) {
+      var b = document.createElement('button');
+      b.type = 'button'; b.textContent = it[0];
+      b.setAttribute('style', 'text-align:left; padding:6px 10px; border-radius:8px; border:1px solid #c6c6c8; background:#fff; color:#1c1c1e; cursor:pointer; font-size:12.5px; white-space:nowrap;');
+      b.addEventListener('click', function () { barMenu.style.display = 'none'; if (state) it[1](); });
+      barMenu.appendChild(b);
     });
+    bar.appendChild(barMenu);
+    kml.addEventListener('click', function () {
+      if (!state) return;
+      barMenu.style.display = barMenu.style.display === 'none' ? 'flex' : 'none';
+    });
+    // A tap anywhere else closes the menu.
+    document.addEventListener('pointerdown', function (e) {
+      if (barMenu && barMenu.style.display !== 'none' && !bar.contains(e.target)) barMenu.style.display = 'none';
+    }, true);
     x.addEventListener('click', function () { clear(); });
     map.getContainer().appendChild(bar);
   }
@@ -335,6 +368,10 @@
     barName.title = label + ' — open its page';
     barOp.style.display = state.failed ? 'none' : '';
     barKml.style.display = state.failed ? 'none' : '';
+    barSwipe.style.display = state.failed ? 'none' : '';
+    barSwipe.style.background = state.swipe ? '#325756' : '#fff';
+    barSwipe.style.color = state.swipe ? '#fff' : '#1c1c1e';
+    if (state.failed && barMenu) barMenu.style.display = 'none';
     // Lining up belongs to the editor, not to display links (viewers).
     var viewer = !!global.DISPLAY_MODE || !!(document.body && document.body.classList.contains('display-mode'));
     barAdj.style.display = (state.failed || viewer) ? 'none' : '';
@@ -362,7 +399,119 @@
     mine.layer = makeLayer(L, mine.url, mine.corners, mine.opacity);
     mine.map = map;
     mine.layer.addTo(map);
+    if (!map._gsPicSwipeHooked) {
+      map._gsPicSwipeHooked = true;
+      map.on('move zoomend viewreset resize', placeSwipe);
+    }
+    placeSwipe();
     syncBar();
+  }
+
+  // ════════════════════════════ ⇆ Compare (v1.6) ════════════════════════════
+  /*
+    A divider across the map: the picture shows on one side (left of a
+    vertical divider, above a horizontal one) and the map on the other. Drag
+    the divider; tap its knob to turn it between vertical and horizontal.
+    Links carry it as picswipe=v50 or h40 (the divider's position, in percent
+    of the map's width or height), added beside picop=. Hidden while lining up.
+  */
+  var swipeEl = null;
+  function parseSwipe(v) {
+    var m = /^([vh])(\d{1,3})$/.exec(String(v || ''));
+    return m ? { o: m[1], p: Math.min(100, +m[2]) } : null;
+  }
+  function swipeString(sw) { return sw ? sw.o + Math.round(sw.p) : null; }
+  function setSwipe(sw) {
+    if (!state) return;
+    state.swipe = sw;
+    placeSwipe();
+    syncBar();
+    changed();
+  }
+  function ensureSwipeEl(map) {
+    var c = map.getContainer();
+    if (swipeEl && swipeEl.parentNode === c) return swipeEl;
+    var el = swipeEl = document.createElement('div');
+    el.className = 'gs-pic-swipe';
+    var line = document.createElement('div'), knob = document.createElement('div');
+    line.className = 'gs-pic-swipe-line'; knob.className = 'gs-pic-swipe-knob';
+    knob.textContent = '⇆';
+    knob.title = 'Drag to compare; tap to turn the divider';
+    el.appendChild(line); el.appendChild(knob);
+    c.appendChild(el);
+    if (!document.getElementById('gs-pic-swipe-css')) {
+      var st = document.createElement('style');
+      st.id = 'gs-pic-swipe-css';
+      st.textContent =
+        '.gs-pic-swipe{position:absolute;z-index:640;touch-action:none;-webkit-user-select:none;user-select:none;}' +
+        '.gs-pic-swipe.v{top:0;bottom:0;width:44px;margin-left:-22px;cursor:ew-resize;}' +
+        '.gs-pic-swipe.h{left:0;right:0;height:44px;margin-top:-22px;cursor:ns-resize;}' +
+        '.gs-pic-swipe-line{position:absolute;background:#fff;box-shadow:0 0 3px rgba(0,0,0,.6);pointer-events:none;}' +
+        '.gs-pic-swipe.v .gs-pic-swipe-line{top:0;bottom:0;left:20px;width:4px;}' +
+        '.gs-pic-swipe.h .gs-pic-swipe-line{left:0;right:0;top:20px;height:4px;}' +
+        '.gs-pic-swipe-knob{position:absolute;width:36px;height:36px;border-radius:50%;background:#fff;color:#325756;' +
+        'box-shadow:0 1px 4px rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;font:16px/1 system-ui,sans-serif;}' +
+        '.gs-pic-swipe.v .gs-pic-swipe-knob{left:4px;top:62%;margin-top:-18px;}' +
+        '.gs-pic-swipe.h .gs-pic-swipe-knob{top:4px;left:62%;margin-left:-18px;}' +
+        '.gs-pic-swipe.h .gs-pic-swipe-knob{transform:rotate(90deg);}';
+      document.head.appendChild(st);
+    }
+    var L = global.L;
+    if (L && L.DomEvent) { L.DomEvent.disableClickPropagation(el); L.DomEvent.disableScrollPropagation(el); }
+    var drag = null;
+    el.addEventListener('pointerdown', function (e) {
+      if (!state || !state.swipe) return;
+      e.preventDefault(); e.stopPropagation();
+      drag = { id: e.pointerId, x: e.clientX, y: e.clientY, t: Date.now(), moved: false, knob: e.target === knob };
+      try { el.setPointerCapture(e.pointerId); } catch (err) {}
+    });
+    el.addEventListener('pointermove', function (e) {
+      if (!drag || e.pointerId !== drag.id || !state || !state.swipe) return;
+      if (Math.abs(e.clientX - drag.x) + Math.abs(e.clientY - drag.y) > 4) drag.moved = true;
+      if (!drag.moved) return;
+      var r = c.getBoundingClientRect();
+      state.swipe.p = state.swipe.o === 'v'
+        ? Math.max(0, Math.min(100, (e.clientX - r.left) / r.width * 100))
+        : Math.max(0, Math.min(100, (e.clientY - r.top) / r.height * 100));
+      placeSwipe();
+    });
+    var end = function (e) {
+      if (!drag || e.pointerId !== drag.id) return;
+      var d = drag; drag = null;
+      if (!state || !state.swipe) return;
+      if (!d.moved && d.knob && Date.now() - d.t < 400) state.swipe.o = state.swipe.o === 'v' ? 'h' : 'v';
+      state.swipe.p = Math.round(state.swipe.p);
+      placeSwipe();
+      changed();
+    };
+    el.addEventListener('pointerup', end);
+    el.addEventListener('pointercancel', end);
+    return el;
+  }
+  function placeSwipe() {
+    var on = !!(state && state.swipe && !state.failed && !adjusting && state.layer && state.map);
+    var box = on ? state.layer._box : null;
+    if (!on || !box) {
+      if (swipeEl) swipeEl.style.display = 'none';
+      if (state && state.layer && state.layer._box) state.layer._box.style.clipPath = '';
+      return;
+    }
+    var map = state.map, sz = map.getSize(), sw = state.swipe;
+    var el = ensureSwipeEl(map);
+    el.style.display = '';
+    el.className = 'gs-pic-swipe ' + sw.o;
+    var BIG = 1e6;
+    if (sw.o === 'v') {
+      var x = sz.x * sw.p / 100;
+      el.style.left = x + 'px'; el.style.top = ''; 
+      var lx = map.containerPointToLayerPoint([x, 0]).x;
+      box.style.clipPath = 'polygon(' + (-BIG) + 'px ' + (-BIG) + 'px,' + lx + 'px ' + (-BIG) + 'px,' + lx + 'px ' + BIG + 'px,' + (-BIG) + 'px ' + BIG + 'px)';
+    } else {
+      var y = sz.y * sw.p / 100;
+      el.style.top = y + 'px'; el.style.left = '';
+      var ly = map.containerPointToLayerPoint([0, y]).y;
+      box.style.clipPath = 'polygon(' + (-BIG) + 'px ' + (-BIG) + 'px,' + BIG + 'px ' + (-BIG) + 'px,' + BIG + 'px ' + ly + 'px,' + (-BIG) + 'px ' + ly + 'px)';
+    }
   }
 
   /*
@@ -380,7 +529,8 @@
               name: opts.name || r.name, opacity: opts.opacity == null ? 1 : opts.opacity, layer: null, map: null, failed: false,
               // fit: frame the map on the picture now; fitIf: a test run once the
               // picture has loaded (a link with no place of its own is framed on it).
-              fitPending: !!(opts.fit || opts.fitIf), fitIf: opts.fitIf || null, onLoad: opts.onLoad || null };
+              fitPending: !!(opts.fit || opts.fitIf), fitIf: opts.fitIf || null, onLoad: opts.onLoad || null,
+              swipe: opts.swipe || null };
     apply();
     var m = getMap();
     if (opts.fit && m) fitTo(m);
@@ -391,20 +541,22 @@
     if (adjusting) stopAdjust(true);
     if (state && state.layer && state.map) { try { state.map.removeLayer(state.layer); } catch (e) {} }
     state = null;
+    placeSwipe();
     syncBar();
     if (!quiet) changed();
   }
   function get() {
     if (!state) return null;
     return { pic: state.pic, corners: state.corners, url: state.url, page: state.page, name: state.name,
-             opacity: state.opacity, failed: state.failed };
+             opacity: state.opacity, failed: state.failed, swipe: swipeString(state.swipe) };
   }
   function queryParams() {
     if (!state || state.failed) return '';
     var p = state.pic;
     var enc = /^commons:/i.test(p) ? 'commons:' + encodeURIComponent(p.slice(8)) : encodeURIComponent(p);
     var op = Math.round(state.opacity * 100);
-    return '&pic=' + enc + '&picfit=' + picfitValue(state.corners) + (op < 100 ? '&picop=' + op : '');
+    return '&pic=' + enc + '&picfit=' + picfitValue(state.corners) + (op < 100 ? '&picop=' + op : '') +
+      (state.swipe ? '&picswipe=' + swipeString(state.swipe) : '');
   }
   function fromUrlParams(params, opts) {
     var pic = params.get('pic'), fit = params.get('picfit');
@@ -413,19 +565,99 @@
     if (!pic || !corners || !resolve(pic)) return null;           // present but unusable
     var op = params.get('picop'), o = null;
     if (op != null && /^\d{1,3}$/.test(op)) o = Math.min(100, +op) / 100;
-    return set(pic, corners, { fitIf: opts && opts.fitIf, opacity: o });
+    return set(pic, corners, { fitIf: opts && opts.fitIf, opacity: o, swipe: parseSwipe(params.get('picswipe')) });
   }
-  function toKml() {
+  // ── Saving files ──
+  function saveText(text, name, type) {
+    if (!text) return;
+    var a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([text], { type: type || 'text/plain' }));
+    a.download = name;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(function () { URL.revokeObjectURL(a.href); }, 5000);
+  }
+  // The picture's own file name (a Commons file name, or the last part of its
+  // address), for naming the files saved beside it.
+  function fileName() {
+    if (!state) return 'picture.jpg';
+    var m = /^commons:(.+)$/i.exec(state.pic);
+    var n = m ? m[1] : decodeURIComponent((state.url.split('?')[0].split('#')[0].split('/').pop()) || 'picture.jpg');
+    return n.replace(/ /g, '_').replace(/[^\w.\-]+/g, '_').slice(-80) || 'picture.jpg';
+  }
+  function fileBase() { return fileName().replace(/\.[a-z0-9]+$/i, '') || 'picture'; }
+
+  /*
+    [width, height] in pixels of the picture's own file. A Commons file is
+    asked of Commons (the map shows a reduced copy); anything else is the
+    picture as loaded.
+  */
+  function originalSize(pic) {
+    var p = String(pic || (state && state.pic) || '');
+    var m = /^commons:(.+)$/i.exec(p);
+    var loaded = function () {
+      return new Promise(function (ok, fail) {
+        var r = resolve(p);
+        if (!r) { fail(new Error('No picture')); return; }
+        var im = new Image();
+        im.onload = function () { ok([im.naturalWidth, im.naturalHeight]); };
+        im.onerror = function () { fail(new Error('The picture could not be loaded from ' + (r.url.split('/')[2] || 'its site'))); };
+        im.src = r.url;
+      });
+    };
+    if (!m || typeof fetch !== 'function') return loaded();
+    var url = 'https://commons.wikimedia.org/w/api.php?action=query&prop=imageinfo&iiprop=size&format=json&origin=*&titles=' +
+      encodeURIComponent('File:' + m[1].replace(/_/g, ' '));
+    return fetch(url).then(function (res) { return res.json(); }).then(function (j) {
+      var pages = (j && j.query && j.query.pages) || {}, pg = pages[Object.keys(pages)[0]];
+      var ii = pg && pg.imageinfo && pg.imageinfo[0];
+      if (ii && ii.width > 0 && ii.height > 0) return [ii.width, ii.height];
+      throw new Error('no size');
+    });
+  }
+
+  /*
+    A world file in degrees for the shown picture, sized for its own file,
+    and a GDAL .aux.xml naming the coordinate system (WGS84). Save both beside
+    the picture: QGIS, ArcGIS and GDAL then open it in place.
+  */
+  function downloadWorldFile() {
+    var WF = global.GeosonifyWorldFile;
+    if (!state || !WF) return Promise.resolve(false);
+    var name = fileName(), k = state.corners;
+    return originalSize(state.pic).then(function (sz) {
+      var w = WF.toWorldFile(k, sz[0], sz[1]);
+      saveText(WF.format(w), fileBase() + '.' + WF.extensionFor(name), 'text/plain');
+      setTimeout(function () { saveText(WF.auxXml(), name + '.aux.xml', 'application/xml'); }, 400);
+      toast('World file for ' + name + ' (' + sz[0] + ' × ' + sz[1] + ' pixels), in degrees (WGS84). Save it and the .aux.xml beside the picture.');
+      return true;
+    }).catch(function () {
+      toast('Could not find the size of the picture\u2019s own file, so no world file was saved', 'error');
+      return false;
+    });
+  }
+  function toast(msg, kind) {
+    if (typeof global.showToast === 'function') global.showToast(msg, kind);
+  }
+
+  // The <GroundOverlay> element alone, for a KML that also holds other things
+  // (the app's shape export puts it beside the shape).
+  function groundOverlay(indent) {
     if (!state) return '';
+    var t = indent || '';
     var b = cornersToBox(state.corners);
     var href = /^commons:/i.test(state.pic) ? state.url.replace(/\?width=\d+$/, '') : state.url;
     function esc(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
-    return '<?xml version="1.0" encoding="UTF-8"?>\n<kml xmlns="http://www.opengis.net/kml/2.2">\n<GroundOverlay>\n' +
-      '\t<name>' + esc(state.name || 'Picture') + '</name>\n' +
-      '\t<Icon><href>' + esc(href) + '</href></Icon>\n' +
-      '\t<LatLonBox>\n\t\t<north>' + b.north.toFixed(8) + '</north>\n\t\t<south>' + b.south.toFixed(8) + '</south>\n' +
-      '\t\t<east>' + b.east.toFixed(8) + '</east>\n\t\t<west>' + b.west.toFixed(8) + '</west>\n' +
-      '\t\t<rotation>' + b.rotation.toFixed(4) + '</rotation>\n\t</LatLonBox>\n</GroundOverlay>\n</kml>\n';
+    return t + '<GroundOverlay>\n' +
+      t + '\t<name>' + esc(state.name || 'Picture') + '</name>\n' +
+      (state.opacity < 1 ? t + '\t<color>' + ('0' + Math.round(state.opacity * 255).toString(16)).slice(-2) + 'ffffff</color>\n' : '') +
+      t + '\t<Icon><href>' + esc(href) + '</href></Icon>\n' +
+      t + '\t<LatLonBox>\n' + t + '\t\t<north>' + b.north.toFixed(8) + '</north>\n' + t + '\t\t<south>' + b.south.toFixed(8) + '</south>\n' +
+      t + '\t\t<east>' + b.east.toFixed(8) + '</east>\n' + t + '\t\t<west>' + b.west.toFixed(8) + '</west>\n' +
+      t + '\t\t<rotation>' + b.rotation.toFixed(4) + '</rotation>\n' + t + '\t</LatLonBox>\n' + t + '</GroundOverlay>\n';
+  }
+  function toKml() {
+    if (!state) return '';
+    return '<?xml version="1.0" encoding="UTF-8"?>\n<kml xmlns="http://www.opengis.net/kml/2.2">\n' + groundOverlay('') + '</kml>\n';
   }
 
 
@@ -559,7 +791,7 @@
     // drag that starts on the picture or a handle is the picture's.
     map.getContainer().addEventListener('pointerdown', onDown, true);
     adjustPanel();
-    syncBar(); placeHandles();
+    syncBar(); placeHandles(); placeSwipe();
   }
   function lockButton() {
     return [lockAspect ? '🔒 Aspect locked' : '🔓 Aspect free', function () {
@@ -579,7 +811,7 @@
     if (map) map.getContainer().removeEventListener('pointerdown', onDown, true);
     if (panel) panel.style.display = 'none';
     restoreMap(map);
-    placeHandles();
+    placeHandles(); placeSwipe();
     if (bar) syncBar();
     if (!quiet) changed();
   }
@@ -917,6 +1149,7 @@
   var API = {
     VERSION: VERSION, set: set, clear: clear, get: get, queryParams: queryParams, fromUrlParams: fromUrlParams,
     parseGroundOverlay: parseGroundOverlay, toKml: toKml, resolve: resolve, picFromUrl: picFromUrl,
+    originalSize: originalSize, downloadWorldFile: downloadWorldFile, groundOverlay: groundOverlay,
     b64Encode: b64Encode, b64Decode: b64Decode, boxToCorners: boxToCorners, cornersToBox: cornersToBox,
     picfitValue: picfitValue, parsePicfit: parsePicfit,
     add: add, normalise: normaliseAddress, startAdjust: startAdjust, stopAdjust: stopAdjust, isAdjusting: function () { return adjusting; },

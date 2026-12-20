@@ -1,5 +1,5 @@
 /*
-  geosonify-sky-picfit.js v1.0 — a picture lined up on the sky: the maths
+  geosonify-sky-picfit.js v1.1 — a picture lined up on the sky: the maths
 
   WP3.9 step 3 (6 Dec 2026). The sky form of WP3.10's pic= / picfit=. On a
   sky link (frame=icrs) the three picfit= codes are the picture's top-left,
@@ -31,11 +31,26 @@
   four or more: an affine (also stretch, skew and a mirrored picture), both
   least squares. Residuals are reported in arcseconds.
 
+  EXPORT (v1.1, Dec 2026). The alignment goes out in the two forms astronomy
+  software reads:
+    - a FITS WCS header as text (wcsHeaderText): one 80-character card per
+      line, bottom-origin, RA---TAN/DEC--TAN with a CD matrix, NAXIS1/NAXIS2
+      the picture's size. DS9 (WCS > Replace), Astropy and parseHeader() here
+      read it.
+    - AVM 1.2 tags (avmXmp), as an XMP sidecar or written into a copy of the
+      JPEG itself (jpegWithXmp), which WorldWide Telescope, Aladin, PyAVM and
+      Geosonify's own press-picture reader place automatically. AVM states
+      Scale and Rotation (FITS CDELT and CROTA2); a fitted picture with skew
+      (Match stars with four or more pairs) keeps it only in Spatial.CDMatrix,
+      which AVM 1.2 still defines, deprecated.
+  scaleWcs() carries a WCS to another pixel size of the same picture (a
+  Commons original is often larger than the 2,560-pixel copy read here).
+
   Pure functions, no DOM: runs in node (see the scratch tests).
 */
 (function (global) {
   'use strict';
-  var VERSION = 'v1.0';
+  var VERSION = 'v1.1';
   var D = Math.PI / 180;
 
   function unit(ra, dec) { var r = ra * D, d = dec * D; return [Math.cos(d) * Math.cos(r), Math.cos(d) * Math.sin(r), Math.sin(d)]; }
@@ -298,8 +313,140 @@
     return [thumb, 'https://upload.wikimedia.org/wikipedia/commons/' + dir + enc];
   }
 
+  // ── Export (v1.1) ──
+  // The same picture at another pixel size: pixel edges scale, centres move.
+  function scaleWcs(w, W2, H2) {
+    var cd = cdOf(w); if (!cd) return null;
+    var sx = W2 / w.NAXIS1, sy = H2 / w.NAXIS2;
+    return { NAXIS: 2, NAXIS1: W2, NAXIS2: H2, CTYPE1: 'RA---TAN', CTYPE2: 'DEC--TAN', RADESYS: 'ICRS',
+             CRVAL1: w.CRVAL1, CRVAL2: w.CRVAL2,
+             CRPIX1: (w.CRPIX1 - 0.5) * sx + 0.5, CRPIX2: (w.CRPIX2 - 0.5) * sy + 0.5,
+             CD1_1: cd[0] / sx, CD1_2: cd[1] / sy, CD2_1: cd[2] / sx, CD2_2: cd[3] / sy };
+  }
+  /*
+    CD matrix to FITS CDELT1, CDELT2 and CROTA2 (degrees), the inverse of
+    cdOf()'s CROTA2 form, plus the skew left over (0 for a similarity).
+  */
+  function scaleRotation(w) {
+    var cd = cdOf(w); if (!cd) return null;
+    var c2 = Math.hypot(cd[1], cd[3]), r = Math.atan2(-cd[1], cd[3]);
+    var c1 = cd[0] * Math.cos(r) + cd[2] * Math.sin(r);
+    var back = [c1 * Math.cos(r), -c2 * Math.sin(r), c1 * Math.sin(r), c2 * Math.cos(r)];
+    var skew = Math.max(Math.abs(back[0] - cd[0]), Math.abs(back[2] - cd[2])) / Math.max(Math.abs(c1), 1e-300);
+    return { cdelt1: c1, cdelt2: c2, crota2: ((r / D) % 360 + 360) % 360, skew: skew };
+  }
+  function fitsNum(x) {
+    if (Number.isInteger(x) && Math.abs(x) < 1e15) return String(x);
+    var s = (Math.abs(x) >= 1e-4 && Math.abs(x) < 1e7) || x === 0 ? Number(x).toPrecision(15) : Number(x).toExponential(14).replace('e', 'E');
+    if (/\./.test(s) && !/E/.test(s)) s = s.replace(/0+$/, '').replace(/\.$/, '.0');
+    return s;
+  }
+  function card(key, value, comment) {
+    var v = typeof value === 'string' ? "'" + value.replace(/'/g, "''") + "'" + Array(Math.max(0, 9 - value.length)).join(' ') : value === true ? 'T' : value === false ? 'F' : fitsNum(value);
+    var c = (key + '        ').slice(0, 8) + '= ' + (typeof value === 'string' ? (v + '                    ').slice(0, 20) : ('                    ' + v).slice(-20));
+    if (comment) c += ' / ' + comment;
+    return (c + Array(81).join(' ')).slice(0, 80);
+  }
+  function commentCard(key, text) {
+    var out = [], t = String(text);
+    while (t.length) { out.push((key + '        ').slice(0, 8) + ' ' + t.slice(0, 71)); t = t.slice(71); }
+    return out.map(function (l) { return (l + Array(81).join(' ')).slice(0, 80); });
+  }
+  /*
+    A FITS WCS header as text, one card per line. meta: { name, link, date }.
+  */
+  function wcsHeaderText(w, meta) {
+    meta = meta || {};
+    var cd = cdOf(w); if (!cd) return '';
+    var lines = [
+      card('WCSAXES', 2, 'Number of WCS axes'),
+      card('NAXIS1', w.NAXIS1, 'Picture width, pixels'),
+      card('NAXIS2', w.NAXIS2, 'Picture height, pixels'),
+      card('CTYPE1', 'RA---TAN', 'Gnomonic projection'),
+      card('CTYPE2', 'DEC--TAN', 'Gnomonic projection'),
+      card('RADESYS', 'ICRS', 'International Celestial Reference System'),
+      card('CUNIT1', 'deg'), card('CUNIT2', 'deg'),
+      card('CRVAL1', w.CRVAL1, 'RA of the reference point, degrees'),
+      card('CRVAL2', w.CRVAL2, 'Dec of the reference point, degrees'),
+      card('CRPIX1', w.CRPIX1, 'Reference pixel, x (from the left)'),
+      card('CRPIX2', w.CRPIX2, 'Reference pixel, y (from the BOTTOM)'),
+      card('CD1_1', cd[0], 'Degrees per pixel'), card('CD1_2', cd[1], 'Degrees per pixel'),
+      card('CD2_1', cd[2], 'Degrees per pixel'), card('CD2_2', cd[3], 'Degrees per pixel')
+    ];
+    lines = lines.concat(commentCard('COMMENT', 'Rows count from the bottom of the picture as displayed (FITS convention).'));
+    if (meta.name) lines = lines.concat(commentCard('COMMENT', 'Picture: ' + meta.name));
+    if (meta.link) lines = lines.concat(commentCard('COMMENT', 'Lined up in Geosonify: ' + meta.link));
+    if (meta.date) lines.push(card('DATE', meta.date, 'When this header was written'));
+    lines.push((('END') + Array(81).join(' ')).slice(0, 80));
+    return lines.join('\n') + '\n';
+  }
+  function xmlEsc(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
+  function num(x) { return String(+Number(x).toPrecision(15)); }
+  /*
+    AVM 1.2 spatial tags as an XMP packet. meta: { name, link }.
+  */
+  function avmXmp(w, meta) {
+    meta = meta || {};
+    var cd = cdOf(w), sr = scaleRotation(w); if (!cd || !sr) return '';
+    function seq(tag, vals) {
+      return '   <avm:' + tag + '>\n    <rdf:Seq>\n' + vals.map(function (v) { return '     <rdf:li>' + num(v) + '</rdf:li>\n'; }).join('') +
+        '    </rdf:Seq>\n   </avm:' + tag + '>\n';
+    }
+    function one(tag, v) { return '   <avm:' + tag + '>' + xmlEsc(v) + '</avm:' + tag + '>\n'; }
+    var notes = 'Lined up in Geosonify' + (meta.link ? ': ' + meta.link : '') +
+      (sr.skew > 1e-6 ? '. The fit has some skew, held exactly only in Spatial.CDMatrix.' : '');
+    return '<?xpacket begin="\ufeff" id="W5M0MpCehiHzreSzNTczkc9d"?>\n' +
+      '<x:xmpmeta xmlns:x="adobe:ns:meta/">\n <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">\n' +
+      '  <rdf:Description rdf:about=""\n    xmlns:avm="http://www.communicatingastronomy.org/avm/1.0/"' +
+      (meta.name ? '\n    xmlns:dc="http://purl.org/dc/elements/1.1/"' : '') + '>\n' +
+      one('MetadataVersion', '1.2') +
+      (meta.name ? '   <dc:title>\n    <rdf:Alt>\n     <rdf:li xml:lang="x-default">' + xmlEsc(meta.name) + '</rdf:li>\n    </rdf:Alt>\n   </dc:title>\n' : '') +
+      one('Spatial.CoordinateFrame', 'ICRS') +
+      one('Spatial.CoordsystemProjection', 'TAN') +
+      seq('Spatial.ReferenceDimension', [w.NAXIS1, w.NAXIS2]) +
+      seq('Spatial.ReferenceValue', [w.CRVAL1, w.CRVAL2]) +
+      seq('Spatial.ReferencePixel', [w.CRPIX1, w.CRPIX2]) +
+      seq('Spatial.Scale', [sr.cdelt1, sr.cdelt2]) +
+      one('Spatial.Rotation', num(sr.crota2)) +
+      seq('Spatial.CDMatrix', cd) +
+      one('Spatial.Quality', 'Full') +
+      one('Spatial.Notes', notes) +
+      '  </rdf:Description>\n </rdf:RDF>\n</x:xmpmeta>\n<?xpacket end="w"?>';
+  }
+  /*
+    A copy of a JPEG (Uint8Array) with this XMP packet in an APP1 segment,
+    after any JFIF/EXIF header; earlier XMP segments are dropped so readers
+    see only these tags. null if the bytes are not a JPEG or the packet is too
+    long for one segment (64 KB).
+  */
+  function jpegWithXmp(bytes, xmp) {
+    var b = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+    if (b[0] !== 0xFF || b[1] !== 0xD8) return null;
+    var NS = 'http://ns.adobe.com/xap/1.0/\u0000';
+    var payload = new TextEncoder().encode(NS + xmp);
+    if (payload.length + 2 > 0xFFFF) return null;
+    var keep = [], i = 2, insertAt = 2;
+    while (i + 4 <= b.length && b[i] === 0xFF) {
+      var mk = b[i + 1];
+      if (mk === 0xDA || mk === 0xD9) break;                  // image data begins
+      var len = (b[i + 2] << 8) | b[i + 3], seg = b.subarray(i, i + 2 + len);
+      var isXmp = mk === 0xE1 && len > 30 && String.fromCharCode.apply(null, b.subarray(i + 4, i + 4 + 28)) === 'http://ns.adobe.com/xap/1.0/';
+      if (!isXmp) keep.push(seg);
+      if (mk === 0xE0 || (mk === 0xE1 && !isXmp)) insertAt = keep.length;   // after JFIF / EXIF
+      i += 2 + len;
+    }
+    var app1 = new Uint8Array(4 + payload.length);
+    app1[0] = 0xFF; app1[1] = 0xE1; app1[2] = ((payload.length + 2) >> 8) & 0xFF; app1[3] = (payload.length + 2) & 0xFF;
+    app1.set(payload, 4);
+    var head = keep.slice(0, insertAt), tail = keep.slice(insertAt), rest = b.subarray(i);
+    var parts = [new Uint8Array([0xFF, 0xD8])].concat(head, [app1], tail, [rest]);
+    var n = parts.reduce(function (a, p) { return a + p.length; }, 0), out = new Uint8Array(n), o = 0;
+    parts.forEach(function (p) { out.set(p, o); o += p.length; });
+    return out;
+  }
+
   var API = {
-    VERSION: VERSION, tanProject: tanProject, tanDeproject: tanDeproject, sepArcsec: sepArcsec,
+    VERSION: VERSION, scaleWcs: scaleWcs, scaleRotation: scaleRotation, wcsHeaderText: wcsHeaderText, avmXmp: avmXmp, jpegWithXmp: jpegWithXmp, tanProject: tanProject, tanDeproject: tanDeproject, sepArcsec: sepArcsec,
     cornersToWcs: cornersToWcs, wcsToCorners: wcsToCorners, pixToWorld: pixToWorld, worldToPix: worldToPix, cdOf: cdOf,
     fracOf: fracOf, atFrac: atFrac, flipVertical: flipVertical, parseHeader: parseHeader, fitPairs: fitPairs,
     cornersInView: cornersInView, picfitValue: picfitValue, parsePicfit: parsePicfit, md5: md5, pixelUrls: pixelUrls

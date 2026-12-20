@@ -253,9 +253,20 @@
     var c = empty();
     Object.keys(ann.labels).forEach(function (i) { if (map[i] !== undefined) c.labels[map[i]] = ann.labels[i]; });
     Object.keys(ann.points).forEach(function (i) { if (map[i] !== undefined) c.points[map[i]] = ann.points[i]; });
-    Object.keys(ann.segments).forEach(function (i) {
-      var a = map[i], b = map[+i + 1];
-      if (a !== undefined && b !== undefined && b === a + 1) c.segments[a] = ann.segments[i];
+    // A new side joins two kept vertices. It takes a style when every old side
+    // between them had that same style: so simplifying a styled run keeps it
+    // styled, while a side that merged styled and unstyled sides is left plain.
+    var inv = {};
+    Object.keys(map).forEach(function (i) { inv[map[i]] = +i; });
+    Object.keys(inv).forEach(function (a) {
+      a = +a;
+      var i = inv[a], k = inv[a + 1];
+      if (k === undefined || k <= i) return;
+      var st = ann.segments[i];
+      if (!st) return;
+      var key = styleKey(st);
+      for (var s = i + 1; s < k; s++) { if (!ann.segments[s] || styleKey(ann.segments[s]) !== key) return; }
+      c.segments[a] = st;
     });
     return c;
   }

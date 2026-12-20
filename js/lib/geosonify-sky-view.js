@@ -556,9 +556,24 @@
     var picFlipBtn = el('button', 'flex:0 0 auto; width:28px; height:28px; border-radius:8px; border:1px solid #334155; ' +
       'background:#111827; color:#e5e7eb; cursor:pointer; font-size:14px; line-height:1; display:none;');
     picFlipBtn.type = 'button'; picFlipBtn.textContent = '\u21c5'; picFlipBtn.title = 'Flip the picture top to bottom (for a mirrored picture, or a header read the wrong way up)';
+    // v0.20: ⤓ saves the picture's alignment for astronomy software.
+    var picSaveBtn = el('button', 'flex:0 0 auto; width:28px; height:28px; border-radius:8px; border:1px solid #334155; ' +
+      'background:#111827; color:#e5e7eb; cursor:pointer; font-size:14px; line-height:1; display:none;');
+    picSaveBtn.type = 'button'; picSaveBtn.textContent = '\u2913';
+    picSaveBtn.title = 'Save this alignment: a FITS WCS header, AVM tags, or the picture with its AVM tags';
+    var picSaveMenu = el('div', 'position:absolute; right:40px; top:42px; display:none; flex-direction:column; gap:4px; padding:6px; ' +
+      'border-radius:10px; background:#111827; box-shadow:0 2px 8px rgba(0,0,0,.6); z-index:12;');
+    picSaveBtn.addEventListener('click', function (ev) {
+      ev.stopPropagation();
+      _fillSaveMenu(picSaveMenu);
+      picSaveMenu.style.display = picSaveMenu.style.display === 'none' ? 'flex' : 'none';
+    });
     picMatchBtn.addEventListener('click', function (ev) { ev.stopPropagation(); if (picMatch) stopPicMatch(); else startPicMatch(); });
     picFlipBtn.addEventListener('click', function (ev) { ev.stopPropagation(); flipOwnPicture(); });
-    [picName, picOp, picMatchBtn, picFlipBtn, picX].forEach(function (n) { picBar.appendChild(n); });
+    [picName, picOp, picMatchBtn, picFlipBtn, picSaveBtn, picX, picSaveMenu].forEach(function (n) { picBar.appendChild(n); });
+    document.addEventListener('pointerdown', function (e) {
+      if (picSaveMenu.style.display !== 'none' && !picBar.contains(e.target)) picSaveMenu.style.display = 'none';
+    }, true);
     ['pointerdown', 'touchstart', 'mousedown', 'wheel'].forEach(function (t) {
       picBar.addEventListener(t, function (ev) { ev.stopPropagation(); }, { passive: true });
     });
@@ -627,7 +642,8 @@
       provTxt: provTxt, attrib: attrib,
       minus: minus, plus: plus, close: close, zIn: zIn, zOut: zOut,
       earthBtn: earthBtn, scaleTxt: scaleTxt, scaleBar: scaleBar,
-      picBar: picBar, picName: picName, picOp: picOp, picMatchBtn: picMatchBtn, picFlipBtn: picFlipBtn
+      picBar: picBar, picName: picName, picOp: picOp, picMatchBtn: picMatchBtn, picFlipBtn: picFlipBtn,
+      picSaveBtn: picSaveBtn, picSaveMenu: picSaveMenu
     };
     syncPicBar();
 
@@ -1049,6 +1065,9 @@
     var canLine = !!(picWanted.own && st === 'shown' && !readOnly());
     els.picMatchBtn.style.display = canLine ? '' : 'none';
     els.picFlipBtn.style.display = canLine && !picMatch ? '' : 'none';
+    var canSave = !!((st === 'shown' || st === 'waiting') && picWanted.loaded && picWanted.loaded.wcs && !picMatch);
+    els.picSaveBtn.style.display = canSave ? '' : 'none';
+    if (!canSave) els.picSaveMenu.style.display = 'none';
     els.picMatchBtn.textContent = picMatch ? 'Done' : '\ud83d\udccd Match stars';
     els.picMatchBtn.style.background = picMatch ? '#fbbf24' : '#111827';
     els.picMatchBtn.style.color = picMatch ? '#0b0f19' : '#e5e7eb';
@@ -1074,16 +1093,20 @@
       // v0.19: the imagery renderer refuses a view zoomed in past its floor (a
       // point's cell, say), and only it can draw pictures: frame the picture
       // on the chart now, so the imagery can take over and show it.
-      if (frame && renderer && picWanted.own) {
+      // v0.20: press pictures too (a skypic= link opened at the Earth map's
+      // zoom, 20 degrees wide, once the imagery arrived: Greg, 20 Dec).
+      if (frame && !renderer) picWanted.frameWanted = true;   // framed once the view opens
+      if (frame && renderer && (picWanted.own || picWanted.loaded.wcs)) {
+        picWanted.frameWanted = false;
         framedOnShape = true;           // a field chosen on purpose: no re-match into the cell
-        try { var f0 = _ownFrame(picWanted); renderer.setCenter(f0.ra, f0.dec); renderer.setFovDeg(f0.fovDeg); draw(); retryImageryIfShallowEnough(renderer); } catch (e) {}
+        try { var f0 = picWanted.own ? _ownFrame(picWanted) : _picFrame(picWanted.loaded.wcs); renderer.setCenter(f0.ra, f0.dec); renderer.setFovDeg(f0.fovDeg); draw(); retryImageryIfShallowEnough(renderer); } catch (e) {}
       }
       return;
     }
     var mine = picWanted;
     if (frame) {
       var f = mine.own ? _ownFrame(mine) : _picFrame(mine.loaded.wcs);
-      if (mine.own) framedOnShape = true;
+      framedOnShape = true;             // v0.20: press pictures too, so the imagery swap keeps this field
       try { renderer.setCenter(f.ra, f.dec); renderer.setFovDeg(f.fovDeg); } catch (e) {}
     }
     renderer.showPicture({ blobUrl: mine.loaded.blobUrl, wcs: mine.loaded.wcs, name: _picLabel(), imgFormat: mine.loaded.imgFormat }).then(function () {
@@ -1134,6 +1157,83 @@
     emit('picture', getPicture());
     return true;
   }
+  /* ── v0.20: saving the alignment (GeosonifySkyPicfit v1.1) ──
+     A FITS WCS header (text, bottom-origin) and AVM tags (XMP sidecar) for
+     the picture's own file: a Commons picture is read here as a copy at most
+     2,560 pixels wide, so Commons is asked for the original's size and the
+     WCS scaled to it. And, for your own JPEG picture, a copy of the very
+     bytes shown, with AVM tags written in, which WorldWide Telescope, Aladin
+     and PyAVM (and Geosonify) place by themselves. */
+  function _saveText(text, name, type) {
+    if (!text) return;
+    var a = document.createElement('a');
+    a.href = URL.createObjectURL(text instanceof Blob ? text : new Blob([text], { type: type || 'text/plain' }));
+    a.download = name;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(function () { URL.revokeObjectURL(a.href); }, 5000);
+  }
+  function _toast(msg, kind) { try { if (global.showToast) global.showToast(msg, kind); } catch (e) {} }
+  function _picFileName() {
+    var mine = picWanted; if (!mine) return 'picture.jpg';
+    var p = mine.own ? mine.ref.pic : (mine.ref.jpeg || mine.ref.id || 'picture.jpg');
+    var m = /^commons:(.+)$/i.exec(p);
+    var n = m ? m[1] : decodeURIComponent(String(p).split(/[?#]/)[0].split('/').pop() || 'picture.jpg');
+    n = n.replace(/ /g, '_').replace(/[^\w.\-]+/g, '_').slice(-80);
+    return /\.[a-z0-9]{2,4}$/i.test(n) ? n : n + '.jpg';
+  }
+  function _picBase() { return _picFileName().replace(/\.[a-z0-9]+$/i, '') || 'picture'; }
+  function _shareLink() { try { return String(global.location.href).split('#')[0]; } catch (e) { return ''; } }
+  // The WCS for the picture's own file: [wcs, note].
+  function _wcsForFile() {
+    var mine = picWanted, PF = global.GeosonifySkyPicfit, w = mine.loaded.wcs;
+    var m = mine.own && /^commons:(.+)$/i.exec(mine.ref.pic);
+    if (!m || typeof fetch !== 'function') return Promise.resolve([w, mine.loaded.width + ' \u00d7 ' + mine.loaded.height + ' pixels']);
+    var url = 'https://commons.wikimedia.org/w/api.php?action=query&prop=imageinfo&iiprop=size&format=json&origin=*&titles=' +
+      encodeURIComponent('File:' + m[1].replace(/_/g, ' '));
+    return fetch(url).then(function (r) { return r.json(); }).then(function (j) {
+      var pages = (j && j.query && j.query.pages) || {}, pg = pages[Object.keys(pages)[0]];
+      var ii = pg && pg.imageinfo && pg.imageinfo[0];
+      if (!(ii && ii.width > 0 && ii.height > 0)) throw new Error('no size');
+      return [PF.scaleWcs(w, ii.width, ii.height), ii.width + ' \u00d7 ' + ii.height + ' pixels, the original on Commons'];
+    });
+  }
+  function _fillSaveMenu(menu) {
+    menu.innerHTML = '';
+    var mine = picWanted, PF = global.GeosonifySkyPicfit;
+    if (!mine || !mine.loaded || !mine.loaded.wcs || !PF || !PF.wcsHeaderText) return;
+    var items = [
+      ['FITS WCS header', function () {
+        _wcsForFile().then(function (r) {
+          _saveText(PF.wcsHeaderText(r[0], { name: _picFileName(), link: _shareLink(), date: new Date().toISOString().slice(0, 10) }), _picBase() + '.wcs.txt');
+          _toast('FITS WCS header for ' + _picFileName() + ' (' + r[1] + ')');
+        }).catch(function () { _toast('Could not find the size of the picture\u2019s own file, so nothing was saved', 'error'); });
+      }],
+      ['AVM tags (.xmp)', function () {
+        _wcsForFile().then(function (r) {
+          _saveText(PF.avmXmp(r[0], { name: _picLabel(), link: _shareLink() }), _picBase() + '.xmp', 'application/rdf+xml');
+          _toast('AVM tags for ' + _picFileName() + ' (' + r[1] + ')');
+        }).catch(function () { _toast('Could not find the size of the picture\u2019s own file, so nothing was saved', 'error'); });
+      }]
+    ];
+    if (mine.own && mine.loaded.imgFormat === 'jpeg') {
+      items.push(['This picture with AVM tags (.jpg)', function () {
+        fetch(mine.loaded.blobUrl).then(function (r) { return r.arrayBuffer(); }).then(function (buf) {
+          var out = PF.jpegWithXmp(new Uint8Array(buf), PF.avmXmp(mine.loaded.wcs, { name: _picLabel(), link: _shareLink() }));
+          if (!out) throw new Error('not a JPEG');
+          _saveText(new Blob([out], { type: 'image/jpeg' }), _picBase() + '_avm.jpg');
+          _toast('The picture as shown here (' + mine.loaded.width + ' \u00d7 ' + mine.loaded.height + ' pixels), with AVM tags written in');
+        }).catch(function () { _toast('Could not write the tags into this picture', 'error'); });
+      }]);
+    }
+    items.forEach(function (it) {
+      var b = el('button', 'text-align:left; padding:6px 10px; border-radius:8px; border:1px solid #334155; background:#0b0f19; ' +
+        'color:#e5e7eb; cursor:pointer; font-size:12.5px; white-space:nowrap;');
+      b.type = 'button'; b.textContent = it[0];
+      b.addEventListener('click', function (ev) { ev.stopPropagation(); menu.style.display = 'none'; it[1](); });
+      menu.appendChild(b);
+    });
+  }
+
   function getPicture() {
     if (picWanted && picWanted.own) {
       var PF = global.GeosonifySkyPicfit;
@@ -1153,7 +1253,7 @@
      ESA/Webb and ESO do). Placed by three corners (GeosonifySkyPicfit: a TAN
      plane at the picture's middle), lined up by Match stars, or read from a
      WCS header such as astrometry.net's. */
-  var PICFIT_SRC = 'js/lib/geosonify-sky-picfit.js?v=20261206';
+  var PICFIT_SRC = 'js/lib/geosonify-sky-picfit.js?v=20261220';
   var _picfitP = null;
   function _picfitLib() {
     if (global.GeosonifySkyPicfit) return Promise.resolve(global.GeosonifySkyPicfit);
@@ -1229,12 +1329,22 @@
       return _loadPixels(PF.pixelUrls(pic)).then(function (L) {
         if (picWanted !== mine) { try { URL.revokeObjectURL(L.blobUrl); } catch (e) {} return; }
         mine.loaded = L;
+        // v0.20: a picture that carries AVM tags (WorldWide Telescope's and
+        // observatories' format, or one saved from here) places itself.
+        var avmP = (!mine.corners && !spec.header) ? _avmCorners(L, PF) : Promise.resolve(null);
+        return avmP.then(function (k) {
+        if (picWanted !== mine) return;
+        if (k) { mine.corners = k; spec = Object.assign({}, spec, { fit: true }); mine.fromAvm = true; }
         if (!mine.corners && spec.header) {
           var h = spec.header;
           mine.corners = PF.wcsToCorners(h.wcs, h.width || L.width, h.height || L.height, h.origin);
           if (!mine.corners) throw new Error('the header does not place the picture');
         }
         var placed = !mine.corners;
+        // B28 (20 Dec): a sky link with pic= and no picfit= arrives before the
+        // sky has a centre (no renderer, no mark yet); wait for one.
+        return (placed ? _whenCentre() : Promise.resolve()).then(function () {
+        if (picWanted !== mine) return;
         if (placed) {
           var c = renderer ? renderer.getCenter() : [mark.ra, mark.dec], f = renderer ? renderer.getFovDeg() : 1;
           mine.corners = PF.cornersInView(c[0], c[1], f || 1, L.width, L.height);
@@ -1242,7 +1352,10 @@
         L.wcs = PF.cornersToWcs(mine.corners, L.width, L.height);
         applyPicture(!!spec.fit && !placed);
         emit('picture', getPicture());
+        if (mine.fromAvm) _toast('Placed from the picture\u2019s own AVM tags');
         if (spec.match || placed) mine.matchWhenShown = true;
+        });
+        });
       });
     }).catch(function (e) {
       if (picWanted !== mine) return;
@@ -1251,6 +1364,40 @@
     });
     emit('picture', getPicture());
     return true;
+  }
+  // Resolves once the sky has a centre to put a picture in (30 s at most).
+  function _whenCentre() {
+    return new Promise(function (res, rej) {
+      var t0 = Date.now();
+      (function poll() {
+        if (renderer || mark) return res();
+        if (Date.now() - t0 > 30000) return rej(new Error('the sky view never opened'));
+        setTimeout(poll, 250);
+      })();
+    });
+  }
+  // Corners from AVM tags in the picture's bytes (JPEG XMP), or null.
+  function _avmCorners(L, PF) {
+    if (!L.blobUrl || typeof fetch !== 'function') return Promise.resolve(null);
+    var xmp = null;
+    return fetch(L.blobUrl).then(function (r) { return r.arrayBuffer(); }).then(function (buf) {
+      var text = new TextDecoder('latin1').decode(new Uint8Array(buf.slice(0, Math.min(buf.byteLength, 1000000))));
+      var i = text.indexOf('<x:xmpmeta'), j = text.indexOf('</x:xmpmeta>');
+      if (i < 0 || j < 0 || text.indexOf('avm:Spatial.') < 0) return null;
+      xmp = text.slice(i, j);
+      return _picsLib();
+    }).then(function (P) {
+      if (!P || !xmp) return null;
+      var w = P.wcsFromAvm(xmp, L.width, L.height);
+      if (!w || !/^RA---TAN/.test(w.CTYPE1)) return null;
+      // Spatial.CDMatrix (deprecated in AVM 1.2, written here) keeps a skewed fit exactly.
+      var cdm = P.avmValues(xmp, 'Spatial.CDMatrix'), dim = P.avmValues(xmp, 'Spatial.ReferenceDimension');
+      if (cdm && cdm.length === 4 && cdm.every(function (x) { return isFinite(+x) && x !== ''; })) {
+        var fx = dim && +dim[0] ? L.width / +dim[0] : 1, fy = dim && +dim[1] ? L.height / +dim[1] : fx;
+        w.CD1_1 = +cdm[0] / fx; w.CD1_2 = +cdm[1] / fy; w.CD2_1 = +cdm[2] / fx; w.CD2_2 = +cdm[3] / fy;
+      }
+      return PF.wcsToCorners(w, L.width, L.height, 'bottom');
+    }).catch(function () { return null; });
   }
   function setOwnCorners(k) {
     var mine = picWanted, PF = global.GeosonifySkyPicfit;
@@ -2571,6 +2718,11 @@
           order = Math.max(MIN_ORDER, Math.min(MAX_ORDER, wantOrder));
         }
       } catch (e) {}
+    }
+
+    // v0.20: a picture that arrived before the view opened is framed now.
+    if (picWanted && picWanted.loaded && picWanted.frameWanted && renderer) {
+      try { applyPicture(true); } catch (e) {}
     }
 
     // Not over a carried shape the view has just been framed on (v0.8): the

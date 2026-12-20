@@ -637,6 +637,27 @@ window.GeosonifyGeoHack = (function () {
               <textarea id="pictureWcsText" rows="3" placeholder="…or paste the header (CTYPE1, CRVAL1, CRPIX1, CD1_1 …)" spellcheck="false" style="width:100%; box-sizing:border-box; margin-top:6px; font:11px ui-monospace,monospace; padding:5px; border:1px solid #ccc; border-radius:4px;"></textarea>
               <button id="pictureWcsPlace" class="btn btn-secondary" style="padding:5px 12px; font-size:12px; margin-top:4px;">Place on the sky</button>
             </details>
+            <details style="font-size:12px; color:#666; margin-bottom:8px;">
+              <summary style="cursor:pointer;">Already placed in GIS? A world file (.jgw, .pgw, .tfw, .wld)</summary>
+              <div style="margin-top:6px;">Give the picture's address above, then load its world file, with its <code>.prj</code> or <code>.aux.xml</code> if it has one (or paste the six numbers), and it goes straight onto the map.</div>
+              <div style="display:flex; gap:6px; align-items:center; margin-top:6px; flex-wrap:wrap;">
+                <input type="file" id="pictureWorldFile" multiple accept=".jgw,.pgw,.tfw,.gfw,.bpw,.j2w,.wld,.prj,.xml,.txt" style="font-size:12px; max-width:100%;" />
+              </div>
+              <textarea id="pictureWorldText" rows="3" placeholder="…or paste the six numbers" spellcheck="false" style="width:100%; box-sizing:border-box; margin-top:6px; font:11px ui-monospace,monospace; padding:5px; border:1px solid #ccc; border-radius:4px;"></textarea>
+              <div style="display:flex; gap:6px; align-items:center; margin-top:4px; flex-wrap:wrap;">
+                <label for="pictureWorldCrs">Coordinates:</label>
+                <select id="pictureWorldCrs" style="font-size:12px;">
+                  <option value="auto">From the .prj, or guessed</option>
+                  <option value="wgs84">Degrees (WGS84)</option>
+                  <option value="nztm">NZTM2000 (EPSG:2193)</option>
+                  <option value="webmerc">Web Mercator (EPSG:3857)</option>
+                  <option value="bng">British National Grid (EPSG:27700)</option>
+                  <option value="utm">UTM or MGA zone…</option>
+                </select>
+                <input type="text" id="pictureWorldZone" placeholder="59S" maxlength="3" style="display:none; width:44px; font-size:12px; padding:3px 5px; border:1px solid #ccc; border-radius:4px;" aria-label="UTM zone, such as 59S" />
+                <button id="pictureWorldPlace" class="btn btn-secondary" style="padding:5px 12px; font-size:12px;">Place on the map</button>
+              </div>
+            </details>
           </div>
 
           <!-- URL panel (hidden by default) -->
@@ -1279,8 +1300,9 @@ window.GeosonifyGeoHack = (function () {
 <script src="js/features/map-manager.js?v=20261203b"></script>
 <script src="js/features/cell-outline.js?v=20261029a"></script>
 <script src="js/features/gps-tracking.js?v=20260109"></script>
-<script src="js/features/shape-import.js?v=20261122c"></script>
+<script src="js/features/shape-import.js?v=20261219"></script>
 <script src="js/features/geojson-export.js?v=20261205"></script>
+<script src="js/features/annotation-export.js?v=20261219"></script>
 <script src="js/features/wkt.js?v=20261119a"></script>
 <script src="js/features/property-import.js?v=20260616a"></script>
 <script src="js/pocket-mode.js"></script>
@@ -1325,7 +1347,7 @@ window.GeosonifyGeoHack = (function () {
 -->
 <script>
 (function () {
-  var PACK = ["js/lib/geosonify-sky-panel.js?v=20261212", "js/lib/geosonify-sky-renderer.js?v=20260731", "js/lib/geosonify-sky-shapes.js?v=20260731", "js/lib/geosonify-sky-aladin.js?v=20261206b", "js/lib/geosonify-sky-zoom.js?v=20260801", "js/lib/geosonify-sky-view.js?v=20261212", "js/lib/geosonify-sky-lookup.js?v=20261115a", "js/lib/geosonify-sky-track.js?v=20260801"];
+  var PACK = ["js/lib/geosonify-sky-panel.js?v=20261212", "js/lib/geosonify-sky-renderer.js?v=20260731", "js/lib/geosonify-sky-shapes.js?v=20260731", "js/lib/geosonify-sky-aladin.js?v=20261206b", "js/lib/geosonify-sky-zoom.js?v=20260801", "js/lib/geosonify-sky-view.js?v=20261220", "js/lib/geosonify-sky-lookup.js?v=20261115a", "js/lib/geosonify-sky-track.js?v=20260801"];
   var real = null, loading = null, queue = [];
   function load() {
     if (loading) return loading;
@@ -1449,11 +1471,12 @@ window.GeosonifyGeoHack = (function () {
 <script src="js/lib/geosonify-starpin-map.js?v=20261010a"></script>
 <script src="js/lib/geosonify-healpix-lattice.js?v=20261130a"></script>
 <script src="js/lib/geosonify-sky-flip.js?v=20261119b"></script>
-<script src="js/lib/geosonify-annotations.js?v=20261014c"></script>
+<script src="js/lib/geosonify-annotations.js?v=20261219"></script>
 <!-- pic= / picfit=: a picture lined up on the Earth map, carried in the link (WP3.10). -->
-<script src="js/lib/geosonify-picture.js?v=20261208b"></script>
+<script src="js/lib/geosonify-worldfile.js?v=20261219"></script>
+<script src="js/lib/geosonify-picture.js?v=20261220"></script>
 <!-- pic= on a sky link: a picture lined up on the sky (TAN corners, WCS headers, star matching; WP3.9 step 3). -->
-<script src="js/lib/geosonify-sky-picfit.js?v=20261206"></script>
+<script src="js/lib/geosonify-sky-picfit.js?v=20261220"></script>
 <!-- ?wander=: the Sun, Moon and planets as paths. Astronomy Engine loads only when one is asked for. -->
 <script src="js/lib/geosonify-wanderers.js?v=20261129a"></script>
 <script src="js/lib/geosonify-moc.js?v=20261129b"></script>
@@ -1461,7 +1484,7 @@ window.GeosonifyGeoHack = (function () {
 <script src="js/lib/decimal.min.js?v=20260622"></script>
 <script src="js/lib/geosonify-precision.js?v=20261212"></script>
 <script src="js/lib/import-accuracy.js?v=20260613"></script>
-<script src="js/lib/track-simplify.js?v=20261218"></script>
+<script src="js/lib/track-simplify.js?v=20261219"></script>
 <script src="js/lib/geosonify-chessboard-lib_v1_0.js?v=20260623"></script>
 <!-- Maps hand-off: pin links and the &nav directions sheet. Before card-renderer and the entry panels, which use it. -->
 <script src="js/ui/geosonify-nav.js?v=20261031a"></script>
@@ -1472,9 +1495,9 @@ window.GeosonifyGeoHack = (function () {
 <script src="js/lib/geosonify-bip39-entry.js?v=20261115a"></script>
 <script src="js/lib/geosonify-hpwords-entry.js?v=20261212"></script>
 <!-- The FAQ and Examples text (70 KB) loads when its tab first opens (WP1.3). -->
-<script>window.GEOSONIFY_FAQ_SRC = 'js/lib/faq-data.js?v=20261218b';</script>
+<script>window.GEOSONIFY_FAQ_SRC = 'js/lib/faq-data.js?v=20261220b';</script>
 <script src="js/ui/faq-ui.js?v=20261206"></script>
-<script src="js/ui/tour.js?v=20261212a"></script>
+<script src="js/ui/tour.js?v=20261220"></script>
   <script>
     // ============== GeoMath Module Compatibility ==============
     // These aliases allow existing code to work with the extracted geo-math module
@@ -11364,9 +11387,9 @@ function encodeRaw(sol) {
       _setTolM(_tolAuto);
     }
 
-    function _simplifyTol(points, tolM) {
+    function _simplifyTol(points, tolM, keep) {
       if (typeof TrackSimplify === 'undefined') return points.slice();
-      return TrackSimplify.simplify(points, tolM).points;
+      return TrackSimplify.simplify(points, tolM, keep).points;
     }
 
     function initGpxPreviewMap() {
@@ -11426,7 +11449,7 @@ function encodeRaw(sol) {
 
       const tolM = _currentTolM();
       if (typeof TrackSimplify !== 'undefined') {
-        const r = TrackSimplify.simplify(gpxOriginalCoords, tolM);
+        const r = TrackSimplify.simplify(gpxOriginalCoords, tolM, _keepIn(0, gpxOriginalCoords.length));
         gpxSimplifiedCoords = r.points;
         _gpxMaxDevM = r.maxDevM;
       } else {
@@ -11903,7 +11926,7 @@ function encodeRaw(sol) {
         if (ext === 'geojson' || ext === 'json') {
           try {
             const result = ShapeImport.parseGeoJSONText(text);
-            processLoadedShape(result.coords, file.name, result.groups);
+            processLoadedShape(result.coords, file.name, result.groups, result.annotations);
           } catch (err) {
             showToast('Failed to parse GeoJSON: ' + err.message, 'error');
           }
@@ -12096,8 +12119,88 @@ function encodeRaw(sol) {
       });
     }
 
-    function processLoadedShape(coords, sourceName, groups) {
-      _nextShapeOrigin = 'import';   // the shape the Import buttons make next (D1)
+    /*
+      Labels and colours read back from a Geosonify GeoJSON export
+      (ShapeImport, annotation features), matched to the imported vertices by
+      position and bound to them. Simplifying then keeps every label whose
+      vertex survives, and a styled run stays styled (GeosonifyAnnotations
+      rebind). A link that carried its own lbl= / sty= keeps those instead.
+    */
+    // nearM: a point with no vertex at its exact position goes on the nearest
+    // vertex within this many metres (GPX waypoints beside a track); 0 = exact only.
+    let _importKeep = null;     // vertices the simplifier must keep (labelled, styled, run ends)
+    function applyImportedAnnotations(list, verts, nearM) {
+      if (!list || !list.length || typeof GeosonifyAnnotations === 'undefined') return 0;
+      const own = GeosonifyAnnotations.get();
+      if (own && !GeosonifyAnnotations.isBound()) return 0;
+      const v = verts.map(p => Array.isArray(p) ? [p[0], p[1]] : [p.lat, p.lon]);
+      const EPS = 1e-7;
+      const dlon = (a, b) => ((a - b) % 360 + 540) % 360 - 180;
+      const at = (q, from) => {
+        for (let i = from || 0; i < v.length; i++) {
+          if (Math.abs(v[i][0] - q.lat) < EPS && Math.abs(dlon(v[i][1], q.lon)) < EPS) return i;
+        }
+        if (!nearM) return -1;
+        let best = -1, bd = nearM;
+        const ky = 111195, kx = ky * Math.cos(q.lat * Math.PI / 180);
+        for (let i = from || 0; i < v.length; i++) {
+          const dy = (v[i][0] - q.lat) * ky, dx = dlon(v[i][1], q.lon) * kx, d = Math.sqrt(dx * dx + dy * dy);
+          if (d <= bd) { bd = d; best = i; }
+        }
+        return best;
+      };
+      // Palette letters back where the colour is one of them, so links stay short.
+      const pal = GeosonifyAnnotations.PALETTE || {};
+      const token = hex => { for (const k in pal) if (pal[k].replace('#', '') === hex) return k; return hex; };
+      const styleOf = st => {
+        if (!st) return null;
+        let w = st.width != null ? Math.round(Math.min(12, Math.max(0.5, st.width)) * 10) / 10 : null;
+        return GeosonifyAnnotations.parseStyle(token(st.color) + (w != null ? ',w' + w : '') + (st.dash ? ',dash' : ''));
+      };
+      const ann = GeosonifyAnnotations.empty();
+      let n = 0;
+      list.forEach(a => {
+        if (a.kind === 'point') {
+          const i = at(a);
+          if (i < 0) return;
+          if (a.label && GeosonifyAnnotations.addLabel(ann, i + ':' + a.label)) n++;
+          const st = styleOf(a.style);
+          if (st) { ann.points[i] = st; n++; }
+        } else if (a.kind === 'sides') {
+          const i = at(a.from), j = i < 0 ? -1 : at(a.to, i + 1);
+          const st = styleOf(a.style);
+          if (i < 0 || j <= i || !st) return;
+          for (let k = i; k < j; k++) ann.segments[k] = st;
+          n++;
+        }
+      });
+      if (!n) return 0;
+      GeosonifyAnnotations.set(ann);
+      GeosonifyAnnotations.sync(v);      // bind to the imported vertices now
+      // Keep labelled and styled points, and the ends of every styled run,
+      // through simplification.
+      const keep = new Set();
+      Object.keys(ann.labels).forEach(i => keep.add(+i));
+      Object.keys(ann.points).forEach(i => keep.add(+i));
+      Object.keys(ann.segments).forEach(i => {
+        i = +i;
+        const st = ann.segments[i], prev = ann.segments[i - 1], next = ann.segments[i + 1];
+        const key = x => x ? [x.color, x.width, x.dash].join('|') : '';
+        if (key(prev) !== key(st)) keep.add(i);
+        if (key(next) !== key(st)) keep.add(i + 1);
+      });
+      _importKeep = Array.from(keep).sort((a, b) => a - b);
+      return n;
+    }
+    // The indices of _importKeep that fall in points[from .. from+len-1], local.
+    function _keepIn(from, len) {
+      if (!_importKeep) return null;
+      return _importKeep.filter(i => i >= from && i < from + len).map(i => i - from);
+    }
+
+    function processLoadedShape(coords, sourceName, groups, annotations) {
+      _nextShapeOrigin = 'import';
+      _importKeep = null;   // the shape the Import buttons make next (D1)
       const _src = (typeof ShapeImport !== 'undefined' && ShapeImport.takeLastSource) ? ShapeImport.takeLastSource() : null;
       if (!coords || coords.length === 0) {
         showToast('No coordinates found' + (sourceName ? ' from ' + sourceName : ''), 'error');
@@ -12114,6 +12217,9 @@ function encodeRaw(sol) {
       
       // Convert to gpxOriginalCoords format (with distance but no time)
       gpxOriginalCoords = ShapeImport.toGpxCoordArray(coords);
+      // Labels and colours that came with a Geosonify GeoJSON export.
+      try { applyImportedAnnotations(annotations, _pendingImportGroups ? [].concat(..._pendingImportGroups) : coords); }
+      catch (e) { console.warn('[geosonify] imported labels:', e); }
       
       document.getElementById('gpxInfo').style.display = 'block';
       document.getElementById('gpxPointCount').textContent = 
@@ -12725,7 +12831,7 @@ function encodeRaw(sol) {
             document.getElementById('gpxUrl').value = value;
             document.getElementById('shapeImportLoadingText').textContent = 'Fetching GeoJSON...';
             const gjResult = await ShapeImport.fetchGeoJSON(value);
-            processLoadedShape(gjResult.coords, gjResult.name || 'GeoJSON', gjResult.groups);
+            processLoadedShape(gjResult.coords, gjResult.name || 'GeoJSON', gjResult.groups, gjResult.annotations);
             break;
             
           case 'kml':
@@ -13105,6 +13211,7 @@ function encodeRaw(sol) {
     // Shared function to process loaded GPX text
     function processLoadedGPX(gpxText, sourceName) {
       _nextShapeOrigin = 'import';
+      _importKeep = null;
       const _gsrc = (typeof ShapeImport !== 'undefined' && ShapeImport.takeLastSource) ? ShapeImport.takeLastSource() : null;
       _importProvenance = { src: _gsrc || (sourceName ? { source: 'imported GPX: ' + sourceName } : null), first: null, n: null, gpx: true };
       gpxOriginalCoords = parseGPX(gpxText);
@@ -13113,6 +13220,19 @@ function encodeRaw(sol) {
         showToast('No coordinates found in GPX' + (sourceName ? ' from ' + sourceName : ''), 'error');
         return;
       }
+      // Named waypoints beside a track become labels on its nearest point
+      // (within 20 m): a Geosonify GPX export's labels, or a walk's car park.
+      try {
+        const xml = new DOMParser().parseFromString(gpxText, 'text/xml');
+        if (xml.querySelector('trkpt, rtept')) {
+          const list = Array.from(xml.querySelectorAll('wpt')).map(w => {
+            const nm = w.querySelector('name');
+            return { kind: 'point', lat: parseFloat(w.getAttribute('lat')), lon: parseFloat(w.getAttribute('lon')),
+                     label: nm ? nm.textContent : null, style: null };
+          }).filter(a => a.label && isFinite(a.lat) && isFinite(a.lon));
+          applyImportedAnnotations(list, gpxOriginalCoords, 20);
+        }
+      } catch (e) { console.warn('[geosonify] GPX waypoints:', e); }
       
       document.getElementById('gpxInfo').style.display = 'block';
       document.getElementById('gpxPointCount').textContent = 
@@ -13190,7 +13310,7 @@ function encodeRaw(sol) {
       try {
         if (format === 'geojson') {
           const result = await ShapeImport.fetchGeoJSON(url);
-          processLoadedShape(result.coords, result.name || 'GeoJSON', result.groups);
+          processLoadedShape(result.coords, result.name || 'GeoJSON', result.groups, result.annotations);
         } else if (format === 'kml') {
           const result = await ShapeImport.fetchKML(url);
           processLoadedShape(result.coords, result.name || 'KML');
@@ -13206,7 +13326,7 @@ function encodeRaw(sol) {
             // Looks like JSON — try GeoJSON
             try {
               const result = ShapeImport.parseGeoJSONText(text);
-              processLoadedShape(result.coords, 'GeoJSON', result.groups);
+              processLoadedShape(result.coords, 'GeoJSON', result.groups, result.annotations);
               loadingEl.style.display = 'none';
               showToast('GeoJSON loaded from URL');
               return;
@@ -13300,8 +13420,10 @@ function encodeRaw(sol) {
       // For multi-polygon, apply simplification per group
       if (_pendingImportGroups && _pendingImportGroups.length > 1) {
         const tolM = _currentTolM();
+        let _off = 0;
         const coordGroups = _pendingImportGroups.map(g => {
-          const simplified = _simplifyTol(g, tolM);
+          const simplified = _simplifyTol(g, tolM, _keepIn(_off, g.length));
+          _off += g.length;
           return simplified.map(c => [c.lat, c.lon]);
         });
         coordGroups._roles = _pendingImportGroups.map(g => g._hole ? 'hole' : 'outer');   // WP2.1: holes survive import
@@ -13771,6 +13893,20 @@ function encodeRaw(sol) {
       }
     }
     
+    // Labels and colours (lbl= / sty=) for the Earth exports, numbered as the
+    // link numbers them (js/features/annotation-export.js). null when the
+    // shape has none, or the module is missing.
+    function exportAnnotations() {
+      if (typeof GeosonifyAnnotationExport === 'undefined' || typeof GeosonifyAnnotations === 'undefined') return null;
+      try {
+        const ann = GeosonifyAnnotations.get();
+        if (!ann) return null;
+        const c = GeosonifyAnnotationExport.collect(ann, annotationGroups(),
+          (lastSolution && lastSolution.segmentModes) || null);
+        return (c.points.length || c.runs.length) ? c : null;
+      } catch (e) { console.warn('[geosonify] export labels:', e); return null; }
+    }
+
     function generateGPX(points, name, isLoop) {
       const timestamp = new Date().toISOString();
       let gpx = `<?xml version="1.0" encoding="UTF-8"?>
@@ -13782,7 +13918,7 @@ function encodeRaw(sol) {
     <name>${name}</name>
     <time>${timestamp}</time>
   </metadata>
-  <trk>
+${(() => { const c = exportAnnotations(); const w = c ? GeosonifyAnnotationExport.gpxWaypoints(c) : []; return w.length ? w.join('\n') + '\n' : ''; })()}  <trk>
     <name>${name}</name>
     <trkseg>
 `;
@@ -13861,7 +13997,7 @@ function encodeRaw(sol) {
         <coordinates>${points[points.length-1][1].toFixed(7)},${points[points.length-1][0].toFixed(7)},0</coordinates>
       </Point>
     </Placemark>` : ''}
-  </Document>
+${(() => { const c = exportAnnotations(); if (!c) return ''; const k = GeosonifyAnnotationExport.kml(c); return k.styles.concat(k.placemarks).join('\n') + '\n'; })()}${(() => { try { return (typeof GeosonifyPicture !== 'undefined' && GeosonifyPicture.get() && !isSkyFrameNow()) ? GeosonifyPicture.groundOverlay('    ') : ''; } catch (e) { return ''; } })()}  </Document>
 </kml>`;
       
       return kml;
@@ -13995,6 +14131,13 @@ function encodeRaw(sol) {
       const fc = GeosonifyGeoJSON.build(parts, {
         geod: geodesic.Geodesic.WGS84, toleranceM: 1, properties: geojsonExportProps(name)
       });
+      // Labels and colours follow the shape as their own features (the shape
+      // stays features[0]).
+      const ann = exportAnnotations();
+      if (ann && fc.features[0] && fc.features[0].geometry) {
+        fc.features = fc.features.concat(GeosonifyAnnotationExport.geojsonFeatures(ann, GeosonifyGeoJSON.build,
+          { geod: geodesic.Geodesic.WGS84, toleranceM: 1 }));
+      }
       downloadFile(JSON.stringify(fc), name.toLowerCase().replace(/\s+/g, '_') + '.geojson', 'application/geo+json');
     }
 
@@ -14065,10 +14208,64 @@ function encodeRaw(sol) {
         };
         if (window.GeosonifySkyPicfit) go2(window.GeosonifySkyPicfit);
         else {
-          const sc = document.createElement('script'); sc.src = 'js/lib/geosonify-sky-picfit.js?v=20261206';
+          const sc = document.createElement('script'); sc.src = 'js/lib/geosonify-sky-picfit.js?v=20261220';
           sc.onload = () => go2(window.GeosonifySkyPicfit); sc.onerror = () => showToast('Could not load the sky picture code', 'error');
           document.head.appendChild(sc);
         }
+      });
+    })();
+    // A picture placed by a world file (WP3.10 slice 3): its address above, the
+    // world file and any .prj / .aux.xml loaded or pasted here.
+    (function () {
+      const inp = document.getElementById('pictureAddress'), files = document.getElementById('pictureWorldFile'),
+            text = document.getElementById('pictureWorldText'), crsSel = document.getElementById('pictureWorldCrs'),
+            zone = document.getElementById('pictureWorldZone'), place = document.getElementById('pictureWorldPlace');
+      if (!inp || !files || !place) return;
+      let loaded = { world: null, crs: null, names: [] };
+      crsSel.addEventListener('change', () => { zone.style.display = crsSel.value === 'utm' ? '' : 'none'; });
+      files.addEventListener('change', () => {
+        loaded = { world: null, crs: null, names: [] };
+        const list = Array.from(files.files || []);
+        Promise.all(list.map(f => f.text().then(t => [f.name, t]))).then(pairs => {
+          pairs.forEach(([name, t]) => {
+            loaded.names.push(name);
+            if (/\.(prj|xml)$/i.test(name)) { const c = GeosonifyWorldFile.crsFromText(t); if (c) loaded.crs = c; }
+            else if (GeosonifyWorldFile.parse(t)) loaded.world = t;
+          });
+          if (!loaded.world && !text.value.trim()) showToast('No world file among those: it is six numbers, one per line', 'error');
+          else if (loaded.crs) showToast('Coordinates: ' + GeosonifyWorldFile.label(loaded.crs));
+        }).catch(() => showToast('Could not read those files', 'error'));
+      });
+      place.addEventListener('click', () => {
+        if (typeof GeosonifyPicture === 'undefined' || typeof GeosonifyWorldFile === 'undefined') return;
+        const WF = GeosonifyWorldFile;
+        const pic = GeosonifyPicture.normalise(inp.value);
+        if (!pic || !GeosonifyPicture.resolve(pic)) { showToast('Give the picture\u2019s address above first', 'error'); return; }
+        const w = WF.parse(text.value.trim() || loaded.world || '');
+        if (!w) { showToast('Load the world file or paste its six numbers first', 'error'); return; }
+        let crs = crsSel.value;
+        if (crs === 'utm') {
+          const m = /^\s*(\d{1,2})\s*([NnSs])\s*$/.exec(zone.value || '');
+          if (!m || +m[1] < 1 || +m[1] > 60) { showToast('Give the UTM zone, such as 59S or 33N', 'error'); return; }
+          crs = 'utm:' + (+m[1]) + m[2].toUpperCase();
+        } else if (crs === 'auto') {
+          crs = loaded.crs || WF.guess(w);
+          if (!crs) { showToast('The world file does not say its coordinates: choose them in the list', 'error'); return; }
+        }
+        if (!WF.known(crs)) { showToast('Those coordinates cannot be used here', 'error'); return; }
+        place.disabled = true;
+        GeosonifyPicture.originalSize(pic).then(sz => {
+          const k = WF.cornersFrom(w, sz[0], sz[1], crs);
+          if (!k) { showToast('That world file does not put the picture anywhere on Earth in ' + WF.label(crs), 'error'); return; }
+          GeosonifyPicture.set(pic, k, { fit: true });
+          const off = WF.accuracyM(w, sz[0], sz[1], crs, k);
+          showToast('Picture placed from its world file (' + WF.label(crs) + ', ' + sz[0] + ' × ' + sz[1] + ' pixels)' +
+            (off != null && off >= 1 ? '. Its middle is within ' + (off < 1000 ? Math.round(off) + ' m' : (off / 1000).toFixed(1) + ' km') +
+              ' of the projected grid: line it up by hand (✎) if that matters' : ''));
+          try { const c = MapManager.getMap().getContainer(), r = c.getBoundingClientRect();
+                if (r.bottom < 80 || r.top > window.innerHeight - 80) c.scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch (e) {}
+        }).catch(err => showToast(err.message || 'Could not find the picture\u2019s size', 'error'))
+          .finally(() => { place.disabled = false; });
       });
     })();
     // A picture put on, moved or taken off changes what links carry.
@@ -14084,7 +14281,7 @@ function encodeRaw(sol) {
       try {
         if (typeof GeosonifyPicture === 'undefined') return;
         if ((typeof lastSolution !== 'undefined' && lastSolution) || (typeof currentCardCoord !== 'undefined' && currentCardCoord)) return;
-        const keep = location.search.replace(/^\?/, '').split('&').filter(part => part && !/^(pic|picfit|picop)(=|$)/.test(part));
+        const keep = location.search.replace(/^\?/, '').split('&').filter(part => part && !/^(pic|picfit|picop|picswipe)(=|$)/.test(part));
         const add = GeosonifyPicture.queryParams().replace(/^&/, '');
         const q = keep.concat(add ? add.split('&') : []).join('&');
         const next = location.pathname + (q ? '?' + q : '') + location.hash;
@@ -14113,7 +14310,7 @@ function encodeRaw(sol) {
           label = 'pasted WKT';
         }
         const result = ShapeImport.parseGeoJSONText(gjText);
-        processLoadedShape(result.coords, label, result.groups);
+        processLoadedShape(result.coords, label, result.groups, result.annotations);
       } catch (err) {
         showToast('Could not read that: ' + err.message, 'error');
       }
