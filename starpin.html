@@ -924,7 +924,7 @@ body{padding:0;display:block;gap:0;background:#070A14;overscroll-behavior:none}
   var nextHeading = null;
   // A stop is done when collected: a corner by name, a starpin by source id.
   function stopDone(st) {
-    return st.kind === 'star' ? !!starsHave[starKey(st.name)] : !!collected[csName(st.name)];
+    return st.kind === 'star' ? !!starsHave[findKey(st.name)] : !!collected[csName(st.name)];
   }
   // Stops skipped on the map (tap a numbered stop): left out of plans and
   // walks for the rest of this visit. Keyed by position.
@@ -1035,11 +1035,14 @@ body{padding:0;display:block;gap:0;background:#070A14;overscroll-behavior:none}
   function sourceIdOf(v) {
     return (String(v == null ? '' : v).match(/(\d{5,})\s*$/) || [])[1] || '';
   }
+  // (Called findKey, not starKey: loadStars had a `var starKey` in this same
+  // scope, which replaced a function of that name with a string as soon as it
+  // ran. That variable is now starViewKey.)
   // "Have I got this star?" compares THIS, not the bare digits: the key carries
   // the catalogue release ("gdr3:5382…", "gdr4:5382…"), because a DR3 id and a
   // DR4 id can share digits without being the same star. sourceIdOf() stays
   // for what really is just the number (the tune's seed, the sky address).
-  function starKey(v) { return GeosonifyStarpinTarget.keyOf(v); }
+  function findKey(v) { return GeosonifyStarpinTarget.keyOf(v); }
   // The catalogue the game's stars come from: Gaia DR4 since Dec 2026 (GAVO's
   // gaia.dr4lite, its only source so far). DR3 finds stay valid and are
   // re-identified as the map passes over them: see reidentifyAround().
@@ -1107,7 +1110,7 @@ body{padding:0;display:block;gap:0;background:#070A14;overscroll-behavior:none}
     var best = null;
     log.current().forEach(function (r) {
       var k = r.target.cornerstone ? csName(r.target.cornerstone)
-                                   : starKey(r.target.starpin);
+                                   : findKey(r.target.starpin);
       if (k !== csName(key)) return;
       var a = null;
       try { a = S.assessRecord(r); } catch (e) {}
@@ -1120,7 +1123,7 @@ body{padding:0;display:block;gap:0;background:#070A14;overscroll-behavior:none}
   function visitedOn(key) {    if (!key) return null;
     var hits = log.current().filter(function (r) {
       if (r.target.cornerstone) return csName(r.target.cornerstone) === csName(key);
-      return r.target.starpin && starKey(r.target.starpin) === key;
+      return r.target.starpin && findKey(r.target.starpin) === key;
     });
     hits.sort(function (a, b) { return a.event.time_ms - b.event.time_ms; });
     return hits[0] || null;
@@ -1241,7 +1244,7 @@ body{padding:0;display:block;gap:0;background:#070A14;overscroll-behavior:none}
       // goes to the thin needle's corner (the one that moves a cell along)
       // instead, or nowhere.
       if (activeTab === 'star') {
-        g = nearestStar && !starsHave[starKey(nearestStar.star.name)] ? nearestStar.star : null;
+        g = nearestStar && !starsHave[findKey(nearestStar.star.name)] ? nearestStar.star : null;
       } else {
         var have = function (c) { return c && collected[csName(c.name)]; };
         g = thinPrimary ? thinCs : lastCs;
@@ -1308,12 +1311,12 @@ body{padding:0;display:block;gap:0;background:#070A14;overscroll-behavior:none}
       detailRow(dl, 'visit', verdictText(vr.verdict),
         vr.verdict === 'well-supported' ? 'ok' : vr.verdict === 'not-supported' ? 'bad' : null);
       b.appendChild(dl);
-      var vd = visitedOn(starKey(sp.name));
+      var vd = visitedOn(findKey(sp.name));
       if (vd) b.appendChild(visitedLine(vd));
       var supported = vr.verdict === 'well-supported' || vr.verdict === 'compatible';
       // "Closest approach so far" has to mean it. Offering to save 252 m when
       // the log already holds 1.9 m for the same star is a lie in the label.
-      var bestSoFar = bestApproachTo(starKey(sp.name));
+      var bestSoFar = bestApproachTo(findKey(sp.name));
       var wouldImprove = supported || bestSoFar == null || vr.distanceM < bestSoFar - 0.5;
       var sb = el('button', null, supported ? 'Bag this starpin'
         : wouldImprove
@@ -1987,7 +1990,7 @@ body{padding:0;display:block;gap:0;background:#070A14;overscroll-behavior:none}
         skip: function (st) { return !!nextSkip[stopKey(st)]; },
         isCollected: function (n) { return !!collected[csName(n)]; },
         stars: nextStars || undefined,
-        starHave: function (st) { return !!starsHave[starKey(st.name)]; },
+        starHave: function (st) { return !!starsHave[findKey(st.name)]; },
         rarity: function (m) { return F.starTier(m).rarity; }
       });
       nextPlan.from = o;                                   // where the trip starts (and ends, if round)
@@ -2920,8 +2923,8 @@ body{padding:0;display:block;gap:0;background:#070A14;overscroll-behavior:none}
       out.driveBy = /drive-?by/i.test(ar) || (r.fix && r.fix.source === 'drive-by');
       var t = r.target || {};
       if (t.starpin) {
-        var sid = starKey(t.starpin);
-        var live = map.stars().filter(function (x) { return starKey(x.name) === sid; })[0];
+        var sid = findKey(t.starpin);
+        var live = map.stars().filter(function (x) { return findKey(x.name) === sid; })[0];
         var mg = t.mag_g != null ? t.mag_g : (live && live.mag != null ? live.mag : null);
         var dly = t.dist_ly != null ? t.dist_ly : (live && live.distLy != null ? live.distLy : null);
         if (mg != null) { var st = F.starTier(mg); out.rarityKey = st.key; out.rarityLevel = Math.min(4, Math.round(st.rarity * 4)); out.extra = 'G ' + Number(mg).toFixed(1); }
@@ -2999,8 +3002,8 @@ body{padding:0;display:block;gap:0;background:#070A14;overscroll-behavior:none}
         // stars need coords; the feed item may carry them, else look up the catalogue
         if (target.lat_1e7 != null && target.lon_1e7 != null) { lat = target.lat_1e7 / 1e7; lon = target.lon_1e7 / 1e7; }
         else {
-          var sid = starKey(target.starpin);
-          var live = map.stars().filter(function (x) { return starKey(x.name) === sid; })[0];
+          var sid = findKey(target.starpin);
+          var live = map.stars().filter(function (x) { return findKey(x.name) === sid; })[0];
           if (live && live.ra != null) { var addr = S.starpinAddress(String(live.ra), String(live.dec)); lat = addr.lat_1e7 / 1e7; lon = addr.lon_1e7 / 1e7; }
         }
       }
@@ -3378,7 +3381,7 @@ body{padding:0;display:block;gap:0;background:#070A14;overscroll-behavior:none}
     th.appendChild(frame);
 
     var others = map.stars().filter(function (x) {
-      return starKey(x.name) !== starKey(st.name) && x.ra != null;
+      return findKey(x.name) !== findKey(st.name) && x.ra != null;
     });
     var marks = [];
     try {
@@ -3534,7 +3537,7 @@ body{padding:0;display:block;gap:0;background:#070A14;overscroll-behavior:none}
         row('from you', walk(dm, bb) + '  (' + skySep(dm) + ')');
         row('visit', verdictText(S.assessVisit(fix, { lat: st.lat, lon: st.lon }).verdict));
       }
-      var vrec = visitedOn(starKey(st.name));
+      var vrec = visitedOn(findKey(st.name));
       if (vrec) sm.appendChild(visitedLine(vrec));
       box.appendChild(sm);
       // You can always log. The verdict is DERIVED, so a record made from
@@ -3612,13 +3615,13 @@ body{padding:0;display:block;gap:0;background:#070A14;overscroll-behavior:none}
   // is a cone search at the centre. And because 1 arcsec is 30.92 m on the
   // ground at every latitude, the cone radius is just the view in metres
   // divided by 30.92 — the map scale and the sky scale are the same number.
-  var starTimer = null, starKey = '';
+  var starTimer = null, starViewKey = '';
   function loadStars(lat, lon, spanM) {
     if (!SN || !SN.lookupRemote) return;
     if (spanM > 8000) { flip.setStars([]); return; }        // too wide to be useful
     var k = lat.toFixed(4) + ',' + lon.toFixed(4) + ',' + Math.round(spanM / 200);
-    if (k === starKey) return;
-    starKey = k;
+    if (k === starViewKey) return;
+    starViewKey = k;
     clearTimeout(starTimer);
     starTimer = setTimeout(function () {
       // lookupRemote takes ARCMINUTES (checked against the module, not assumed).
@@ -4652,7 +4655,7 @@ body{padding:0;display:block;gap:0;background:#070A14;overscroll-behavior:none}
     flip.setBagged(Object.keys(collected));
     starsHave = {};
     log.current().forEach(function (r) {
-      if (r.target && r.target.starpin && S.collects(r)) starsHave[starKey(r.target.starpin)] = 1;
+      if (r.target && r.target.starpin && S.collects(r)) starsHave[findKey(r.target.starpin)] = 1;
     });
     // One pass at orders 12-14 feeds the map's patches; the log's cells
     // (orders 13 and 14, S.CELL_ORDERS) are the same result with order 12
@@ -4685,7 +4688,7 @@ body{padding:0;display:block;gap:0;background:#070A14;overscroll-behavior:none}
       return r.target && r.target.starpin &&
              r.target.lat_1e7 != null && r.target.lon_1e7 != null;
     }).map(function (r) {
-      return { id: starKey(r.target.starpin),
+      return { id: findKey(r.target.starpin),
                name: GeosonifyStarpinTarget.displayName(r.target.starpin),
                lat: r.target.lat_1e7 / 1e7, lon: r.target.lon_1e7 / 1e7,
                star: { name: GeosonifyStarpinTarget.displayName(r.target.starpin),
@@ -5275,8 +5278,8 @@ body{padding:0;display:block;gap:0;background:#070A14;overscroll-behavior:none}
       // magnitude is right there in the target; the card already prints it.
       if (r.target.mag_g != null && isFinite(r.target.mag_g))
         return Math.max(1, r.target.mag_g - 2);
-      var sid = starKey(r.target.starpin);
-      var cached = map.stars().filter(function (x) { return starKey(x.name) === sid; })[0];
+      var sid = findKey(r.target.starpin);
+      var cached = map.stars().filter(function (x) { return findKey(x.name) === sid; })[0];
       return cached && cached.mag != null ? Math.max(1, cached.mag - 2) : 13;
     }
     var mode = $('lg-sort').value;
@@ -5395,9 +5398,9 @@ body{padding:0;display:block;gap:0;background:#070A14;overscroll-behavior:none}
         // Records written before magnitudes were stored fall back to whatever
         // the catalogue is showing now; only if BOTH are silent is the class
         // omitted, rather than labelling half the log "unmeasured".
-        var sid0 = starKey(r.target.starpin);
+        var sid0 = findKey(r.target.starpin);
         var live = map.stars().filter(function (x) {
-          return starKey(x.name) === sid0; })[0];
+          return findKey(x.name) === sid0; })[0];
         var mg = r.target.mag_g != null ? r.target.mag_g
                : (live && live.mag != null ? live.mag : null);
         var dly = r.target.dist_ly != null ? r.target.dist_ly
@@ -5622,7 +5625,7 @@ body{padding:0;display:block;gap:0;background:#070A14;overscroll-behavior:none}
     }
     var sid = sourceIdOf(r.target.starpin);
     var cached = map.stars().filter(function (x) {
-      return starKey(x.name) === starKey(r.target.starpin); })[0] || {};
+      return findKey(x.name) === findKey(r.target.starpin); })[0] || {};
     var addr = null;
     try { addr = S.decodeSourceId(sid).quaternary; } catch (e) {}
     var n = 0, seen = {};
@@ -5735,11 +5738,11 @@ body{padding:0;display:block;gap:0;background:#070A14;overscroll-behavior:none}
     // Ask the catalogue the record belongs to: a DR3 record's id means
     // nothing in DR4, and the other way round.
     var cat = GeosonifyStarpinTarget.releaseOfTarget(r.target) === 'gaia-dr4' ? 'gaia4' : 'gaia';
-    var want = starKey(r.target.starpin);
+    var want = findKey(r.target.starpin);
     return Promise.resolve(SN.lookupRemote(dec, ra, { radiusArcmin: 0.4, limit: 20, catalogue: cat }))
       .then(function (list) {
         var hit = (list || []).map(function (n) { return n; }).filter(function (n) {
-          return starKey(n.star && n.star.name) === want; })[0];
+          return findKey(n.star && n.star.name) === want; })[0];
         if (!hit) { write(null); return false; }
         write({ mag_g: hit.star.mag == null ? null : Number(hit.star.mag),
                 dist_ly: hit.distLy == null ? null : Number(hit.distLy),
@@ -5804,7 +5807,9 @@ body{padding:0;display:block;gap:0;background:#070A14;overscroll-behavior:none}
   $('lg-file').addEventListener('change', function (e) {
     var f = e.target.files && e.target.files[0]; if (!f) return;
     f.text().then(function (t) {
-      var r = log.merge(t);
+      var r;
+      try { r = log.merge(t); }
+      catch (err) { alert('Could not read that file: ' + err.message); return; }
       var msg = r.added + ' new, ' + r.alreadyHeld + ' already held' +
                 (r.retracted ? ', ' + r.retracted + ' refused (you deleted them)' : '') +
                 '. ' + r.total + ' in total.';
@@ -5815,7 +5820,10 @@ body{padding:0;display:block;gap:0;background:#070A14;overscroll-behavior:none}
         (r.conflicts.length > 1 ? '' : 's') + ' an ID you already hold but ' +
         'differ' + (r.conflicts.length > 1 ? '' : 's') + ' in content. Yours were kept.';
       alert(msg);
-      drawLog(); redraw();
+      // A failure from here on is a display problem, not the file: say so,
+      // so nobody thinks the merge was lost (it is already saved).
+      try { drawLog(); redraw(); }
+      catch (err) { alert('Your records were merged and saved, but the log could not be shown: ' + err.message); }
     }).catch(function (err) { alert('Could not read that file: ' + err.message); });
   });
 

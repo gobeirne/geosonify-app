@@ -8,7 +8,7 @@
   Needs, for the jsdom-based and vector-tile tests (CI installs these, pinned):
     npm install --no-save jsdom@24.1.3 geojson-vt@3.2.1 vt-pbf@3.1.3 \
       @mapbox/vector-tile@1.3.1 pbf@3.3.0 geographiclib-geodesic@2.2.0 \
-      js-sha3@0.9.2
+      js-sha3@0.9.2 acorn@8.14.0
 
   A test passes when it exits 0 AND its last line reports a pass ("PASS",
   "N passed, 0 failed", "all passed"). Anything else is a failure, so a test
@@ -60,6 +60,7 @@ const TESTS = [
   ['Starpin vector tiles',                 'js/lib/geosonify-starpin-vtiles_selftest.js', []],
   ['Starpin target (catalogue releases)',  'js/lib/geosonify-starpin-target_selftest.js', []],
   ['Starpin DR3 -> DR4 re-identification', 'js/lib/geosonify-starpin-reidentify_selftest.js', []],
+  ['Inline scripts: no function/var name clashes', 'tests/inline-scope-clashes.test.js', []],
 ];
 
 if (process.argv.includes('--list')) { TESTS.forEach(t => console.log(t[1])); process.exit(0); }
