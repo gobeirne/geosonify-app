@@ -698,6 +698,7 @@ var GeosonifyStarpinCard = (function () {
         (d.lat != null ? '<div class="spc-place" data-place></div>' : '') +
         '<div class="spc-ledger">' +
           (opts.findNumber ? row('Found', '#' + opts.findNumber + ' in your log') : '') +
+          (opts.foundAs ? row('Found as', esc(opts.foundAs), 'mono') : '') +
           (d.lat != null ? row('Starpin', d.lat.toFixed(6) + ', ' + d.lon.toFixed(6), 'mono') : '') +
           (d.address ? row('Address', esc(d.address), 'mono') : '') +
           (v.distanceM != null ? row('Approach', v.distanceM < 1000

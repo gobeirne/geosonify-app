@@ -785,6 +785,8 @@ body{padding:0;display:block;gap:0;background:#070A14;overscroll-behavior:none}
   <div id="lg-panel"></div>
   <button id="lg-fill" type="button" hidden style="margin-bottom:.6rem"></button>
   <p class="hint" id="fill-note" hidden></p>
+  <button id="lg-dr4" type="button" hidden style="margin-bottom:.6rem"></button>
+  <p class="hint" id="dr4-note" hidden></p>
   <div class="btnrow" style="margin-bottom:.8rem">
     <select id="lg-sort" aria-label="sort records">
       <option value="new">newest first</option>
@@ -869,7 +871,7 @@ body{padding:0;display:block;gap:0;background:#070A14;overscroll-behavior:none}
 <script src="js/lib/geosonify-starpin-next.js?v=20261119"></script>
 <script src="js/lib/geosonify-starpin-clock.js?v=20260808"></script>
 <script src="js/lib/geosonify-starpin-canonical.js?v=20260922"></script>
-<script src="js/lib/geosonify-starpin-log.js?v=20260808"></script>
+<script src="js/lib/geosonify-starpin-log.js?v=20261220"></script>
 <script src="js/lib/geosonify-scales-v1.js?v=20261009"></script>
 <script src="js/lib/geosonify-starpin-feedback.js?v=20261130c"></script>
 <script src="js/lib/geosonify-starpin-replay.js?v=20261207"></script>
@@ -881,7 +883,7 @@ body{padding:0;display:block;gap:0;background:#070A14;overscroll-behavior:none}
 <script src="js/lib/geosonify-starpin-place.js?v=20260929"></script>
 <script src="js/lib/geosonify-starpin-flip.js?v=20261118"></script>
 <script src="js/lib/geosonify-starpin-readout.js?v=20261002"></script>
-<script src="js/lib/geosonify-starpin-card.js?v=20261207"></script>
+<script src="js/lib/geosonify-starpin-card.js?v=20261220"></script>
 
 <!-- ── Starpin group sharing (Step 4A: boot/loading only; no UI yet) ──────────
      Load order matters: vendored crypto and the shared target helper first,
@@ -892,8 +894,8 @@ body{padding:0;display:block;gap:0;background:#070A14;overscroll-behavior:none}
      are ADDITIVE — if any fail to load, ordinary Starpin must still work. -->
 <script src="js/lib/vendor/starpin-crypto-noble-h1.8.0-c1.3.0.js?v=20260919"></script>
 <script src="js/lib/geosonify-starpin-target.js?v=20261218"></script>
-<script src="js/lib/geosonify-starpin-reidentify.js?v=20261218"></script>
-<script src="js/lib/starpin-faq-data.js?v=20261218"></script>
+<script src="js/lib/geosonify-starpin-reidentify.js?v=20261220"></script>
+<script src="js/lib/starpin-faq-data.js?v=20261220"></script>
 <script src="js/lib/geosonify-starpin-group.js?v=20260919"></script>
 <script src="js/lib/geosonify-starpin-storage.js?v=20260919"></script>
 <script src="js/lib/geosonify-starpin-sharing.js?v=20260919"></script>
@@ -3661,15 +3663,15 @@ body{padding:0;display:block;gap:0;background:#070A14;overscroll-behavior:none}
     rename did). See geosonify-starpin-reidentify.js. A find that is not clear
     stays a DR3 find. No extra lookups: only stars the map already fetched.
   */
-  function reidentifyAround(stars, cone) {
+  function reidentifyAround(stars, cone, quiet) {
     var RI = (typeof GeosonifyStarpinReidentify !== 'undefined') ? GeosonifyStarpinReidentify : null;
-    if (!RI) return;
+    if (!RI) return 0;
     var plan;
     try {
       plan = RI.plan({ records: log.current(), stars: stars, cone: cone, T: GeosonifyStarpinTarget,
                        address: function (ra, dec) { return S.starpinAddress(String(ra), String(dec)); } });
-    } catch (e) { console.warn('[starpin] DR4 re-identification:', e); return; }
-    if (!plan.length) return;
+    } catch (e) { console.warn('[starpin] DR4 re-identification:', e); return 0; }
+    if (!plan.length) return 0;
     var added = 0, finds = {};
     plan.forEach(function (p) {
       var rec, before, after;
@@ -3681,20 +3683,97 @@ body{padding:0;display:block;gap:0;background:#070A14;overscroll-behavior:none}
                      (after ? 'start' : 'stop') + ' counting as collected');
         return;
       }
-      log.add(rec); added++;
+      try { log.add(rec); }
+      catch (e) { console.warn('[starpin] DR4 re-identification of ' + p.dr3 + ' not saved:', e); return; }
+      added++;
       finds[p.dr3] = p;
     });
-    if (!added) return;
+    if (!added) return 0;
     var keys = Object.keys(finds);
     console.info('[starpin] moved ' + keys.length + ' find' + (keys.length === 1 ? '' : 's') +
                  ' to Gaia DR4 (' + added + ' record' + (added === 1 ? '' : 's') + '): ' +
                  keys.map(function (k) { return GeosonifyStarpinTarget.displayName(k) + ' \u2192 ' +
                    GeosonifyStarpinTarget.displayName(finds[k].dr4) + ' (' + finds[k].sep.toFixed(3) + '\u2033)'; }).join('; '));
-    $('fix').textContent = keys.length === 1
-      ? GeosonifyStarpinTarget.displayName(keys[0]) + ' is now ' + GeosonifyStarpinTarget.displayName(finds[keys[0]].dr4)
-      : keys.length + ' of your finds moved to Gaia DR4';
-    paintTargets();
+    if (!quiet) {
+      $('fix').textContent = keys.length === 1
+        ? GeosonifyStarpinTarget.displayName(keys[0]) + ' is now ' + GeosonifyStarpinTarget.displayName(finds[keys[0]].dr4)
+        : keys.length + ' of your finds moved to Gaia DR4';
+      paintTargets();
+    }
+    return keys.length;
   }
+
+  /*
+    ALL AT ONCE: the one-off move of every remaining DR3 find to DR4, from the
+    Log tab. For each find, one small DR4 cone (3" round its stored position,
+    so the match is judged on a complete search) and then exactly the same
+    rule and records as the as-you-go path above. One request at a time with
+    a pause between, as the fill-in button does: GAVO is a research service.
+    Finds with no clear DR4 match stay DR3 and are listed.
+  */
+  function dr3Finds() {
+    var seen = {}, out = [];
+    log.current().forEach(function (r) {
+      var t = r.target, p = t && GeosonifyStarpinTarget.parseIdentity(t.starpin);
+      if (!p || p.release !== 'gaia-dr3' || seen[t.starpin]) return;
+      if (t.ra_deg == null || t.dec_deg == null || t.mag_g == null) return;
+      seen[t.starpin] = 1; out.push(t);
+    });
+    return out;
+  }
+  function refreshDr4Button() {
+    var n = dr3Finds().length, btn = $('lg-dr4');
+    if (!btn || btn.disabled) return;
+    btn.hidden = n === 0;
+    if (n) {
+      btn.textContent = 'Move ' + n + ' DR3 find' + (n > 1 ? 's' : '') + ' to Gaia DR4';
+      $('dr4-note').hidden = false;
+      $('dr4-note').textContent = 'Starpin now uses Gaia DR4. Each find is matched to the same star in DR4 ' +
+        '(same place and brightness) and takes its DR4 name. Your originals stay in the log, and each ' +
+        'record notes the DR3 name it was found under.';
+    }
+  }
+  $('lg-dr4').addEventListener('click', function () {
+    var btn = this, todo = dr3Finds(), total = todo.length, done = 0, fails = 0;
+    if (!todo.length || !SN || !SN.lookupRemote) return;
+    btn.disabled = true;
+    function finish(stopped) {
+      btn.disabled = false;
+      var left = dr3Finds();
+      drawLog(); paintTargets(); refreshDr4Button(); $('lg-show').click();
+      $('dr4-note').hidden = false;
+      $('dr4-note').textContent = stopped
+        ? 'Stopped: Gaia DR4 is not answering. ' + (total - left.length) + ' moved so far; press the button again later to carry on.'
+        : 'Moved ' + (total - left.length) + ' of ' + total + ' finds to Gaia DR4.' +
+          (left.length ? ' ' + left.length + ' had no clear match and keep their DR3 name' +
+            ' (they still count): ' + left.map(function (t) {
+              return GeosonifyStarpinTarget.displayName(t.starpin); }).join(', ') + '.' : '');
+    }
+    (function next() {
+      if (!todo.length) { finish(false); return; }
+      var t = todo.shift();
+      // Already moved by an earlier cone in this run (two finds close together).
+      if (!log.current().some(function (r) { return r.target && r.target.starpin === t.starpin; })) { done++; next(); return; }
+      btn.textContent = 'Matching in Gaia DR4 \u2026 ' + (done + 1) + '/' + total;
+      var cone = { ra: Number(t.ra_deg), dec: Number(t.dec_deg), radiusArcmin: 0.05, limit: 20 };
+      Promise.resolve(SN.lookupRemote(cone.dec, cone.ra, { radiusArcmin: cone.radiusArcmin, limit: cone.limit, catalogue: STAR_CATALOGUE }))
+        .catch(function () { return null; })
+        .then(function (list) {
+          done++;
+          if (list === null || list === undefined) {
+            if (++fails >= 3) { finish(true); return; }
+            todo.push(t);                              // try it again at the end
+          } else {
+            fails = 0;
+            var stars = list.map(function (n) {
+              return { name: n.star.name, ra: n.star.ra, dec: n.star.dec, mag: n.star.mag, distLy: n.distLy };
+            });
+            reidentifyAround(stars, cone, true);
+          }
+          setTimeout(next, 350);
+        });
+    })();
+  });
 
   $('haptic-note').textContent = F.hapticsAvailable()
     ? 'Ticks speed up as you close in, and fuse into a steady tone when you arrive. Your device also buzzes.'
@@ -4123,7 +4202,7 @@ body{padding:0;display:block;gap:0;background:#070A14;overscroll-behavior:none}
     // be told its dimensions or it renders into a zero-height box.
     if (name === 'map') setTimeout(function () { map.invalidate(); }, 30);
     if (typeof syncRoute === 'function') { syncRoute(); syncOpportunity(true); syncMapGoal(); }   // route preview is the Go tab's
-    if (name === 'log') { $('lg-show').click(); refreshFillButton(); refreshShareAllButton(); }
+    if (name === 'log') { $('lg-show').click(); refreshFillButton(); refreshDr4Button(); refreshShareAllButton(); }
     if (name === 'groups') { try { if (window.StarpinGroups && StarpinGroups.isReady()) { refreshGroupList(); renderActivity(); } } catch (_) {} }
     // Restore after layout settles (the Log rebuilds its panel synchronously
     // above, but the map's invalidate is deferred, so defer the scroll too).
@@ -4700,7 +4779,7 @@ body{padding:0;display:block;gap:0;background:#070A14;overscroll-behavior:none}
       seen[f.id] = 1; return true;
     }));
     if (document.body.getAttribute('data-active') === 'log') $('lg-show').click();
-    refreshFillButton();
+    refreshFillButton(); refreshDr4Button();
   }
 
   // ── drive-by: bagging from a moving vehicle ──────────────────────────────
@@ -5636,6 +5715,12 @@ body{padding:0;display:block;gap:0;background:#070A14;overscroll-behavior:none}
     return { kind: 'starpin', visit: visit,
       culminationMs: culminationMsFor(r.target.starpin),
       findNumber: seen[r.target.starpin] || null,
+      // A find moved from DR3 says what it was found as.
+      foundAs: (function () {
+        var rv = r.provenance && r.provenance.revision;
+        return rv && rv.supersedes_target && /^starpin-reidentify-dr4\//.test(rv.by || '')
+          ? GeosonifyStarpinTarget.displayName(rv.supersedes_target) : null;
+      })(),
       // The RECORD wins. What the map happens to be showing today is only a
       // fallback for records written before these fields were stored.
       star: { id: sid, name: GeosonifyStarpinTarget.displayName(r.target.starpin),

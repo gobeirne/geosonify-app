@@ -102,5 +102,28 @@ var offCentre = { ra: RA - 5 * ARC / Math.cos(DEC * Math.PI / 180), dec: DEC, ra
 ok(plan(fullList, offCentre).length === 0, 'a full answer (40 of 40) only covers out to its farthest star: find beyond it not judged');
 ok(plan(fullList.slice(0, 39), offCentre).length === 2, 'the same cone answered short covers its whole radius');
 
+console.log('older records without a capture protocol (Dec 2026 bug)');
+// Records written by the fill-in button carry provenance { app, app_version,
+// note } and no protocol. v0.1 copied protocol: undefined, which cannot be
+// hashed; once in the store, every later save failed without a word.
+var oldProv = { app: 'starpin-demo', app_version: '0.1', note: 'star details filled in from the catalogue' };
+var filled = L.build('visit', { target: t3, eventMs: T0, createdMs: T0, fix: fix, provenance: oldProv });
+var pf = plan([good], null, [filled]);
+ok(pf.length === 1 && !('protocol' in pf[0].next.provenance), 'no protocol key at all, not protocol: undefined');
+var bf = L.build('visit', pf[0].next);
+var hashed = true; try { L.contentHash(bf); } catch (e) { hashed = false; }
+ok(hashed, 'the new record can be hashed, so the store can save it');
+
+console.log('the store refuses a record it could not save');
+var saved = null;
+var store = L.open({ storage: { getItem: function () { return null; }, setItem: function (k, v) { saved = v; } } });
+var bad = JSON.parse(JSON.stringify(visit));
+bad.record_id = 'not-hashable'; bad.provenance = { app: 'x', protocol: undefined };
+var threw = false; try { store.add(bad); } catch (e) { threw = /cannot be stored/.test(e.message); }
+ok(threw, 'add() throws "cannot be stored" for an unhashable record');
+ok(store.current().length === 0, '...and it is not in the store');
+store.add(visit);
+ok(saved && JSON.parse(saved).records.length === 1, 'saving still works afterwards');
+
 console.log('\n' + pass + ' passed, ' + fail + ' failed');
 if (fail) process.exit(1);

@@ -1,5 +1,5 @@
 /*
-  geosonify-starpin-reidentify.js  v0.1 — moving DR3 finds to Gaia DR4, honestly
+  geosonify-starpin-reidentify.js  v0.2 — moving DR3 finds to Gaia DR4, honestly
 
   Browser: window.GeosonifyStarpinReidentify.   Node: require('./geosonify-starpin-reidentify.js')
 
@@ -65,6 +65,15 @@
   var MATCH_DG = 0.3;
   var BY = 'starpin-reidentify-dr4/1';
   var D2R = Math.PI / 180;
+
+  // Only the keys that have a value. Older records (those the fill-in button
+  // wrote) carry no provenance.protocol, and an undefined value cannot be
+  // hashed, so it must be left out rather than copied as undefined.
+  function defined(o) {
+    var out = {};
+    Object.keys(o).forEach(function (k) { if (o[k] !== undefined) out[k] = o[k]; });
+    return out;
+  }
 
   // Great-circle separation in arcseconds (haversine: stable at tiny angles).
   function sepArcsec(ra1, dec1, ra2, dec2) {
@@ -154,7 +163,7 @@
           approachReason: r.approach_reason,
           observation: r.observation,
           evidence: r.evidence,
-          provenance: {
+          provenance: defined({
             app: pv.app, app_version: pv.app_version, protocol: pv.protocol,
             revision: {
               by: BY,
@@ -168,7 +177,7 @@
               supersedes_target: ident,
               match: { sep_arcsec: Math.round(sep * 1e4) / 1e4, dg_mag: Math.round(dg * 1e4) / 1e4 }
             }
-          }
+          })
         };
         if (r.fix) {
           next.fix = {
@@ -184,7 +193,7 @@
     return out;
   }
 
-  var api = { VERSION: '0.1', MATCH_ARCSEC: MATCH_ARCSEC, MATCH_DG: MATCH_DG, BY: BY,
+  var api = { VERSION: '0.2', MATCH_ARCSEC: MATCH_ARCSEC, MATCH_DG: MATCH_DG, BY: BY,
               plan: plan, sepArcsec: sepArcsec };
   root.GeosonifyStarpinReidentify = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

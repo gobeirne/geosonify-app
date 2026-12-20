@@ -275,6 +275,12 @@ var GeosonifyStarpinLog = (function () {
     return {
       add: function (rec) {
         if (!rec || rec.schema !== SCHEMA) throw new Error('record-v1: not a record');
+        // A record the store cannot hash must never get in: save() exports the
+        // WHOLE store, so one such record makes every later save fail, quietly,
+        // and everything logged after it is lost on reload (Dec 2026: an
+        // undefined provenance.protocol did exactly this). Refuse it here, loudly.
+        try { contentHash(rec); }
+        catch (e) { throw new Error('record-v1: cannot be stored (' + e.message + ')'); }
         mem[rec.record_id] = rec; save(); return rec;
       },
       get: function (id) { return mem[id] || null; },
