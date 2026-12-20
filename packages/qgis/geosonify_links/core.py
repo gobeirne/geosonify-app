@@ -49,7 +49,7 @@ from geosonify.geo import _rhumb_points                    # noqa: E402
 from qgis.core import (QgsCoordinateReferenceSystem, QgsCoordinateTransform, QgsDistanceArea, QgsFeature,  # noqa: E402
                        QgsField, QgsGeometry, QgsPointXY, QgsProject, QgsVectorLayer, QgsWkbTypes,
                        QgsSettings, QgsRasterLayer, QgsGeometryCollection)
-from qgis.PyQt.QtCore import QVariant                      # noqa: E402
+from . import compat as C                                  # noqa: E402
 
 VERSION = '0.2.0'
 WGS84 = QgsCoordinateReferenceSystem('EPSG:4326')
@@ -183,10 +183,10 @@ def _display_wkb(wkb, sides):
     if g.isEmpty() or not re.search('[GR]', sides or ''):
         return None
     t = QgsWkbTypes.geometryType(g.wkbType())
-    if t == QgsWkbTypes.LineGeometry and not g.isMultipart():
+    if t == C.LINE and not g.isMultipart():
         pts = [(p.y(), p.x()) for p in g.asPolyline()]
         return QgsGeometry.fromPolylineXY(_xy(follow(pts, split_sides(sides, 1)[0]))).asWkb()
-    if t == QgsWkbTypes.PolygonGeometry and not g.isMultipart():
+    if t == C.POLYGON and not g.isMultipart():
         rings = g.asPolygon()
         modes = split_sides(sides, len(rings))
         return QgsGeometry.fromPolygonXY([_xy(follow([(p.y(), p.x()) for p in r], modes[k]))
@@ -374,8 +374,8 @@ def _new_layer(kind, title, fields, role):
     return lyr
 
 
-BASE_FIELDS = [('part', QVariant.Int), ('sides', QVariant.String), ('first_vertex', QVariant.Int),
-               ('shape', QVariant.String), ('geosonify_link', QVariant.String)]
+BASE_FIELDS = [('part', C.INT), ('sides', C.STRING), ('first_vertex', C.INT),
+               ('shape', C.STRING), ('geosonify_link', C.STRING)]
 
 
 def link_layers(info, title='Geosonify'):
@@ -440,9 +440,9 @@ def link_layers(info, title='Geosonify'):
                 pstyle[i] = st
     idxs = sorted(i for i in set(info['labels']) | set(pstyle) if i < len(vertices))
     if idxs:
-        m = _new_layer('Point', '%s marks' % title, [('name', QVariant.String), ('geosonify_index', QVariant.Int),
-                                                      ('marker-color', QVariant.String), ('marker-size', QVariant.Double),
-                                                      ('dash', QVariant.Bool)], 'marks')
+        m = _new_layer('Point', '%s marks' % title, [('name', C.STRING), ('geosonify_index', C.INT),
+                                                      ('marker-color', C.STRING), ('marker-size', C.DOUBLE),
+                                                      ('dash', C.BOOL)], 'marks')
         for i in idxs:
             st = pstyle.get(i)
             f = QgsFeature(m.fields()); f.setGeometry(QgsGeometry.fromPointXY(_xy([vertices[i]])[0]))
@@ -459,9 +459,9 @@ def link_layers(info, title='Geosonify'):
                 if i in side_of:
                     sstyle[i] = st
     if sstyle:
-        c = _new_layer('LineString', '%s colours' % title, [('geosonify_sides', QVariant.String), ('stroke', QVariant.String),
-                                                            ('stroke-width', QVariant.Double), ('dash', QVariant.Bool),
-                                                            ('sides', QVariant.String)], 'colours')
+        c = _new_layer('LineString', '%s colours' % title, [('geosonify_sides', C.STRING), ('stroke', C.STRING),
+                                                            ('stroke-width', C.DOUBLE), ('dash', C.BOOL),
+                                                            ('sides', C.STRING)], 'colours')
         run = None
 
         def flush(r):
@@ -496,7 +496,7 @@ def style_layer(lyr, role):
     """Symbols as the app draws them; sides through geosonify_display()."""
     try:
         from qgis.core import (QgsLineSymbol, QgsFillSymbol, QgsMarkerSymbol, QgsSingleSymbolRenderer,
-                               QgsGeometryGeneratorSymbolLayer, QgsSymbolLayer, QgsProperty,
+                               QgsGeometryGeneratorSymbolLayer, QgsProperty,
                                QgsPalLayerSettings, QgsVectorLayerSimpleLabeling, QgsTextFormat, QgsTextBufferSettings)
         from qgis.PyQt.QtGui import QColor
     except Exception:
@@ -516,11 +516,11 @@ def style_layer(lyr, role):
                 sub = QgsLineSymbol.createSimple({'line_color': '217,70,239,242', 'line_width': str(SIDE_WIDTH_PX * PX_MM),
                                                   'line_width_unit': 'MM', 'capstyle': 'round', 'joinstyle': 'round'})
                 sl = sub.symbolLayer(0)
-                sl.setDataDefinedProperty(QgsSymbolLayer.PropertyStrokeColor,
+                sl.setDataDefinedProperty(C.P_STROKE_COLOR,
                                           QgsProperty.fromExpression('coalesce("stroke", \'#d946ef\')'))
-                sl.setDataDefinedProperty(QgsSymbolLayer.PropertyStrokeWidth,
+                sl.setDataDefinedProperty(C.P_STROKE_WIDTH,
                                           QgsProperty.fromExpression('coalesce("stroke-width", %d) * %.6f' % (SIDE_WIDTH_PX, PX_MM)))
-                sl.setDataDefinedProperty(QgsSymbolLayer.PropertyStrokeStyle,
+                sl.setDataDefinedProperty(C.P_STROKE_STYLE,
                                           QgsProperty.fromExpression('if("dash", \'dash\', \'solid\')'))
             gen = QgsGeometryGeneratorSymbolLayer.create({'geometryModifier': gen_expr, 'SymbolType': 'Line'})
             sym = QgsLineSymbol()
@@ -535,16 +535,16 @@ def style_layer(lyr, role):
         sym = QgsMarkerSymbol.createSimple({'name': 'circle', 'color': '255,255,255,242', 'outline_color': '31,41,55,255',
                                             'size': str(6 * PX_MM), 'outline_width': str(1.5 * PX_MM)})
         sl = sym.symbolLayer(0)
-        sl.setDataDefinedProperty(QgsSymbolLayer.PropertyFillColor,
+        sl.setDataDefinedProperty(C.P_FILL_COLOR,
                                   QgsProperty.fromExpression('coalesce("marker-color", \'#ffffff\')'))
-        sl.setDataDefinedProperty(QgsSymbolLayer.PropertyStrokeColor,
+        sl.setDataDefinedProperty(C.P_STROKE_COLOR,
                                   QgsProperty.fromExpression('coalesce("marker-color", \'#1f2937\')'))
-        sl.setDataDefinedProperty(QgsSymbolLayer.PropertySize, QgsProperty.fromExpression(
+        sl.setDataDefinedProperty(C.P_SIZE, QgsProperty.fromExpression(
             'if("marker-color" is null, 6, 2 * max(4, coalesce("marker-size", 2) + 3)) * %.6f' % PX_MM))
         lyr.setRenderer(QgsSingleSymbolRenderer(sym))
-        pal = QgsPalLayerSettings(); pal.fieldName = 'name'; pal.enabled = True
+        pal = QgsPalLayerSettings(); pal.fieldName = 'name'
         try:
-            pal.placement = QgsPalLayerSettings.OrderedPositionsAroundPoint
+            pal.placement = C.AROUND_POINT
         except Exception:
             pass
         fmt = QgsTextFormat(); fmt.setSize(10); fmt.setColor(QColor('#111827'))
@@ -606,11 +606,14 @@ def imagery_layer(value):
     lyr = QgsRasterLayer(src, name, 'wms')
     lyr.setCustomProperty(ROLE, 'imagery')
     lyr.setCustomProperty('geosonify/imagery', v)
-    try:
-        if attrib:
-            lyr.setAttribution(attrib)
-    except Exception:
-        pass
+    if attrib:
+        try:                                            # QGIS 3.38 and later, and 4
+            lyr.serverProperties().setAttribution(attrib)
+        except Exception:
+            try:
+                lyr.setAttribution(attrib)
+            except Exception:
+                pass
     return lyr, note
 
 
@@ -664,11 +667,11 @@ def _groups_of_geometry(g, modes_for):
     out = []
     t = QgsWkbTypes.geometryType(g.wkbType())
     multi = g.isMultipart()
-    if t == QgsWkbTypes.PointGeometry:
+    if t == C.POINT:
         pts = g.asMultiPoint() if multi else [g.asPoint()]
         for p in pts:
             out.append({'pts': [(p.y(), p.x())], 'modes': [], 'hole': False})
-    elif t == QgsWkbTypes.LineGeometry:
+    elif t == C.LINE:
         lines = g.asMultiPolyline() if multi else [g.asPolyline()]
         k = 0
         for line in lines:
@@ -676,7 +679,7 @@ def _groups_of_geometry(g, modes_for):
             if len(pts) >= 2:
                 out.append({'pts': pts, 'modes': modes_for(k, len(pts) - 1), 'hole': False})
             k += 1
-    elif t == QgsWkbTypes.PolygonGeometry:
+    elif t == C.POLYGON:
         polys = g.asMultiPolygon() if multi else [g.asPolygon()]
         k = 0
         for poly in polys:
@@ -761,7 +764,6 @@ def _is_annotation(f):
 def _symbol_style(layer, feature, ctx):
     """Colour, width (px) and dash of the symbol the layer draws feature with."""
     try:
-        from qgis.PyQt.QtCore import Qt
         r = layer.renderer()
         sym = r.symbolForFeature(feature, ctx) if r else None
         if sym is None:
@@ -772,25 +774,24 @@ def _symbol_style(layer, feature, ctx):
         if sl is None:
             return None
         t = sym.type()
-        from qgis.core import QgsSymbol, QgsUnitTypes
-        if t == QgsSymbol.Fill:
-            pen = sl.strokeStyle() if hasattr(sl, 'strokeStyle') else Qt.SolidLine
-            col = sl.strokeColor() if hasattr(sl, 'strokeColor') and pen != Qt.NoPen else sym.color()
+        if t == C.SYMBOL_FILL:
+            pen = sl.strokeStyle() if hasattr(sl, 'strokeStyle') else C.SOLID
+            col = sl.strokeColor() if hasattr(sl, 'strokeColor') and pen != C.NO_PEN else sym.color()
             w, unit = (sl.strokeWidth(), sl.strokeWidthUnit()) if hasattr(sl, 'strokeWidth') else (None, None)
-            dash = pen not in (Qt.SolidLine, Qt.NoPen)
-        elif t == QgsSymbol.Line:
+            dash = pen not in (C.SOLID, C.NO_PEN)
+        elif t == C.SYMBOL_LINE:
             col = sl.color() if hasattr(sl, 'color') else sym.color()
             w, unit = (sym.width(), sym.outputUnit())
-            dash = hasattr(sl, 'penStyle') and sl.penStyle() not in (Qt.SolidLine, Qt.NoPen)
+            dash = hasattr(sl, 'penStyle') and sl.penStyle() not in (C.SOLID, C.NO_PEN)
         else:
             col = sym.color(); w, unit = None, None; dash = False
         px = None
         if w is not None:
-            if unit == QgsUnitTypes.RenderMillimeters:
+            if unit == C.MM:
                 px = w / PX_MM
-            elif unit == QgsUnitTypes.RenderPixels:
+            elif unit == C.PIXELS:
                 px = w
-            elif unit == QgsUnitTypes.RenderPoints:
+            elif unit == C.POINTS:
                 px = w * 96 / 72
         return {'colour': col.name()[1:].lower(), 'width': _width_px(px), 'dash': dash}
     except Exception:
@@ -1133,7 +1134,7 @@ def _relabel(f, label_field):
     from qgis.core import QgsFields
     fields = QgsFields(f.fields())
     if fields.indexOf('label') < 0:
-        fields.append(QgsField('label', QVariant.String))
+        fields.append(QgsField('label', C.STRING))
     g = QgsFeature(fields); g.setGeometry(f.geometry())
     attrs = list(f.attributes()) + [None] * (fields.count() - len(f.attributes()))
     attrs[fields.indexOf('label')] = f[label_field]

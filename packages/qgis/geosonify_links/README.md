@@ -1,6 +1,6 @@
 # Geosonify Links (QGIS plugin)
 
-Share places, paths and areas from QGIS as Geosonify links, and open such links as layers. A link carries the shape in its address, with its labels, colours, a picture lined up on the map and the map imagery to show it on. Anyone can open it on a phone with nothing installed, or paste it into QGIS and get the layers back with the same vertices. For QGIS 3.28 or later; checked in QGIS 3.34.
+Share places, paths and areas from QGIS as Geosonify links, and open such links as layers. A link carries the shape in its address, with its labels, colours, a picture lined up on the map and the map imagery to show it on. Anyone can open it on a phone with nothing installed, or paste it into QGIS and get the layers back with the same vertices. For QGIS 3.34 or later, including QGIS 4 (Qt 6); checked in QGIS 3.34. The names that differ between the two are in `compat.py`.
 
 ## Opening a link
 
@@ -52,6 +52,6 @@ These are the app's three private forms, read and written the same way. All thre
 
 ## Files
 
-`core.py` (links ⇄ layers, no buttons), `picture.py` (pictures), `expressions.py`, `processing_provider.py`, `plugin.py` (the buttons, options and drop handler), `icons/`. The links are read and written by the bundled copy of the `geosonify` Python package (`vendor/geosonify`, the same files as `packages/python/geosonify/src/geosonify`).
+`core.py` (links ⇄ layers, no buttons), `compat.py` (QGIS 3 and 4 names), `picture.py` (pictures), `expressions.py`, `processing_provider.py`, `plugin.py` (the buttons, options and drop handler), `icons/`. The links are read and written by the bundled copy of the `geosonify` Python package (`vendor/geosonify`, the same files as `packages/python/geosonify/src/geosonify`).
 
 Install from the repository: zip this folder (the zip must contain the `geosonify_links` folder itself, without `__pycache__` folders). Then, in QGIS, choose Plugins → Manage and Install Plugins… → Install from ZIP. Under Settings in that window, tick *Show also experimental plugins*.

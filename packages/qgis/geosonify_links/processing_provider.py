@@ -9,11 +9,11 @@ batch mode and from Python:
 """
 import os
 
-from qgis.core import (QgsProcessing, QgsProcessingAlgorithm, QgsProcessingProvider, QgsProcessingParameterFeatureSource,
+from qgis.core import (QgsProcessingAlgorithm, QgsProcessingProvider, QgsProcessingParameterFeatureSource,
                        QgsProcessingParameterField, QgsProcessingParameterBoolean, QgsProcessingParameterEnum,
                        QgsProcessingParameterFeatureSink, QgsProcessingOutputString, QgsProcessingException,
-                       QgsFeature, QgsFeatureSink, QgsFields, QgsField, QgsWkbTypes, QgsGeometry)
-from qgis.PyQt.QtCore import QVariant
+                       QgsFeature, QgsFields, QgsField, QgsWkbTypes, QgsGeometry)
+from . import compat as C
 from qgis.PyQt.QtGui import QIcon
 
 from . import core
@@ -58,9 +58,9 @@ class LinksToFeatures(_Alg):
                 'can read (passphrases, encryption), are skipped and listed in the log.')
 
     def initAlgorithm(self, config=None):
-        self.addParameter(QgsProcessingParameterFeatureSource(self.INPUT, 'Table or layer with links', [QgsProcessing.TypeVector]))
+        self.addParameter(QgsProcessingParameterFeatureSource(self.INPUT, 'Table or layer with links', [C.SOURCE_VECTOR]))
         self.addParameter(QgsProcessingParameterField(self.FIELD, 'Field holding the links', parentLayerParameterName=self.INPUT,
-                                                      type=QgsProcessingParameterField.String))
+                                                      type=C.FIELD_STRING))
         self.addParameter(QgsProcessingParameterBoolean(self.DENSIFY, 'Add points along geodesic and rhumb sides', False))
         for key, label in ((self.POINTS, 'Points'), (self.LINES, 'Lines'), (self.AREAS, 'Areas')):
             self.addParameter(QgsProcessingParameterFeatureSink(key, label, optional=True, createByDefault=True))
@@ -73,8 +73,8 @@ class LinksToFeatures(_Alg):
         densify = self.parameterAsBool(parameters, self.DENSIFY, context)
         fields = QgsFields(src.fields())
         sinks, ids = {}, {}
-        for key, wkb in ((self.POINTS, QgsWkbTypes.MultiPoint), (self.LINES, QgsWkbTypes.MultiLineString),
-                         (self.AREAS, QgsWkbTypes.MultiPolygon)):
+        for key, wkb in ((self.POINTS, C.WKB_MULTIPOINT), (self.LINES, C.WKB_MULTILINE),
+                         (self.AREAS, C.WKB_MULTIPOLYGON)):
             sink, dest = self.parameterAsSink(parameters, key, context, fields, wkb, core.WGS84)
             sinks[key] = sink; ids[key] = dest
         total = src.featureCount() or 1
@@ -93,10 +93,10 @@ class LinksToFeatures(_Alg):
                 feedback.pushWarning('row %d skipped: %s' % (f.id(), e))
                 continue
             parts = {self.POINTS: [], self.LINES: [], self.AREAS: []}
-            for part in (g.constParts() if g.isMultipart() or g.wkbType() == QgsWkbTypes.GeometryCollection else [g.constGet()]):
+            for part in (g.constParts() if g.isMultipart() or g.wkbType() == C.WKB_COLLECTION else [g.constGet()]):
                 t = QgsWkbTypes.geometryType(part.wkbType())
-                key = {QgsWkbTypes.PointGeometry: self.POINTS, QgsWkbTypes.LineGeometry: self.LINES,
-                       QgsWkbTypes.PolygonGeometry: self.AREAS}.get(t)
+                key = {C.POINT: self.POINTS, C.LINE: self.LINES,
+                       C.POLYGON: self.AREAS}.get(t)
                 if key:
                     parts[key].append(part.clone())
             for key, items in parts.items():
@@ -105,7 +105,7 @@ class LinksToFeatures(_Alg):
                 geom = QgsGeometry.collectGeometry([QgsGeometry(x) for x in items])
                 geom.convertToMultiType()
                 out = QgsFeature(fields); out.setGeometry(geom); out.setAttributes(f.attributes())
-                sinks[key].addFeature(out, QgsFeatureSink.FastInsert)
+                sinks[key].addFeature(out, C.FAST_INSERT)
             done += 1
         feedback.pushInfo('%d link%s read, %d skipped' % (done, '' if done == 1 else 's', skipped))
         return {k: v for k, v in ids.items() if v}
@@ -128,7 +128,7 @@ class FeaturesToLinks(_Alg):
                 'phone, or in QGIS with Links to features or the Geosonify Links toolbar.')
 
     def initAlgorithm(self, config=None):
-        self.addParameter(QgsProcessingParameterFeatureSource(self.INPUT, 'Input layer', [QgsProcessing.TypeVectorAnyGeometry]))
+        self.addParameter(QgsProcessingParameterFeatureSource(self.INPUT, 'Input layer', [C.SOURCE_ANY_GEOMETRY]))
         self.addParameter(QgsProcessingParameterEnum(self.MODE, 'Links', ['One link per feature', 'One link for all features'],
                                                      defaultValue=0))
         self.addParameter(QgsProcessingParameterEnum(self.PRECISION, 'Precision', [p[1] for p in PRECISIONS], defaultValue=1))
@@ -173,7 +173,7 @@ class FeaturesToLinks(_Alg):
             result[self.LINK] = link
             return result
         fields = QgsFields(src.fields())
-        fields.append(QgsField('geosonify', QVariant.String))
+        fields.append(QgsField('geosonify', C.STRING))
         sink, dest = self.parameterAsSink(parameters, self.OUTPUT, context, fields, src.wkbType(), crs)
         total = src.featureCount() or 1
         for n, f in enumerate(src.getFeatures()):
@@ -189,7 +189,7 @@ class FeaturesToLinks(_Alg):
                     feedback.pushWarning('feature %d: %s' % (f.id(), e))
             out = QgsFeature(fields); out.setGeometry(f.geometry()); out.setAttributes(list(f.attributes()) + [link])
             if sink is not None:
-                sink.addFeature(out, QgsFeatureSink.FastInsert)
+                sink.addFeature(out, C.FAST_INSERT)
         if dest:
             result[self.OUTPUT] = dest
         return result

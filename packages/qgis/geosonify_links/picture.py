@@ -28,6 +28,7 @@ from urllib.parse import quote, unquote
 from qgis.core import (QgsCoordinateTransform, QgsPointXY, QgsProject, QgsRasterLayer, QgsApplication)
 
 from . import core
+from . import compat as C
 
 LEVELS = 9
 UA = 'GeosonifyLinks-QGIS/%s (https://geosonify.org)' % core.VERSION
@@ -124,12 +125,12 @@ def fetch(url):
     req = QNetworkRequest(QUrl(url))
     req.setRawHeader(b'User-Agent', UA.encode())
     try:
-        req.setAttribute(QNetworkRequest.FollowRedirectsAttribute, True)
+        req.setAttribute(QNetworkRequest.Attribute.FollowRedirectsAttribute, True)
     except Exception:
         pass
     br = QgsBlockingNetworkRequest()
     err = br.get(req, True)
-    if err != QgsBlockingNetworkRequest.NoError:
+    if err != C.NET_OK:
         raise ValueError('the picture did not download (%s)' % (br.errorMessage() or 'network error'))
     rep = br.reply()
     data = bytes(rep.content())

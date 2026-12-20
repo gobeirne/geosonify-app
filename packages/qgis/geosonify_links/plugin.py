@@ -19,15 +19,17 @@ geosonify_link(), geosonify_geometry() and geosonify_display().
 import os
 import re
 
-from qgis.core import (QgsProject, QgsVectorLayer, QgsRasterLayer, Qgis, QgsApplication, QgsCoordinateTransform,
+from qgis.core import (QgsProject, QgsVectorLayer, QgsRasterLayer, QgsApplication, QgsCoordinateTransform,
                        QgsLayerTreeLayer)
 from qgis.gui import QgsMapToolEmitPoint, QgsCustomDropHandler
 from qgis.PyQt.QtCore import QUrl
 from qgis.PyQt.QtGui import QDesktopServices, QIcon, QGuiApplication
-from qgis.PyQt.QtWidgets import (QAction, QInputDialog, QPushButton, QDialog, QFormLayout, QComboBox, QCheckBox,
+from qgis.PyQt.QtWidgets import (QInputDialog, QPushButton, QDialog, QFormLayout, QComboBox, QCheckBox,
                                  QDialogButtonBox, QLabel, QLineEdit)
 
 from . import core, expressions, picture
+from . import compat as C
+from .compat import QAction
 
 MENU = '&Geosonify Links'
 LINKISH = re.compile(r'(geosonify\.org|^\??(b64[odrc]*|hphex[odrcj]*|hp64[odrcj]*|pic)=)', re.I)
@@ -67,8 +69,19 @@ class DropHandler(QgsCustomDropHandler):
         t = self._text(data)
         if t is None:
             return False
+        self._last = t
         self.plugin.open_link(link=t)
         return True
+
+    def handleMimeData(self, data):
+        """The same, under the name QGIS 4 may call; never opens one drop twice."""
+        t = self._text(data)
+        if t is None or t == getattr(self, '_last', None):
+            self._last = None
+            return t is not None
+        done = self.handleMimeDataV2(data)
+        self._last = None
+        return done
 
 
 class OpenDialog(QDialog):
@@ -82,18 +95,18 @@ class OpenDialog(QDialog):
         self.link.setPlaceholderText('https://geosonify.org/?b64d=… (or just b64=v-dzcFN-)')
         form.addRow('Link', self.link)
         self.passphrase = QLineEdit()
-        self.passphrase.setEchoMode(QLineEdit.Password)
+        self.passphrase.setEchoMode(C.PASSWORD)
         self.passphrase.setPlaceholderText('only if the link was made with one')
         form.addRow('Passphrase', self.passphrase)
         self.show_pw = QCheckBox('Show passphrase')
-        self.show_pw.toggled.connect(lambda on: self.passphrase.setEchoMode(QLineEdit.Normal if on else QLineEdit.Password))
+        self.show_pw.toggled.connect(lambda on: self.passphrase.setEchoMode(C.NORMAL if on else C.PASSWORD))
         form.addRow(self.show_pw)
         hint = QLabel(note or 'An encrypted link opens only with its passphrase. A link made with a grid passphrase '
                       'opens without it too, but in the wrong place, and nothing can tell: if you were given a '
                       'passphrase, enter it. Obfuscated links need none.')
         hint.setWordWrap(True)
         form.addRow(hint)
-        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        bb = QDialogButtonBox(C.OK_CANCEL)
         bb.accepted.connect(self.accept); bb.rejected.connect(self.reject)
         form.addRow(bb)
         if link:
@@ -140,7 +153,7 @@ class OptionsDialog(QDialog):
         self.ask.setChecked(o['ask'])
         form.addRow(self.ask)
         self.passphrase = QLineEdit(passphrase or '')
-        self.passphrase.setEchoMode(QLineEdit.Password)
+        self.passphrase.setEchoMode(C.PASSWORD)
         self.passphrase.setPlaceholderText('kept until QGIS closes, never saved')
         form.addRow('Passphrase', self.passphrase)
         pnote = QLabel('The passphrase never goes in a link; send it another way. Use six or more random words: '
@@ -159,7 +172,7 @@ class OptionsDialog(QDialog):
         self.open_imagery = QCheckBox('When opening a link, add its map imagery')
         self.open_imagery.setChecked(o['open_imagery'])
         form.addRow(self.open_imagery)
-        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        bb = QDialogButtonBox(C.OK_CANCEL)
         bb.accepted.connect(self.accept); bb.rejected.connect(self.reject)
         form.addRow(bb)
 
@@ -221,7 +234,7 @@ class GeosonifyLinks:
         expressions.unregister()
 
     # ── helpers ────────────────────────────────────────────────────────
-    def _say(self, text, level=Qgis.Info, link=None, seconds=8):
+    def _say(self, text, level=C.INFO, link=None, seconds=8):
         bar = self.iface.messageBar()
         w = bar.createMessage('Geosonify', text)
         if link:
@@ -237,14 +250,14 @@ class GeosonifyLinks:
         self.last = link
         extra = (' ' + '; '.join(n[0].upper() + n[1:] for n in notes) + '.') if notes else ''
         self._say('Link copied (%d characters%s).%s' % (len(link), (': ' + what) if what else '', extra),
-                  Qgis.Warning if notes else Qgis.Success, link, 12 if notes else 8)
+                  C.WARNING if notes else C.SUCCESS, link, 12 if notes else 8)
 
     # ── actions ────────────────────────────────────────────────────────
     def open_link(self, checked=False, link=None, passphrase=None):
         if link is None:
             clip = (QGuiApplication.clipboard().text() or '').strip()
             d = OpenDialog(self.iface.mainWindow(), clip if looks_like_link(clip) else '')
-            if not d.exec_() or not d.link.text().strip():
+            if not C.exec_dialog(d) or not d.link.text().strip():
                 return None
             link, passphrase = d.link.text().strip(), (d.passphrase.text() or None)
         link = link.strip()
@@ -261,18 +274,18 @@ class GeosonifyLinks:
             except core.NeedsPassphrase as e:
                 d = OpenDialog(self.iface.mainWindow(), link, note=str(e)[0].upper() + str(e)[1:] + '.')
                 d.link.setReadOnly(True)
-                if not d.exec_() or not d.passphrase.text():
+                if not C.exec_dialog(d) or not d.passphrase.text():
                     return None
                 passphrase = d.passphrase.text()
             except ValueError as e:
                 if 'wrong passphrase' in str(e):
                     d = OpenDialog(self.iface.mainWindow(), link, note='Wrong passphrase (or the link is damaged). Try again.')
                     d.link.setReadOnly(True)
-                    if not d.exec_() or not d.passphrase.text():
+                    if not C.exec_dialog(d) or not d.passphrase.text():
                         return None
                     passphrase = d.passphrase.text()
                     continue
-                self._say('Could not open that link: %s.' % e, Qgis.Warning, link if 'browser' in str(e) else None)
+                self._say('Could not open that link: %s.' % e, C.WARNING, link if 'browser' in str(e) else None)
                 return None
         opened['link'] = link
         self.add_to_project(opened)
@@ -280,7 +293,7 @@ class GeosonifyLinks:
         msg = 'Opened %s.' % core.describe(opened)
         if opened['notes']:
             msg += ' ' + '; '.join(n[0].upper() + n[1:] for n in opened['notes']) + '.'
-        self._say(msg, Qgis.Warning if opened['notes'] else Qgis.Success)
+        self._say(msg, C.WARNING if opened['notes'] else C.SUCCESS)
         return opened
 
     def add_to_project(self, opened, project=None, canvas=None):
@@ -329,7 +342,7 @@ class GeosonifyLinks:
         what = 'encrypt links' if o['privacy'] == 'encrypted' else 'shuffle the grid of links'
         p, ok = QInputDialog.getText(self.iface.mainWindow(), 'Passphrase',
                                      'The passphrase to %s made here, until QGIS closes (never saved, never in a link):' % what,
-                                     QLineEdit.Password)
+                                     C.PASSWORD)
         if not ok or not p:
             return False
         self.passphrase = p
@@ -369,10 +382,10 @@ class GeosonifyLinks:
             try:
                 pic = picture.raster_query(active, None, notes)
             except ValueError as e:
-                self._say('Could not make a link: %s.' % e, Qgis.Warning); return None
+                self._say('Could not make a link: %s.' % e, C.WARNING); return None
         if not selection and not pic:
             self._say('Select the features to share first (in any layers), or make a placed picture the active layer.',
-                      Qgis.Warning)
+                      C.WARNING)
             return None
         imagery, inote = ('', None)
         if o['imagery']:
@@ -384,7 +397,7 @@ class GeosonifyLinks:
             link, s = core.selection_to_link(selection, picture=pic, imagery=imagery, notes=notes,
                                              extra_annotations=extra if selection else (), passphrase=pw)
         except ValueError as e:
-            self._say('Could not make a link: %s.' % e, Qgis.Warning); return None
+            self._say('Could not make a link: %s.' % e, C.WARNING); return None
         bits = []
         if s.get('features'):
             bits.append('%d feature%s%s' % (s['features'], '' if s['features'] == 1 else 's',
@@ -422,19 +435,18 @@ class GeosonifyLinks:
 
     def open_browser(self, checked=False):
         if not self.last:
-            self._say('No link yet: open or copy one first.', Qgis.Warning); return
+            self._say('No link yet: open or copy one first.', C.WARNING); return
         QDesktopServices.openUrl(QUrl(self._web(self.last)))
 
     def show_options(self, checked=False):
         d = OptionsDialog(self.iface.mainWindow(), self.passphrase)
-        if d.exec_():
+        if C.exec_dialog(d):
             d.save()
             self.passphrase = d.passphrase.text() or None
 
 
 def Qt_wait():
-    from qgis.PyQt.QtCore import Qt
-    return Qt.WaitCursor
+    return C.WAIT
 
 
 def QgsRectangleCopy(e):

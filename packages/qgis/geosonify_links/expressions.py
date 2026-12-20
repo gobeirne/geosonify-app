@@ -7,11 +7,38 @@ virtual fields, geometry generators and Processing:
   geosonify_display(geometry, sides)      a geometry in EPSG:4326 with its geodesic (G)
                                           and rhumb (R) sides followed, for drawing
 """
-from qgis.core import QgsExpression, QgsCoordinateReferenceSystem, QgsGeometry, qgsfunction
+from qgis.core import QgsExpression, QgsExpressionFunction, QgsCoordinateReferenceSystem, QgsGeometry
 
 from . import core
 
 NAMES = ('geosonify_link', 'geosonify_geometry', 'geosonify_display')
+
+
+class _Function(QgsExpressionFunction):
+    """An expression function without the qgsfunction decorator, whose
+    arguments changed between QGIS 3 and 4: what that decorator builds,
+    written out."""
+    def __init__(self, name, nargs, help_html, fn, handles_null=False):
+        super().__init__(name, nargs, 'Geosonify', help_html)
+        self._fn, self._null = fn, handles_null
+
+    def func(self, values, context, parent, node):
+        if not self._null and any(v is None or (hasattr(v, 'isNull') and v.isNull()) for v in values):
+            return None
+        try:
+            return self._fn(list(values), context, parent)
+        except Exception as e:
+            parent.setEvalErrorString(str(e))
+            return None
+
+    def usesGeometry(self, node):
+        return False
+
+    def referencedColumns(self, node):
+        return []
+
+    def handlesNull(self):
+        return self._null
 
 
 def _layer_crs(context):
@@ -26,8 +53,7 @@ def _layer_crs(context):
     return core.WGS84
 
 
-@qgsfunction(args=-1, group='Geosonify', register=False, usesgeometry=False, referenced_columns=[])
-def geosonify_link(values, feature, parent, context):
+def _link(values, context, parent):
     """
     A Geosonify link for a geometry, read in the layer's coordinate system.
     <h4>Syntax</h4>
@@ -56,8 +82,7 @@ def geosonify_link(values, feature, parent, context):
         return None
 
 
-@qgsfunction(args='auto', group='Geosonify', register=False, usesgeometry=False, referenced_columns=[])
-def geosonify_geometry(link, feature, parent, context):
+def _geometry(values, context, parent):
     """
     The places and shapes a Geosonify link holds, as one geometry in EPSG:4326
     (the link's own vertices).
@@ -66,6 +91,7 @@ def geosonify_geometry(link, feature, parent, context):
     <h4>Example</h4>
     <p><b>geom_to_wkt(geosonify_geometry('https://geosonify.org/?b64=v-dzcFN-'))</b> → 'Point (172.58… -43.52…)'</p>
     """
+    link = values[0]
     if link is None or str(link).strip() == '':
         return None
     try:
@@ -75,8 +101,7 @@ def geosonify_geometry(link, feature, parent, context):
         return None
 
 
-@qgsfunction(args='auto', group='Geosonify', register=False, usesgeometry=False, referenced_columns=[], handlesnull=True)
-def geosonify_display(geom, sides, feature, parent, context):
+def _display(values, context, parent):
     """
     A line or area in EPSG:4326 with points added along its geodesic and rhumb
     sides, so it draws as they run. Layers opened from a link draw through this.
@@ -86,12 +111,21 @@ def geosonify_display(geom, sides, feature, parent, context):
     <p><i>sides</i>: one letter per side, G geodesic, R rhumb, L straight in latitude and longitude;
     the rings of an area separated by |.</p>
     """
+    geom, sides = (values + [None, None])[:2]
     if not isinstance(geom, QgsGeometry):
         return geom
     return core.display_geometry(geom, sides)
 
 
-FUNCTIONS = (geosonify_link, geosonify_geometry, geosonify_display)
+def _help(fn):
+    return (fn.__doc__ or '').strip()
+
+
+FUNCTIONS = (
+    _Function('geosonify_link', -1, _help(_link), _link, handles_null=True),
+    _Function('geosonify_geometry', 1, _help(_geometry), _geometry),
+    _Function('geosonify_display', 2, _help(_display), _display, handles_null=True),
+)
 
 
 def register():
