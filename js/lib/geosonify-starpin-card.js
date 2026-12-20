@@ -879,6 +879,10 @@ var GeosonifyStarpinCard = (function () {
     // Star cards are taller now: the window is bigger and has a caption.
     // Room for the window, its caption, the place line and the map credit.
     var W = 680, H = opts.kind !== 'cornerstone' ? 1090 : 1040, pad = 46;
+    // A find moved from Gaia DR3 carries one more row ("FOUND AS"): one more
+    // row's height, so it can never run into the credit line with a
+    // culmination row as well.
+    if (opts.kind !== 'cornerstone' && opts.foundAs) H += 52;
     var cv = doc.createElement('canvas');
     cv.width = W; cv.height = H;
     var g = cv.getContext('2d');
@@ -1017,6 +1021,7 @@ var GeosonifyStarpinCard = (function () {
     var rows = [];
     if (isStar) {
       if (opts.findNumber) rows.push(['FOUND', '#' + opts.findNumber + ' in your log']);
+      if (opts.foundAs) rows.push(['FOUND AS', opts.foundAs]);
       if (d.lat != null) rows.push(['STARPIN', d.lat.toFixed(6) + ', ' + d.lon.toFixed(6)]);
       if (d.address) rows.push(['ADDRESS', d.address]);
       if (v.distanceM != null) rows.push(['APPROACH', (v.distanceM < 1000
