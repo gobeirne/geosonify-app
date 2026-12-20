@@ -6,7 +6,8 @@ QgsWkbTypes.LineGeometry) and drops what QGIS 3 marked deprecated, while QGIS
 3.34 does not have every scoped name yet. Each constant here is the first name
 that exists, newest first, so the plugin runs on both.
 """
-from qgis.core import Qgis, QgsSymbolLayer, QgsProcessing, QgsProcessingParameterField, QgsFeatureSink, QgsBlockingNetworkRequest
+from qgis.core import (Qgis, QgsSymbolLayer, QgsProcessing, QgsProcessingParameterField, QgsFeatureSink,
+                       QgsBlockingNetworkRequest, QgsProcessingParameterNumber)
 from qgis.PyQt.QtCore import Qt
 
 try:                                            # Qt 6 moved QAction to QtGui
@@ -67,6 +68,8 @@ SOURCE_ANY_GEOMETRY = first((Qgis, 'ProcessingSourceType.VectorAnyGeometry'),
 FIELD_STRING = first((Qgis, 'ProcessingFieldParameterDataType.String'),
                      (QgsProcessingParameterField, 'DataType.String'), (QgsProcessingParameterField, 'String'))
 FAST_INSERT = first((QgsFeatureSink, 'Flag.FastInsert'), (QgsFeatureSink, 'FastInsert'))
+NUMBER_DOUBLE = first((Qgis, 'ProcessingNumberParameterType.Double'), (QgsProcessingParameterNumber, 'Type.Double'),
+                      (QgsProcessingParameterNumber, 'Double'))
 NET_OK = first((QgsBlockingNetworkRequest, 'ErrorCode.NoError'), (QgsBlockingNetworkRequest, 'NoError'))
 
 # Qt

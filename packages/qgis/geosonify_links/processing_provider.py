@@ -12,7 +12,7 @@ import os
 from qgis.core import (QgsProcessingAlgorithm, QgsProcessingProvider, QgsProcessingParameterFeatureSource,
                        QgsProcessingParameterField, QgsProcessingParameterBoolean, QgsProcessingParameterEnum,
                        QgsProcessingParameterFeatureSink, QgsProcessingOutputString, QgsProcessingException,
-                       QgsFeature, QgsFields, QgsField, QgsWkbTypes, QgsGeometry)
+                       QgsFeature, QgsFields, QgsField, QgsWkbTypes, QgsGeometry, QgsProcessingParameterNumber)
 from . import compat as C
 from qgis.PyQt.QtGui import QIcon
 
@@ -40,7 +40,7 @@ class _Alg(QgsProcessingAlgorithm):
 
 
 class LinksToFeatures(_Alg):
-    INPUT, FIELD, DENSIFY = 'INPUT', 'FIELD', 'DENSIFY'
+    INPUT, FIELD, DENSIFY, TOLERANCE = 'INPUT', 'FIELD', 'DENSIFY', 'TOLERANCE'
     POINTS, LINES, AREAS = 'POINTS', 'LINES', 'AREAS'
 
     def name(self):
@@ -52,16 +52,19 @@ class LinksToFeatures(_Alg):
     def shortHelpString(self):
         return ('Reads a column of Geosonify links (a CSV of links works) and writes their places and shapes as '
                 'points, lines and areas in EPSG:4326, each feature keeping its row\'s fields and its link. A link '
-                'holding several shapes gives multi-part features. Densify adds points along geodesic and rhumb '
-                'sides every 2 km (fewer on very long sides), so buffers, lengths and overlays follow the sides as '
-                'they run; leave it off to keep only the link\'s own vertices. Sky links, and links that only the app '
-                'can read (passphrases, encryption), are skipped and listed in the log.')
+                'holding several shapes gives multi-part features. By default points are added along geodesic and '
+                'rhumb sides until no straight segment departs from its side by more than the tolerance, so buffers, '
+                'lengths and overlays follow the sides as they run (a north-south geodesic needs none); turn it off '
+                'to keep only the link\'s own vertices. Sky links, and links that only the app can read (passphrases, '
+                'encryption), are skipped and listed in the log. Obfuscated links are read.')
 
     def initAlgorithm(self, config=None):
         self.addParameter(QgsProcessingParameterFeatureSource(self.INPUT, 'Table or layer with links', [C.SOURCE_VECTOR]))
         self.addParameter(QgsProcessingParameterField(self.FIELD, 'Field holding the links', parentLayerParameterName=self.INPUT,
                                                       type=C.FIELD_STRING))
-        self.addParameter(QgsProcessingParameterBoolean(self.DENSIFY, 'Add points along geodesic and rhumb sides', False))
+        self.addParameter(QgsProcessingParameterBoolean(self.DENSIFY, 'Add points along geodesic and rhumb sides (GIS-ready)', True))
+        self.addParameter(QgsProcessingParameterNumber(self.TOLERANCE, 'Largest departure of a side from its true path (m)',
+                                                       C.NUMBER_DOUBLE, 0.5, minValue=0.01))
         for key, label in ((self.POINTS, 'Points'), (self.LINES, 'Lines'), (self.AREAS, 'Areas')):
             self.addParameter(QgsProcessingParameterFeatureSink(key, label, optional=True, createByDefault=True))
 
@@ -71,6 +74,7 @@ class LinksToFeatures(_Alg):
             raise QgsProcessingException('no input')
         field = self.parameterAsString(parameters, self.FIELD, context)
         densify = self.parameterAsBool(parameters, self.DENSIFY, context)
+        tol = self.parameterAsDouble(parameters, self.TOLERANCE, context)
         fields = QgsFields(src.fields())
         sinks, ids = {}, {}
         for key, wkb in ((self.POINTS, C.WKB_MULTIPOINT), (self.LINES, C.WKB_MULTILINE),
@@ -87,7 +91,7 @@ class LinksToFeatures(_Alg):
             if link is None or str(link).strip() == '':
                 continue
             try:
-                g = core.link_geometry(str(link), densify=densify)
+                g = core.link_geometry(str(link), densify=densify, tolerance=tol)
             except Exception as e:
                 skipped += 1
                 feedback.pushWarning('row %d skipped: %s' % (f.id(), e))
@@ -165,7 +169,7 @@ class FeaturesToLinks(_Alg):
         if one:
             feats = [core._relabel(f, label) for f in src.getFeatures()]
             notes = []
-            link, summary = core.selection_to_link([(lay, feats)], levels=levels, sides=sides, colours=True,
+            link, summary = core.selection_to_link([(lay, feats)], levels=levels, sides=sides, styling='fields',
                                                    private=private, display=False, notes=notes)
             for n in notes:
                 feedback.pushWarning(n)
@@ -184,7 +188,7 @@ class FeaturesToLinks(_Alg):
             if f.hasGeometry():
                 try:
                     link, _ = core.selection_to_link([(lay, [core._relabel(f, label)])], levels=levels, sides=sides,
-                                                     colours=True, private=private, display=False)
+                                                     styling='fields', private=private, display=False)
                 except Exception as e:
                     feedback.pushWarning('feature %d: %s' % (f.id(), e))
             out = QgsFeature(fields); out.setGeometry(f.geometry()); out.setAttributes(list(f.attributes()) + [link])

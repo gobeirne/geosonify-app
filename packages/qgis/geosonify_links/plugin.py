@@ -25,7 +25,7 @@ from qgis.gui import QgsMapToolEmitPoint, QgsCustomDropHandler
 from qgis.PyQt.QtCore import QUrl
 from qgis.PyQt.QtGui import QDesktopServices, QIcon, QGuiApplication
 from qgis.PyQt.QtWidgets import (QInputDialog, QPushButton, QDialog, QFormLayout, QComboBox, QCheckBox,
-                                 QDialogButtonBox, QLabel, QLineEdit)
+                                 QDialogButtonBox, QLabel, QLineEdit, QDoubleSpinBox)
 
 from . import core, expressions, picture
 from . import compat as C
@@ -130,13 +130,27 @@ class OptionsDialog(QDialog):
             self.sides.addItem(text, v)
         self.sides.setCurrentIndex(max(0, self.sides.findData(o['sides'])))
         form.addRow('Sides of lines and areas', self.sides)
-        note = QLabel('Automatic: straight in latitude and longitude from a layer in degrees (as QGIS draws it), '
-                      'geodesic from a projected layer. Layers opened from a link keep their own sides.')
+        note = QLabel('Automatic: each side stays straight in its layer\'s own coordinate system, as QGIS draws it '
+                      '(points are added where a projected straight side would otherwise run more than the tolerance '
+                      'from its geodesic). Unchanged features opened from a link keep their own sides.')
         note.setWordWrap(True)
         form.addRow(note)
-        self.colours = QCheckBox('Carry the layers\' colours, widths and dashes')
-        self.colours.setChecked(o['colours'])
-        form.addRow(self.colours)
+        self.styling = QComboBox()
+        for v, text in (('map', 'As drawn on the map'), ('fields', 'From style fields (stroke, stroke_w, dash, marker)'),
+                        ('none', 'None: geometry, labels and imagery only')):
+            self.styling.addItem(text, v)
+        self.styling.setCurrentIndex(max(0, self.styling.findData(o['styling'])))
+        form.addRow('Colours, widths and dashes', self.styling)
+        self.geometry = QComboBox()
+        for v, text in (('gis', 'GIS-ready: points added along long geodesic and rhumb sides'),
+                        ('editable', 'Editable: only the link\'s own vertices')):
+            self.geometry.addItem(text, v)
+        self.geometry.setCurrentIndex(max(0, self.geometry.findData(o['geometry'])))
+        form.addRow('Geometry when opening', self.geometry)
+        self.tolerance = QDoubleSpinBox()
+        self.tolerance.setRange(0.01, 100.0); self.tolerance.setDecimals(2); self.tolerance.setSuffix(' m')
+        self.tolerance.setValue(float(o['tolerance']))
+        form.addRow('Largest departure of a side', self.tolerance)
         self.imagery = QCheckBox('Carry the map imagery (the lowest visible XYZ tile layer)')
         self.imagery.setChecked(o['imagery'])
         form.addRow(self.imagery)
@@ -178,7 +192,8 @@ class OptionsDialog(QDialog):
 
     def save(self):
         core.set_options(levels=self.levels.currentData(), sides=self.sides.currentData(),
-                         colours=self.colours.isChecked(), imagery=self.imagery.isChecked(),
+                         styling=self.styling.currentData(), geometry=self.geometry.currentData(),
+                         tolerance=self.tolerance.value(), imagery=self.imagery.isChecked(),
                          display=self.display.isChecked(), private=self.private.isChecked(),
                          open_picture=self.open_picture.isChecked(), open_imagery=self.open_imagery.isChecked(),
                          privacy=self.privacy.currentData(), ask=self.ask.isChecked())
@@ -355,7 +370,7 @@ class GeosonifyLinks:
         if pw is False:
             return None
         notes = []
-        selection, extra = [], []
+        selection, context = [], []
         for node in project.layerTreeRoot().findLayers():
             lyr = node.layer()
             if not isinstance(lyr, QgsVectorLayer):
@@ -363,8 +378,8 @@ class GeosonifyLinks:
             feats = list(lyr.selectedFeatures())
             if feats:
                 selection.append((lyr, feats))
-            elif node.isVisible() and lyr.customProperty(core.ROLE) in ('marks', 'colours'):
-                extra.append((lyr, list(lyr.getFeatures())))
+            if node.isVisible() or feats:
+                context.append(lyr)          # where the links, marks and edges of the selection are found
         active = self.iface.activeLayer()
         if not selection and isinstance(active, QgsVectorLayer) and active.featureCount() == 1:
             selection = [(active, list(active.getFeatures()))]
@@ -395,7 +410,7 @@ class GeosonifyLinks:
                 notes.append(inote)
         try:
             link, s = core.selection_to_link(selection, picture=pic, imagery=imagery, notes=notes,
-                                             extra_annotations=extra if selection else (), passphrase=pw)
+                                             context_layers=context, passphrase=pw)
         except ValueError as e:
             self._say('Could not make a link: %s.' % e, C.WARNING); return None
         bits = []
@@ -406,6 +421,9 @@ class GeosonifyLinks:
             bits.append('%d label%s' % (s['labels'], '' if s['labels'] == 1 else 's'))
         if s.get('styles'):
             bits.append('colours')
+        if s.get('vertices') and s.get('precision') is not None:
+            bits.append('%d vertices, largest shift %s' % (s['vertices'], ('%.2f m' % s['precision']) if s['precision'] < 1
+                                                            else ('%.1f m' % s['precision'])))
         if s.get('picture'):
             bits.append('the picture')
         if s.get('imagery'):

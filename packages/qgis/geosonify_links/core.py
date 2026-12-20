@@ -1,36 +1,19 @@
 """
 The plugin's work, without any of its buttons: Geosonify links to QGIS layers,
 and QGIS features to links. Kept apart from plugin.py so that it can be tested
-without the QGIS window.
+without the QGIS window. The layers and fields are those of the GIS schema
+(gis.py, SCHEMA.md).
 
-Opening a link (open_link):
-  * its points, lines and areas become memory layers in EPSG:4326 holding the
-    link's own vertices. Each feature's 'sides' field says how each side runs
-    (G geodesic, R rhumb, L straight in latitude and longitude; rings of an
-    area separated by '|'), and the layers draw the sides that way through the
-    geosonify_display() expression function, so editing a feature moves real
-    vertices, not points added along the way.
-  * labels and coloured points (lbl=, sty=p...) become a 'marks' layer, and
-    coloured sides (sty=s...) a 'colours' layer, with the field names of the
-    app's own GeoJSON export (name, geosonify_index, marker-color; stroke,
-    stroke-width, dash, geosonify_sides), styled from those fields.
-  * a picture (pic=, picfit=, picop=) becomes a georeferenced raster layer
-    (picture.py), and the link's map imagery (basemap=) an XYZ tile layer.
-  * circles, rectangles and graticules become areas that remember their own
-    form, so an unchanged one is shared again as the same circle.
+Opening a link (open_link): parse_link reads it (private forms too), then
+gis.build_layers makes areas, line sections, points, marks and edges in
+EPSG:4326, GIS-ready or editable; a picture (pic=, picfit=, picop=) becomes a
+georeferenced raster (picture.py) and the map imagery (basemap=) an XYZ layer.
 
-Making a link (features_to_link / selection_to_link):
-  * any geometry, any CRS. Features from layers this plugin opened keep their
-    side types; other layers' sides are straight in latitude and longitude
-    (lin=*) when the layer is geographic, geodesic when it is projected, or as
-    the options say.
-  * labels: a 'label', 'name' or 'title' field labels a feature's first vertex.
-  * colours: 'stroke', 'stroke-width', 'dash' and 'marker-color' fields, then
-    (optionally) the layer's own symbol colours, become sty=. Marks and colour
-    layers (from this plugin or the app's GeoJSON export) are matched to the
-    link's vertices by position, so they survive a reordering.
-  * the picture of a raster layer and the map imagery of an XYZ layer can go
-    in too (picture.py, imagery_param).
+Making a link (selection_to_link / features_to_link): gis.collect gives the
+groups, labels and styles of a selection from any layers in any CRS (unchanged
+features restored from their link, changed ones as they stand, styles as drawn,
+from fields, or none); this module checks the result at the chosen precision,
+adds the picture and imagery, and writes the link, private if asked.
 """
 import math
 import os
@@ -44,7 +27,6 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), 'vendor'))
 import geosonify as gs                                     # noqa: E402  bundled copy
 from geosonify.decode import PALETTE                       # noqa: E402
 from geosonify.encode import _coder, _decoder, _payload, _mixed, _prefix, _ranges   # noqa: E402
-from geosonify.geo import _rhumb_points                    # noqa: E402
 
 from qgis.core import (QgsCoordinateReferenceSystem, QgsCoordinateTransform, QgsDistanceArea, QgsFeature,  # noqa: E402
                        QgsField, QgsGeometry, QgsPointXY, QgsProject, QgsVectorLayer, QgsWkbTypes,
@@ -70,8 +52,10 @@ IMAGERY = {                       # the app's named imagery (js/features/map-man
 
 
 # ── options ─────────────────────────────────────────────────────────────
-DEFAULTS = {'levels': 8, 'sides': 'auto', 'colours': True, 'imagery': True, 'display': False,
-            'private': False, 'open_picture': True, 'open_imagery': True, 'privacy': 'none', 'ask': True}
+DEFAULTS = {'levels': 8, 'sides': 'auto', 'styling': 'map', 'imagery': True, 'display': False,
+            'private': False, 'open_picture': True, 'open_imagery': True, 'privacy': 'none', 'ask': True,
+            'geometry': 'gis', 'tolerance': 0.5}
+STYLING = ('map', 'fields', 'none')
 PRIVACY = ('none', 'passphrase', 'obfuscated', 'passphrase+obfuscated', 'encrypted')
 LONG_WARN = 2000                  # some chat and mail apps cut links longer than this
 FRAGMENT_AUTO_CHARS = 8000        # as the app: longer links go in #? form (servers refuse long queries)
@@ -88,6 +72,11 @@ def options():
         elif isinstance(v, int):
             try:
                 x = int(x)
+            except (TypeError, ValueError):
+                x = v
+        elif isinstance(v, float):
+            try:
+                x = float(x)
             except (TypeError, ValueError):
                 x = v
         out[k] = x
@@ -122,37 +111,12 @@ def _near(lon, ref):
     return lon
 
 
-def _geodesic(a, b):
-    """Points along the geodesic a -> b (QGIS's GeographicLib), without the ends; (lat, lon)."""
-    da = _da()
-    length = da.measureLine(QgsPointXY(a[1], a[0]), QgsPointXY(b[1], b[0]))
-    if not length or length < 2000:
-        return []
-    parts = da.geodesicLine(QgsPointXY(a[1], a[0]), QgsPointXY(b[1], b[0]), max(2000.0, length / 256), False)
-    pts = [p for part in parts for p in part][1:-1]
-    out, ref = [], a[1]
-    for p in pts:
-        lon = _near(p.x(), ref); ref = lon
-        out.append((p.y(), lon))
-    return out
-
-
-def follow(pts, modes):
+def follow(pts, modes, tol=0.5):
     """A ring or line's vertices [(lat, lon)] with points added along its
-    geodesic (G) and rhumb (R) sides, so straight lines between them follow
-    the sides as they run. Longitudes stay continuous."""
-    if len(pts) < 2:
-        return list(pts)
-    out = [pts[0]]
-    for i in range(len(pts) - 1):
-        a, b = pts[i], pts[i + 1]
-        m = modes[i] if i < len(modes) else 'G'
-        if m == 'G':
-            out += _geodesic(a, b)
-        elif m == 'R':
-            out += [(p[0], _near(p[1], a[1])) for p in _rhumb_points(a, b, max(2000.0, _approx_m(a, b) / 256))]
-        out.append(b)
-    return out
+    geodesic (G) and rhumb (R) sides until straight segments depart from them
+    by no more than tol metres. Longitudes stay continuous."""
+    from . import gis
+    return gis.densify(_unwrap(pts), modes, tol)
 
 
 def _approx_m(a, b):
@@ -374,190 +338,11 @@ def _new_layer(kind, title, fields, role):
     return lyr
 
 
-BASE_FIELDS = [('part', C.INT), ('sides', C.STRING), ('first_vertex', C.INT),
-               ('shape', C.STRING), ('geosonify_link', C.STRING)]
-
-
-def link_layers(info, title='Geosonify'):
-    """The vector layers of a parsed link: a dict with 'areas', 'lines',
-    'points', 'marks', 'colours' (each a layer or None), and 'vertices'."""
-    d, q = info['decoded'], info['q']
-    out = {'areas': None, 'lines': None, 'points': None, 'marks': None, 'colours': None, 'vertices': []}
-    if d is None:
-        return out
-    L = {k: _new_layer(kind, '%s %s' % (title, k), BASE_FIELDS, k)
-         for k, kind in (('areas', 'Polygon'), ('lines', 'LineString'), ('points', 'Point'))}
-
-    def add(kind, geom, part, sides, first, shape=''):
-        f = QgsFeature(L[kind].fields()); f.setGeometry(geom)
-        f.setAttributes([part, sides, first, shape, q]); L[kind].dataProvider().addFeature(f)
-
-    vertices, side_of = [], {}                         # side index -> (vertex a, vertex b, mode)
-    if 'point' in d:
-        vertices = [tuple(d['point'])]
-        add('points', QgsGeometry.fromPointXY(_xy(vertices)[0]), 0, '', 0)
-    elif 'shape' in d:
-        fc = gs.to_geojson(q)
-        ring = [(c[1], c[0]) for c in fc['features'][0]['geometry']['coordinates'][0]]
-        core = q.split('&')[0] if '=' in q.split('&')[0] else q
-        for part in q.split('&'):
-            k = part.partition('=')[0]
-            if re.match(r'^(b64[odrc]*|hphex[odrcj]*|hp64[odrcj]*)$', k):
-                core = part; break
-        add('areas', QgsGeometry.fromPolygonXY([_xy(_unwrap(ring))]), 0, 'L' * (len(ring) - 1), 0, core)
-        vertices = [tuple(d['centre'])]
-    else:
-        idx, part, poly = 0, 0, None
-        polys = []
-        for g in d['groups']:
-            pts, modes = g['pts'], list(g['modes'][:max(0, len(g['pts']) - 1)])
-            n = len(pts)
-            if g['hole'] and poly is not None:
-                ring = _unwrap(pts, poly['rings'][0][0][1])
-                poly['rings'].append(ring); poly['sides'].append(''.join(modes))
-            elif n == 1:
-                poly = None
-                add('points', QgsGeometry.fromPointXY(_xy(pts)[0]), part, '', idx)
-            elif n >= 4 and tuple(pts[0]) == tuple(pts[-1]):
-                poly = {'rings': [_unwrap(pts)], 'sides': [''.join(modes)], 'part': part, 'first': idx}
-                polys.append(poly)
-            else:
-                poly = None
-                add('lines', QgsGeometry.fromPolylineXY(_xy(_unwrap(pts))), part, ''.join(modes), idx)
-            u = _unwrap(pts) if n > 1 else [tuple(pts[0])]
-            for i in range(n - 1):
-                side_of[idx + i] = (u[i], u[i + 1], modes[i] if i < len(modes) else 'G')
-            vertices += u; idx += n; part += 1
-        for p in polys:
-            add('areas', QgsGeometry.fromPolygonXY([_xy(r) for r in p['rings']]), p['part'], '|'.join(p['sides']), p['first'])
-    out['vertices'] = vertices
-
-    # Marks: labelled or coloured points (the app's GeoJSON export fields).
-    pstyle = {}
-    for st in info['styles']:
-        if st['on'] == 'points':
-            for i in range(st['from'], st['to'] + 1):
-                pstyle[i] = st
-    idxs = sorted(i for i in set(info['labels']) | set(pstyle) if i < len(vertices))
-    if idxs:
-        m = _new_layer('Point', '%s marks' % title, [('name', C.STRING), ('geosonify_index', C.INT),
-                                                      ('marker-color', C.STRING), ('marker-size', C.DOUBLE),
-                                                      ('dash', C.BOOL)], 'marks')
-        for i in idxs:
-            st = pstyle.get(i)
-            f = QgsFeature(m.fields()); f.setGeometry(QgsGeometry.fromPointXY(_xy([vertices[i]])[0]))
-            f.setAttributes([info['labels'].get(i), i, ('#' + st['colour']) if st else None,
-                             st.get('width') if st else None, bool(st and st.get('dash'))])
-            m.dataProvider().addFeature(f)
-        out['marks'] = m
-
-    # Colours: runs of sides in one style, each with its own vertices.
-    sstyle = {}
-    for st in info['styles']:
-        if st['on'] == 'sides':
-            for i in range(st['from'], st['to'] + 1):
-                if i in side_of:
-                    sstyle[i] = st
-    if sstyle:
-        c = _new_layer('LineString', '%s colours' % title, [('geosonify_sides', C.STRING), ('stroke', C.STRING),
-                                                            ('stroke-width', C.DOUBLE), ('dash', C.BOOL),
-                                                            ('sides', C.STRING)], 'colours')
-        run = None
-
-        def flush(r):
-            if not r:
-                return
-            f = QgsFeature(c.fields()); f.setGeometry(QgsGeometry.fromPolylineXY(_xy(r['pts'])))
-            st = r['st']
-            f.setAttributes(['%d-%d' % (r['a'], r['b']) if r['b'] != r['a'] else str(r['a']), '#' + st['colour'],
-                             st.get('width'), bool(st.get('dash')), ''.join(r['modes'])])
-            c.dataProvider().addFeature(f)
-        for i in sorted(sstyle):
-            a, b, mode = side_of[i]
-            st = sstyle[i]
-            if run and run['b'] == i - 1 and _style_key(run['st']) == _style_key(st):
-                run['pts'].append(b); run['b'] = i; run['modes'].append(mode)
-            else:
-                flush(run)
-                run = {'a': i, 'b': i, 'st': st, 'pts': [a, b], 'modes': [mode]}
-        flush(run)
-        out['colours'] = c
-
-    for k in ('areas', 'lines', 'points'):
-        out[k] = L[k] if L[k].featureCount() else None
-    for k in ('areas', 'lines', 'points', 'marks', 'colours'):
-        if out[k] is not None:
-            out[k].updateExtents()
-            style_layer(out[k], k)
-    return out
-
-
-def style_layer(lyr, role):
-    """Symbols as the app draws them; sides through geosonify_display()."""
-    try:
-        from qgis.core import (QgsLineSymbol, QgsFillSymbol, QgsMarkerSymbol, QgsSingleSymbolRenderer,
-                               QgsGeometryGeneratorSymbolLayer, QgsProperty,
-                               QgsPalLayerSettings, QgsVectorLayerSimpleLabeling, QgsTextFormat, QgsTextBufferSettings)
-        from qgis.PyQt.QtGui import QColor
-    except Exception:
-        return
-    gen_expr = 'geosonify_display($geometry, "sides")'
-    if role in ('lines', 'colours', 'areas'):
-        if role == 'areas':
-            sub = QgsFillSymbol.createSimple({'color': '128,0,128,77', 'outline_color': '128,0,128,255',
-                                              'outline_width': str(2 * PX_MM), 'outline_width_unit': 'MM'})
-            gen = QgsGeometryGeneratorSymbolLayer.create({'geometryModifier': gen_expr, 'SymbolType': 'Fill'})
-            sym = QgsFillSymbol()
-        else:
-            if role == 'lines':
-                sub = QgsLineSymbol.createSimple({'line_color': '128,0,128,255', 'line_width': str(3 * PX_MM),
-                                                  'line_width_unit': 'MM', 'capstyle': 'round', 'joinstyle': 'round'})
-            else:
-                sub = QgsLineSymbol.createSimple({'line_color': '217,70,239,242', 'line_width': str(SIDE_WIDTH_PX * PX_MM),
-                                                  'line_width_unit': 'MM', 'capstyle': 'round', 'joinstyle': 'round'})
-                sl = sub.symbolLayer(0)
-                sl.setDataDefinedProperty(C.P_STROKE_COLOR,
-                                          QgsProperty.fromExpression('coalesce("stroke", \'#d946ef\')'))
-                sl.setDataDefinedProperty(C.P_STROKE_WIDTH,
-                                          QgsProperty.fromExpression('coalesce("stroke-width", %d) * %.6f' % (SIDE_WIDTH_PX, PX_MM)))
-                sl.setDataDefinedProperty(C.P_STROKE_STYLE,
-                                          QgsProperty.fromExpression('if("dash", \'dash\', \'solid\')'))
-            gen = QgsGeometryGeneratorSymbolLayer.create({'geometryModifier': gen_expr, 'SymbolType': 'Line'})
-            sym = QgsLineSymbol()
-        gen.setSubSymbol(sub)
-        sym.changeSymbolLayer(0, gen)
-        lyr.setRenderer(QgsSingleSymbolRenderer(sym))
-    elif role == 'points':
-        lyr.setRenderer(QgsSingleSymbolRenderer(QgsMarkerSymbol.createSimple(
-            {'name': 'circle', 'color': '128,0,128,255', 'outline_color': '255,255,255,255', 'size': '3.2',
-             'outline_width': '0.4'})))
-    elif role == 'marks':
-        sym = QgsMarkerSymbol.createSimple({'name': 'circle', 'color': '255,255,255,242', 'outline_color': '31,41,55,255',
-                                            'size': str(6 * PX_MM), 'outline_width': str(1.5 * PX_MM)})
-        sl = sym.symbolLayer(0)
-        sl.setDataDefinedProperty(C.P_FILL_COLOR,
-                                  QgsProperty.fromExpression('coalesce("marker-color", \'#ffffff\')'))
-        sl.setDataDefinedProperty(C.P_STROKE_COLOR,
-                                  QgsProperty.fromExpression('coalesce("marker-color", \'#1f2937\')'))
-        sl.setDataDefinedProperty(C.P_SIZE, QgsProperty.fromExpression(
-            'if("marker-color" is null, 6, 2 * max(4, coalesce("marker-size", 2) + 3)) * %.6f' % PX_MM))
-        lyr.setRenderer(QgsSingleSymbolRenderer(sym))
-        pal = QgsPalLayerSettings(); pal.fieldName = 'name'
-        try:
-            pal.placement = C.AROUND_POINT
-        except Exception:
-            pass
-        fmt = QgsTextFormat(); fmt.setSize(10); fmt.setColor(QColor('#111827'))
-        buf = QgsTextBufferSettings(); buf.setEnabled(True); buf.setSize(1.0); buf.setColor(QColor('white'))
-        fmt.setBuffer(buf); pal.setFormat(fmt)
-        lyr.setLabeling(QgsVectorLayerSimpleLabeling(pal)); lyr.setLabelsEnabled(True)
-
-
 def link_to_layers(link, name=None):
-    """A link to its vector layers (areas, lines, points, marks, colours: those
-    with features), for callers that want only the vector part."""
-    lay = link_layers(parse_link(link), name or 'Geosonify')
-    return [lay[k] for k in ('areas', 'lines', 'points', 'colours', 'marks') if lay[k] is not None]
+    """A link to its vector layers (those with features), for callers that want only the vector part."""
+    from . import gis
+    lay = gis.build_layers(parse_link(link), name or 'Geosonify', options()['geometry'], options()['tolerance'])
+    return [lay[k] for k in ('areas', 'lines', 'points', 'edges', 'marks') if lay[k] is not None]
 
 
 def title_for(info):
@@ -761,166 +546,6 @@ def _is_annotation(f):
     return _val(f, 'geosonify_sides') is not None or _val(f, 'geosonify_index') is not None
 
 
-def _symbol_style(layer, feature, ctx):
-    """Colour, width (px) and dash of the symbol the layer draws feature with."""
-    try:
-        r = layer.renderer()
-        sym = r.symbolForFeature(feature, ctx) if r else None
-        if sym is None:
-            return None
-        sl = sym.symbolLayer(0) if sym.symbolLayerCount() else None
-        while sl is not None and sl.layerType() == 'GeometryGenerator' and sl.subSymbol() is not None:
-            sym = sl.subSymbol(); sl = sym.symbolLayer(0) if sym.symbolLayerCount() else None
-        if sl is None:
-            return None
-        t = sym.type()
-        if t == C.SYMBOL_FILL:
-            pen = sl.strokeStyle() if hasattr(sl, 'strokeStyle') else C.SOLID
-            col = sl.strokeColor() if hasattr(sl, 'strokeColor') and pen != C.NO_PEN else sym.color()
-            w, unit = (sl.strokeWidth(), sl.strokeWidthUnit()) if hasattr(sl, 'strokeWidth') else (None, None)
-            dash = pen not in (C.SOLID, C.NO_PEN)
-        elif t == C.SYMBOL_LINE:
-            col = sl.color() if hasattr(sl, 'color') else sym.color()
-            w, unit = (sym.width(), sym.outputUnit())
-            dash = hasattr(sl, 'penStyle') and sl.penStyle() not in (C.SOLID, C.NO_PEN)
-        else:
-            col = sym.color(); w, unit = None, None; dash = False
-        px = None
-        if w is not None:
-            if unit == C.MM:
-                px = w / PX_MM
-            elif unit == C.PIXELS:
-                px = w
-            elif unit == C.POINTS:
-                px = w * 96 / 72
-        return {'colour': col.name()[1:].lower(), 'width': _width_px(px), 'dash': dash}
-    except Exception:
-        return None
-
-
-def collect(selection, sides='auto', colours=True, notes=None, extra_annotations=()):
-    """selection: [(layer, [features])]. Returns (groups, labels, styles,
-    summary). Annotation features (marks, colour runs) bind to the vertices by
-    position; extra_annotations adds more [(layer, features)] of them."""
-    notes = notes if notes is not None else []
-    geoms, ann = [], []                                 # geoms: (layer, feature, groups, style)
-    shape_core = None
-    for layer, feats in selection:
-        crs = layer.crs()
-        xf = QgsCoordinateTransform(crs, WGS84, QgsProject.instance().transformContext())
-        geographic = crs.isGeographic()
-        ours = layer.customProperty(ROLE) in ('areas', 'lines', 'points')
-        ctx = None
-        if colours and not ours and layer.renderer() is not None:
-            from qgis.core import QgsRenderContext, QgsExpressionContext, QgsExpressionContextUtils
-            ctx = QgsRenderContext()
-            ec = QgsExpressionContext(); ec.appendScopes(QgsExpressionContextUtils.globalProjectLayerScopes(layer))
-            ctx.setExpressionContext(ec)
-            try:
-                layer.renderer().startRender(ctx, layer.fields())
-            except Exception:
-                ctx = None
-        for f in feats:
-            if _is_annotation(f):
-                ann.append((layer, f)); continue
-            g = f.geometry()
-            if g is None or g.isEmpty():
-                continue
-            g = _plain(g)
-            g.transform(xf)
-            stored = _val(f, 'sides')
-
-            def modes_for(k, nseg, stored=stored, ours=ours, geographic=geographic):
-                if stored is not None:
-                    parts = str(stored).split('|')
-                    if k < len(parts) and len(parts[k]) == nseg and re.fullmatch('[GRL]*', parts[k]):
-                        return list(parts[k])
-                    if ours and k < len(parts) and parts[k]:
-                        common = max('GRL', key=parts[k].count)
-                        return [common] * nseg
-                if sides == 'linear' or (sides == 'auto' and geographic and not ours):
-                    return ['L'] * nseg
-                return ['G'] * nseg
-            groups = _groups_of_geometry(g, modes_for)
-            if not groups:
-                continue
-            if not ours and _val(f, 'geosonify_link') is not None and _val(f, 'shape') is None:
-                groups = _link_groups_if_unchanged(str(_val(f, 'geosonify_link')), groups) or groups
-            if _val(f, 'shape') and _val(f, 'geosonify_link'):
-                shape_core = (f, _val(f, 'shape'), groups)
-            st = None
-            col = _val(f, 'stroke') or _val(f, 'marker-color')
-            if col and hex_colour(col):
-                st = {'colour': hex_colour(col), 'width': _width_px(_val(f, 'stroke-width') or _val(f, 'marker-size')),
-                      'dash': _truthy(_val(f, 'dash'))}
-            elif ctx is not None and _val(f, 'geosonify_link') is None:
-                st = _symbol_style(layer, f, ctx)
-                if st and st['colour'] == SHAPE_COLOUR[1:]:
-                    st = None
-            label = None
-            for n in ('label', 'name', 'Name', 'NAME', 'title', 'Title'):
-                v = _val(f, n)
-                if v is not None and not ours and _val(f, 'geosonify_link') is None:
-                    label = str(v); break
-            geoms.append((layer, f, groups, st, label))
-        if ctx is not None:
-            try:
-                layer.renderer().stopRender(ctx)
-            except Exception:
-                pass
-    for layer, feats in extra_annotations:
-        for f in feats:
-            if _is_annotation(f):
-                ann.append((layer, f))
-
-    # Features opened from one link go back in the link's own order.
-    def order_key(item):
-        f = item[1]
-        fv = _val(f, 'first_vertex')
-        return (0, fv) if fv is not None and _val(f, 'geosonify_link') is not None else (1, 0)
-    if all(order_key(x)[0] == 0 for x in geoms) and geoms:
-        geoms.sort(key=order_key)
-
-    groups, labels, pst, sst, sides_ok, base = [], {}, {}, {}, set(), 0
-    for layer, f, gg, st, label in geoms:
-        if label:
-            labels[base] = label[:60]
-        for g in gg:
-            n = len(g['pts'])
-            if st:
-                if n == 1:
-                    pst[base] = dict(st)
-                else:
-                    for i in range(n - 1):
-                        sst[base + i] = dict(st)
-            for i in range(n - 1):
-                sides_ok.add(base + i)
-            groups.append(g); base += n
-
-    # Unchanged circle, rectangle or graticule: keep its own form.
-    if shape_core and len(geoms) == 1 and not ann:
-        f, core, gg = shape_core
-        try:
-            ref = gs.to_geojson(core)['features'][0]['geometry']['coordinates'][0]
-            now = gg[0]['pts']
-            if len(ref) == len(now) and all(abs(r[1] - p[0]) < 1e-7 and abs(_near(r[0], p[1]) - p[1]) < 1e-7
-                                            for r, p in zip(ref, now)):
-                return {'core': core, 'labels': labels, 'styles': [], 'groups': groups, 'annotations': 0}
-        except Exception:
-            pass
-
-    bound = _bind(groups, ann, labels, pst, sst)
-    styles = []
-    for r in _merge_ranges(pst, set(range(base))):
-        styles.append({'on': 'points', 'from': r['from'], 'to': r['to'], 'colour': _short(r['st']['colour']),
-                       'width': r['st'].get('width'), 'dash': r['st'].get('dash')})
-    for r in _merge_ranges(sst, sides_ok):
-        styles.append({'on': 'sides', 'from': r['from'], 'to': r['to'], 'colour': _short(r['st']['colour']),
-                       'width': r['st'].get('width'), 'dash': r['st'].get('dash')})
-    return {'groups': groups, 'labels': labels, 'styles': styles, 'annotations': bound,
-            'features': len(geoms), 'layers': len({id(x[0]) for x in geoms})}
-
-
 def _link_groups_if_unchanged(link, groups):
     """A feature that carries its link (the app's GeoJSON export does, with
     points added along its sides): if every vertex of the link is still among
@@ -947,84 +572,9 @@ def _link_groups_if_unchanged(link, groups):
             for g in d['groups']]
 
 
-def _bind(groups, ann, labels, pst, sst):
-    """Marks and colour runs to vertex indices, by position (within MATCH_M)."""
-    if not ann:
-        return 0
-    verts, group_of = [], []
-    for k, g in enumerate(groups):
-        for p in g['pts']:
-            verts.append(p); group_of.append(k)
-    cell = {}
-    for i, (la, lo) in enumerate(verts):
-        cell.setdefault((round(la * 1e4), round(((lo + 180) % 360) * 1e4)), []).append(i)
-
-    def candidates(la, lo):
-        """Vertices within MATCH_M, nearest first (a track can pass one place twice)."""
-        out = []
-        key = (round(la * 1e4), round(((lo + 180) % 360) * 1e4))
-        for dy in (-1, 0, 1):
-            for dx in (-1, 0, 1):
-                for i in cell.get((key[0] + dy, key[1] + dx), ()):
-                    d = _approx_m(verts[i], (la, _near(lo, verts[i][1])))
-                    if d <= MATCH_M:
-                        out.append((d, i))
-        out.sort()
-        return out
-
-    def pick(cands, prefer=()):
-        """The nearest, unless a preferred index is about as near (within 0.5 m)."""
-        if not cands:
-            return None
-        for want in prefer:
-            for d, i in cands:
-                if i == want and d <= cands[0][0] + 0.5:
-                    return i
-        return cands[0][1]
-
-    n = 0
-    xf_cache = {}
-    for layer, f in ann:
-        key = id(layer)
-        if key not in xf_cache:
-            xf_cache[key] = QgsCoordinateTransform(layer.crs(), WGS84, QgsProject.instance().transformContext())
-        g = _plain(f.geometry()); g.transform(xf_cache[key])
-        if _val(f, 'geosonify_index') is not None:
-            pts = g.asMultiPoint() if g.isMultipart() else [g.asPoint()]
-            hint = _val(f, 'geosonify_index')
-            for p in pts:
-                i = pick(candidates(p.y(), p.x()), (int(hint),) if hint is not None else ())
-                if i is None:
-                    continue
-                name = _val(f, 'name')
-                if name is not None:
-                    labels[i] = str(name)[:60]
-                col = _val(f, 'marker-color')
-                if col and hex_colour(col):
-                    pst[i] = {'colour': hex_colour(col), 'width': _width_px(_val(f, 'marker-size')), 'dash': _truthy(_val(f, 'dash'))}
-                n += 1
-        else:
-            col = hex_colour(_val(f, 'stroke'))
-            if not col:
-                continue
-            st = {'colour': col, 'width': _width_px(_val(f, 'stroke-width')), 'dash': _truthy(_val(f, 'dash'))}
-            lines = g.asMultiPolyline() if g.isMultipart() else [g.asPolyline()]
-            for line in lines:
-                seq = []
-                for p in line:
-                    prev = seq[-1] if seq else None
-                    i = pick(candidates(p.y(), p.x()), (prev, prev + 1, prev - 1) if prev is not None else ())
-                    if i is not None:
-                        seq.append(i)
-                for a, b in zip(seq, seq[1:]):
-                    if abs(a - b) == 1 and group_of[a] == group_of[b]:
-                        sst[min(a, b)] = st; n += 1
-    return n
-
-
 def selection_to_link(selection, levels=None, sides=None, colours=None, private=None, display=None,
                       picture=None, imagery=None, extra_annotations=(), notes=None, privacy=None,
-                      passphrase=None, ask=None):
+                      passphrase=None, ask=None, styling=None, context_layers=(), tolerance=None):
     """[(layer, features)] (and/or a picture query '&pic=…') to one full link.
     privacy: 'none', 'passphrase' (the grid shuffled by passphrase; ask adds
     &pass so the app asks the recipient for it), 'obfuscated', 'passphrase+
@@ -1033,7 +583,11 @@ def selection_to_link(selection, levels=None, sides=None, colours=None, private=
     o = options()
     levels = o['levels'] if levels is None else levels
     sides = o['sides'] if sides is None else sides
-    colours = o['colours'] if colours is None else colours
+    if styling is None:
+        styling = o['styling'] if colours is None else ('map' if colours else 'none')
+    if styling not in STYLING:
+        styling = 'map'
+    tolerance = o['tolerance'] if tolerance is None else tolerance
     private = o['private'] if private is None else private
     display = o['display'] if display is None else display
     privacy = o['privacy'] if privacy is None else privacy
@@ -1048,19 +602,22 @@ def selection_to_link(selection, levels=None, sides=None, colours=None, private=
     summary = {'features': 0, 'layers': 0, 'labels': 0, 'styles': 0, 'notes': notes, 'privacy': privacy}
     q = ''
     if selection:
-        c = collect(selection, sides, colours, notes, extra_annotations)
+        from . import gis
+        ctx = list(context_layers) + [l for l, _ in extra_annotations]
+        c = gis.collect(selection, ctx, styling, sides, tolerance, notes)
         if c.get('core') and not (keyed or obf):
             q = c['core']
         elif c['groups']:
             if keyed or obf:
                 q = gs.private.encode_groups([dict(g) for g in c['groups']], levels, passphrase if keyed else None, obf,
                                              ask=False, labels=c['labels'] or None, styles=c['styles'] or None)
-                _check(q, c['groups'], levels, passphrase if keyed else None)
+                summary['precision'] = _check(q, c['groups'], levels, passphrase if keyed else None, notes)
             else:
                 q = encode_groups(c['groups'], levels, c['labels'], c['styles'], notes)
-                _check(q, c['groups'], levels)
+                summary['precision'] = _check(q, c['groups'], levels, None, notes)
         summary.update(features=c.get('features', 1), layers=c.get('layers', 1), labels=len(c['labels']),
-                       styles=len(c['styles']))
+                       styles=len(c['styles']), restored=c.get('restored', 0), changed=c.get('changed', 0),
+                       vertices=sum(len(g['pts']) for g in c['groups']))
     if picture:
         q = (q + picture) if q else picture.lstrip('&')
         summary['picture'] = True
@@ -1091,17 +648,40 @@ def selection_to_link(selection, levels=None, sides=None, colours=None, private=
     return link, summary
 
 
-def _check(q, groups, levels, passphrase=None):
-    """The link must read back to the same number of vertices, each within its cell."""
+def _check(q, groups, levels, passphrase=None, notes=None):
+    """The link must read back to the same number of vertices, each within its
+    cell. Returns the largest shift (metres) the precision made, and notes
+    vertices that became one and areas that became invalid."""
     d = gs.private.decode_link(q, passphrase=passphrase) if (passphrase or re.match(r'^b64[drc]*o', q)) else gs.decode_link(q)
-    got = [d['point']] if 'point' in d else [p for g in d['groups'] for p in g['pts']]
+    got_groups = [{'pts': [d['point']]}] if 'point' in d else d['groups']
+    got = [p for g in got_groups for p in g['pts']]
     want = [p for g in groups for p in g['pts']]
     if len(got) != len(want):
         raise ValueError('the link did not read back (%d vertices, %d expected)' % (len(got), len(want)))
     tol = 180.0 / 8 ** levels * 1.01
+    worst = 0.0
     for a, b in zip(got, want):
         if abs(a[0] - b[0]) > tol or abs(_near(a[1], b[1]) - b[1]) > tol * 2:
             raise ValueError('the link did not read back: a vertex moved')
+        worst = max(worst, _approx_m(a, (b[0], _near(b[1], a[1]))))
+    if notes is not None:
+        merged = 0
+        for g in got_groups:
+            pts = g['pts']
+            merged += sum(1 for i in range(len(pts) - 1) if tuple(pts[i]) == tuple(pts[i + 1]))
+        if merged:
+            notes.append('%d pair%s of neighbouring vertices became one at this precision; a higher precision in '
+                         'Options keeps them apart' % (merged, '' if merged == 1 else 's'))
+        bad = 0
+        for g, w in zip(got_groups, groups):
+            if len(g['pts']) >= 4 and tuple(g['pts'][0]) == tuple(g['pts'][-1]) and not w.get('hole'):
+                poly = QgsGeometry.fromPolygonXY([_xy([tuple(p) for p in g['pts']])])
+                if not poly.isGeosValid():
+                    bad += 1
+        if bad:
+            notes.append('%d area%s became invalid at this precision (a sliver or a self-crossing); a higher precision '
+                         'in Options may help' % (bad, '' if bad == 1 else 's'))
+    return worst
 
 
 def features_to_link(features, crs, label_field=None, linear=None, private=False, levels=gs.DEFAULT_LEVELS):
@@ -1166,7 +746,7 @@ class _PointLayer:
 
 
 # ── links as geometries (expressions, Processing) ───────────────────────
-def link_geometry(link, densify=False, passphrase=None):
+def link_geometry(link, densify=False, passphrase=None, tolerance=0.5):
     """One geometry (EPSG:4326) for a whole link: a point, line or polygon, a
     multi-geometry, or a collection when it mixes kinds. densify adds points
     along geodesic and rhumb sides."""
@@ -1184,7 +764,7 @@ def link_geometry(link, densify=False, passphrase=None):
         pts, modes = g['pts'], g['modes']
         u = _unwrap(pts) if not (g['hole'] and polys) else _unwrap(pts, polys[-1][0][0][1])
         if densify and len(u) > 1:
-            u = follow(u, modes)
+            u = follow(u, modes, tolerance)
         if g['hole'] and polys:
             polys[-1].append(u)
         elif len(pts) == 1:
@@ -1230,14 +810,19 @@ def geometry_link(geom, crs=None, levels=None, sides=None, private=False):
 
 
 # ── opening a whole link ────────────────────────────────────────────────
-def open_link(link, title=None, picture=True, imagery=True, getter=None, passphrase=None):
+def open_link(link, title=None, picture=True, imagery=True, getter=None, passphrase=None, geometry=None, tolerance=None):
     """Everything a link holds, as layers not yet added to a project:
     {'title', 'vectors' [top to bottom], 'picture', 'page', 'imagery',
-    'notes', 'info', 'counts'}."""
+    'notes', 'info', 'counts'}. geometry: 'gis' (points added along long
+    geodesic and rhumb sides, within tolerance metres) or 'editable'."""
     from . import picture as P
+    from . import gis
+    o = options()
+    geometry = o['geometry'] if geometry is None else geometry
+    tolerance = o['tolerance'] if tolerance is None else tolerance
     info = parse_link(link, passphrase)
     title = title or title_for(info)
-    lay = link_layers(info, title)
+    lay = gis.build_layers(info, title, geometry, tolerance)
     notes = []
     pic_layer = page = None
     prm = info['params']
@@ -1258,23 +843,28 @@ def open_link(link, title=None, picture=True, imagery=True, getter=None, passphr
         img, note = imagery_layer(prm['basemap'])
         if note:
             notes.append(note)
-    vectors = [lay[k] for k in ('marks', 'colours', 'points', 'lines', 'areas') if lay[k] is not None]
-    counts = {k: (lay[k].featureCount() if lay[k] is not None else 0) for k in ('areas', 'lines', 'points', 'marks', 'colours')}
+    vectors = [lay[k] for k in ('marks', 'edges', 'points', 'lines', 'areas') if lay[k] is not None]
+    counts = {k: (lay[k].featureCount() if lay[k] is not None else 0) for k in ('areas', 'lines', 'points', 'marks', 'edges')}
     counts['labels'] = len([i for i in info['labels'] if i < len(lay['vertices'])])
+    counts['paths'] = len({f['gs_part'] for f in lay['lines'].getFeatures()}) if lay['lines'] is not None else 0
     return {'title': title, 'vectors': vectors, 'picture': pic_layer, 'page': page, 'imagery': img,
-            'notes': notes, 'info': info, 'counts': counts}
+            'notes': notes, 'info': info, 'counts': counts, 'gs_id': lay['gs_id']}
 
 
 def describe(opened):
     c = opened['counts']
     bits = []
-    for k, one, many in (('areas', 'area', 'areas'), ('lines', 'line', 'lines'), ('points', 'point', 'points')):
-        if c[k]:
-            bits.append('%d %s' % (c[k], one if c[k] == 1 else many))
+    if c['areas']:
+        bits.append('%d area%s' % (c['areas'], '' if c['areas'] == 1 else 's'))
+    if c['paths']:
+        bits.append('%d path%s' % (c['paths'], '' if c['paths'] == 1 else 's') +
+                    (' in %d coloured sections' % c['lines'] if c['lines'] > c['paths'] else ''))
+    if c['points']:
+        bits.append('%d point%s' % (c['points'], '' if c['points'] == 1 else 's'))
     if c['labels']:
         bits.append('%d label%s' % (c['labels'], '' if c['labels'] == 1 else 's'))
-    if c['colours']:
-        bits.append('coloured sides')
+    if c['edges']:
+        bits.append('coloured edges')
     if opened['picture'] is not None:
         bits.append('a picture')
     if opened['imagery'] is not None:
