@@ -1,6 +1,9 @@
 /*
   geosonify-sky-view.js  v0.13  — the in-app sky view
 
+  v0.20 (2026-12-23): setExtras() draws a link's ell= ellipse and within=
+  corridor on the sky, as the map draws them on the Earth.
+
   v0.19 (2026-12-06): YOUR OWN PICTURE ON THE SKY (WP3.9 step 3).
   setOwnPicture({ pic, corners | header }) draws any picture whose pixels can
   be read (commons: files via upload.wikimedia.org), placed by three corners
@@ -2004,15 +2007,73 @@
   // The layer shapes and labels are drawn in (for tests and tools).
   function shapeLayer() { return (els && els.topSvg) || null; }
 
+  /*
+    Extras from the link (23 Dec 2026): ell= puts an ellipse round the point
+    (sky semi-axes in degrees, position angle north through east), and
+    within= gives every shape a width, an angle, drawn as on the map: each
+    shape stroked with a round pen as wide as the corridor, an outline pen 3
+    pixels wider first, all in one see-through group. The pen's width comes
+    from the view's own scale at its centre, so it follows every zoom.
+      setExtras({ withinDeg, ellipse: { ra, dec, aDeg, bDeg, pa }, point: { ra, dec } })
+  */
+  var extras = null;
+  function setExtras(x) { extras = x || null; try { draw(); } catch (e) {} }
+  function extraSpecs() {
+    var out = [];
+    if (extras && extras.ellipse) {
+      var e = extras.ellipse;
+      out.push({ type: 'ellipse', ra: e.ra, dec: e.dec, aArcsec: e.aDeg * 3600, bArcsec: e.bDeg * 3600, paDeg: e.pa,
+                 stroke: '#f0abfc', strokeWidth: 1.6, fill: 'rgba(240, 171, 252, 0.12)', extra: true });
+    }
+    return out;
+  }
+  function drawCorridor(g, list, Overlay, vp) {
+    var w = extras && extras.withinDeg;
+    if (!(w > 0)) return;
+    var c = null; try { c = renderer.getCenter(); } catch (e) {}
+    if (!c) return;
+    var p1 = null, p2 = null;
+    try { p1 = renderer.project(c[0], c[1]); p2 = renderer.project(c[0], Math.max(-89.9, Math.min(89.9, c[1] + (c[1] > 80 ? -0.05 : 0.05)))); } catch (e) {}
+    if (!p1 || !p2) return;
+    var pxPerDeg = Math.hypot(p2[0] - p1[0], p2[1] - p1[1]) / 0.05;
+    var px = Math.max(1, 2 * w * pxPerDeg);
+    var cg = document.createElementNS(SVGNS, 'g');
+    cg.setAttribute('opacity', '0.32');
+    cg.setAttribute('pointer-events', 'none');
+    var EDGE = '#3c1361', FILL = '#9d4edd';
+    var pieces = [];
+    list.forEach(function (spec) {
+      var ring = shapeRing(spec);
+      if (!ring || !ring.length) return;
+      if (ring.length === 1) {                // a point: a circle of that radius
+        var S = _Shapes(), cr = S && S.circle(ring[0][1], ring[0][0], w * 3600, {});
+        if (cr) pieces.push({ ring: cr, closed: true });
+        return;
+      }
+      pieces.push({ ring: ring, closed: spec.type !== 'path' });
+    });
+    if (!list.length && extras.point) {
+      var S2 = _Shapes(), cr2 = S2 && S2.circle(extras.point.ra, extras.point.dec, w * 3600, {});
+      if (cr2) pieces.push({ ring: cr2, closed: true });
+    }
+    [[EDGE, px + 3], [FILL, px]].forEach(function (pen) {
+      pieces.forEach(function (pc) { drawRun(cg, {}, Overlay, pc.ring, vp, pc.closed, { color: pen[0], width: pen[1] }); });
+    });
+    pieces.forEach(function (pc) { if (pc.closed) drawRun(cg, { fill: FILL, stroke: FILL, strokeWidth: 0.1 }, Overlay, pc.ring, vp, true); });
+    g.appendChild(cg);
+  }
+
   function drawShapes(g) {
     var Overlay = _Overlay();
-    if (!shapes.length || !Overlay) return;
+    var list = shapes.concat(extraSpecs());
+    if (!Overlay || (!list.length && !(extras && extras.point))) return;
     var vp = renderer.getSize();
     var centre = null, fovDeg = null;
     try { centre = renderer.getCenter(); fovDeg = renderer.getFovDeg(); } catch (e) {}
     var A = _Ann(), ann = (A && A.get) ? A.get() : null;
     var labelLayer = [];
-    shapes.forEach(function (spec) {
+    try { drawCorridor(g, list, Overlay, vp); } catch (e) {}
+    list.forEach(function (spec) {
       var ring = shapeRing(spec);
       if (!ring || ring.length < 2) return;
       var vertexShape = (spec.type === 'path' || spec.type === 'polygon');
@@ -2751,6 +2812,7 @@
 
     watchCoordinate();      // GPS fixes and card-code edits move the sphere too
     emit('open');
+    try { if (global.__geosonifyRefreshExtras) global.__geosonifyRefreshExtras(); } catch (e) {}   // ell=, within= (v0.20)
     return true;
   }
 
@@ -2795,6 +2857,7 @@
     imageryFloorDeg = null;
     framedOnShape = false;
     emit('close');
+    try { if (global.__geosonifyRefreshExtras) setTimeout(global.__geosonifyRefreshExtras, 0); } catch (e) {}   // back to the map's own drawing (v0.20)
     return true;
   }
 
@@ -2889,6 +2952,7 @@
     },
     getProvenance: function () { return provenance; },
     addShape: addShape,
+    setExtras: setExtras,
     frameOn: frameOn,
     clearShapes: clearShapes,
     setMoc: setMoc,
