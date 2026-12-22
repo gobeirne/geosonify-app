@@ -812,6 +812,7 @@ window.GeosonifyGeoHack = (function () {
               <div id="importAccuracyStepper" style="margin-top:6px;"></div>
               <div id="importAccuracyRectOffer"></div>
               <div id="importAccuracyCircleOffer"></div>
+              <div id="importAccuracyBoundOffer"></div>
             </div>
             <div style="display:flex; gap:8px; margin-top:8px;">
               <label style="display:flex; align-items:center; gap:4px; font-size:14px;">
@@ -1499,7 +1500,7 @@ window.GeosonifyGeoHack = (function () {
 <script src="js/lib/geosonify-annotations.js?v=20261219"></script>
 <!-- pic= / picfit=: a picture lined up on the Earth map, carried in the link (WP3.10). -->
 <script src="js/lib/geosonify-worldfile.js?v=20261219"></script>
-<script src="js/lib/geosonify-picture.js?v=20261220"></script>
+<script src="js/lib/geosonify-picture.js?v=20261223"></script>
 <!-- pic= on a sky link: a picture lined up on the sky (TAN corners, WCS headers, star matching; WP3.9 step 3). -->
 <script src="js/lib/geosonify-sky-picfit.js?v=20261220"></script>
 <!-- ?wander=: the Sun, Moon and planets as paths. Astronomy Engine loads only when one is asked for. -->
@@ -9072,7 +9073,11 @@ function encodeRaw(sol) {
       return result.join('~');
     }
     
-    function encodeDeltaPath(points, segmentModes) {
+    // opts.flagEveryRhumb: write an R before every rhumb delta even when all
+    // of this path's sides are rhumb. A group of a multi-part shape needs it
+    // (B30): the global R (the param's 'r') only covers a shape whose sides
+    // are ALL rhumb, so a group's own rhumb sides must be marked one by one.
+    function encodeDeltaPath(points, segmentModes, opts) {
       if (!points || points.length < 2) return '';
       
       // If raw mode is active, just output raw coordinates (no delta compression)
@@ -9191,7 +9196,7 @@ function encodeRaw(sol) {
       
       // If any segments are rhumb, check if ALL are rhumb or just some
       const hasRhumb = segmentModes && segmentModes.some(m => m === 'R');
-      const allRhumb = hasRhumb && segmentModes.every(m => m === 'R');
+      const allRhumb = hasRhumb && segmentModes.every(m => m === 'R') && !(opts && opts.flagEveryRhumb);
       
       // All-rhumb: use best encoding as normal — the global R prefix is added by the caller
       // All-geodesic: also use best encoding as normal
@@ -9737,8 +9742,27 @@ function encodeRaw(sol) {
         
         if (hasMultiGroups) {
           const useDelta = document.getElementById('useDeltaCompression')?.checked ?? true;
+          /*
+            B30 (Dec 2026): each group's own side types. segmentModes is one
+            entry per vertex, flattened across the groups (entry i is the side
+            from vertex i to i+1). They were not passed here at all, so every
+            rhumb side of a multi-part shape was written as a geodesic, and the
+            app could not read back its own link. When every side of the whole
+            shape is rhumb, the param's 'r' says so and the groups carry no R.
+          */
+          const flatModes = Array.isArray(sol.segmentModes) ? sol.segmentModes : null;
+          // The same test as getURLParamForActiveCard's, so the two always agree.
+          const shapeAllRhumb = !!(flatModes && flatModes.every(m => m === 'R'));
+          const groupOffsets = [];
+          { let o = 0; for (const g of sol.groups) { groupOffsets.push(o); o += g.length; } }
+          const modesOf = (gi) => {
+            if (!flatModes || shapeAllRhumb) return null;
+            const g = sol.groups[gi], o = groupOffsets[gi];
+            const m = flatModes.slice(o, o + g.length - 1).map(x => x === 'R' ? 'R' : 'G');
+            return m.some(x => x === 'R') ? m : null;
+          };
           
-          function encodeGroupPayload(groupCoords, isFirstGroup) {
+          function encodeGroupPayload(groupCoords, isFirstGroup, gi) {
             if (groupCoords.length === 0) return '';
             
             if (groupCoords.length === 1) {
@@ -9758,9 +9782,9 @@ function encodeRaw(sol) {
             if (isFirstGroup) {
               // First group: just the deltas (anchor already encoded separately)
               if (useDelta) {
-                return encodeDeltaPath(groupCoords);
+                return encodeDeltaPath(groupCoords, modesOf(gi), { flagEveryRhumb: true });
               } else {
-                return encodeRawPathNoCompression(groupCoords);
+                return encodeRawPathNoCompression(groupCoords, modesOf(gi));
               }
             } else {
               // Non-first group: encode first point as full code, then deltas
@@ -9772,17 +9796,17 @@ function encodeRaw(sol) {
               if (groupCoords.length === 1) return firstPtCode;
               
               if (useDelta) {
-                const deltas = encodeDeltaPath(groupCoords);
+                const deltas = encodeDeltaPath(groupCoords, modesOf(gi), { flagEveryRhumb: true });
                 return `${firstPtCode}~${deltas}`;
               } else {
-                const rest = encodeRawPathNoCompression(groupCoords);
+                const rest = encodeRawPathNoCompression(groupCoords, modesOf(gi));
                 return `${firstPtCode}~${rest}`;
               }
             }
           }
           
           const groupPayloads = sol.groups.map((g, i) => {
-            const pl = encodeGroupPayload(g, i === 0);
+            const pl = encodeGroupPayload(g, i === 0, i);
             // WP2.1: a hole is written with ':' in front (never the first group).
             return (i > 0 && sol.groupRoles && sol.groupRoles[i] === 'hole') ? ':' + pl : pl;
           });
@@ -11901,6 +11925,229 @@ function encodeRaw(sol) {
       if (typeof switchToTab === 'function') switchToTab('output');
     }
 
+    // ── "Contains it all": smallest rectangle and circle (Dec 2026) ──────
+    // Unlike the two offers above, which say "this IS nearly a rectangle or a
+    // circle", these hold every point of the import, whatever its shape: a
+    // search area, a study region, a country with all its islands, a hike's
+    // whole ground. Offered for every import, open tracks and multi-part
+    // shapes included. Both are checked AFTER the link's own rounding: the
+    // anchor's code is decoded and the sizes are whole metres (the bearing a
+    // whole degree), so the box the link draws is the one that holds them.
+    //
+    // A rectangle in a link is a planar rectangle in the azimuthal-equidistant
+    // plane about its centre (GeoMath.buildRectangle), and a circle is every
+    // point within its radius of the centre, both on the WGS84 ellipsoid. So
+    // the test for each is exact: project every point about the decoded
+    // centre with GeographicLib and compare. Long edges are first filled in
+    // (straight in latitude and longitude, and along the geodesic), so an edge
+    // cannot leave the box between its ends. Up to about a hemisphere.
+    let _lastBoundOffer = null;
+
+    function _boundSourcePoints() {
+      const groups = (_pendingImportGroups && _pendingImportGroups.length > 1)
+        ? _pendingImportGroups.map(g => g.map(c => [c.lat, c.lon]))
+        : [gpxOriginalCoords.map(c => [c.lat, c.lon])];
+      const G = geodesic.Geodesic.WGS84;
+      const all = [];
+      let lo = [Infinity, Infinity], hi = [-Infinity, -Infinity];
+      groups.forEach(g => g.forEach(p => { lo = [Math.min(lo[0], p[0]), Math.min(lo[1], p[1])]; hi = [Math.max(hi[0], p[0]), Math.max(hi[1], p[1])]; }));
+      const span = G.Inverse(lo[0], lo[1], hi[0], hi[1]).s12 || 1;
+      const step = Math.max(span / 200, 1);
+      for (const g of groups) {
+        for (let i = 0; i < g.length; i++) {
+          const a = g[i]; all.push(a);
+          const b = g[i + 1]; if (!b) continue;
+          const r = G.Inverse(a[0], a[1], b[0], b[1]);
+          const n = Math.min(64, Math.floor(r.s12 / step));
+          if (n < 1) continue;
+          const line = G.InverseLine(a[0], a[1], b[0], b[1]);
+          for (let k = 1; k <= n; k++) {
+            const t = k / (n + 1);
+            all.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
+            const q = line.Position(r.s12 * t); all.push([q.lat2, q.lon2]);
+          }
+        }
+      }
+      return { pts: all, groups };
+    }
+
+    // The anchor as the link will hold it: encoded with the active card, then decoded.
+    function _anchorAsLinked(ll) {
+      if (rawModeActive) return [+ll[0].toFixed(6), +ll[1].toFixed(6)];
+      const k = cardState.active, gd = CARD_GRIDS[k];
+      if (!gd) return ll;
+      const it = gd.fixedIterations || cardState.iterations[k] || gd.defaultIterations;
+      const code = encodeCardCoordinate(k, ll[0], ll[1], it);
+      const back = code ? decodeCardCoordinate(k, code, it) : null;
+      return back ? [back[0], back[1]] : ll;
+    }
+
+    // Azimuthal-equidistant coordinates about o, in metres (x east, y north).
+    function _aeq(o, pts) {
+      const G = geodesic.Geodesic.WGS84;
+      return pts.map(p => { const r = G.Inverse(o[0], o[1], p[0], p[1]); const a = r.azi1 * Math.PI / 180;
+        return { x: r.s12 * Math.sin(a), y: r.s12 * Math.cos(a), d: r.s12 }; });
+    }
+    function _aeqBack(o, x, y) {
+      const G = geodesic.Geodesic.WGS84, d = Math.hypot(x, y);
+      if (!d) return [o[0], o[1]];
+      const r = G.Direct(o[0], o[1], Math.atan2(x, y) * 180 / Math.PI, d, geodesic.Geodesic.LONG_UNROLL | geodesic.Geodesic.STANDARD);
+      return [r.lat2, r.lon2];
+    }
+
+    // Smallest circle holding planar points (Welzl, iterative, shuffled).
+    function _minCircle2D(P) {
+      const a = P.slice();
+      for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); const t = a[i]; a[i] = a[j]; a[j] = t; }
+      const inC = (c, p) => Math.hypot(p.x - c.x, p.y - c.y) <= c.r * (1 + 1e-12) + 1e-9;
+      const two = (p, q) => ({ x: (p.x + q.x) / 2, y: (p.y + q.y) / 2, r: Math.hypot(p.x - q.x, p.y - q.y) / 2 });
+      const three = (p, q, r) => {
+        const bx = q.x - p.x, by = q.y - p.y, cx = r.x - p.x, cy = r.y - p.y, d = 2 * (bx * cy - by * cx);
+        if (!d) { const c1 = two(p, q), c2 = two(p, r), c3 = two(q, r); return [c1, c2, c3].sort((u, v) => v.r - u.r)[0]; }
+        const ux = (cy * (bx * bx + by * by) - by * (cx * cx + cy * cy)) / d, uy = (bx * (cx * cx + cy * cy) - cx * (bx * bx + by * by)) / d;
+        return { x: p.x + ux, y: p.y + uy, r: Math.hypot(ux, uy) };
+      };
+      let c = { x: a[0].x, y: a[0].y, r: 0 };
+      for (let i = 1; i < a.length; i++) if (!inC(c, a[i])) {
+        c = { x: a[i].x, y: a[i].y, r: 0 };
+        for (let j = 0; j < i; j++) if (!inC(c, a[j])) {
+          c = two(a[i], a[j]);
+          for (let k = 0; k < j; k++) if (!inC(c, a[k])) c = three(a[i], a[j], a[k]);
+        }
+      }
+      return c;
+    }
+
+    function _boundCircle(pts) {
+      let o = calculateCentroid(pts);
+      for (let it = 0; it < 4; it++) {
+        const c = _minCircle2D(_aeq(o, pts));
+        o = _aeqBack(o, c.x, c.y);
+      }
+      const centre = _anchorAsLinked(o);
+      const far = Math.max(..._aeq(centre, pts).map(q => q.d));
+      if (!(far < 5.0e6)) return null;
+      const radius = Math.max(1, Math.ceil(far));
+      return { centroid: centre, radius, sol: { type: 'circle', centroid: centre, radius } };
+    }
+
+    function _boundRect(pts) {
+      let o = calculateCentroid(pts), best = null;
+      for (let it = 0; it < 3; it++) {
+        const P = _aeq(o, pts);
+        if (Math.max(...P.map(q => q.d)) > 5.0e6) return null;
+        const hull = convexHull2D(P.map(q => ({ x: q.x, y: q.y })));
+        if (!hull || hull.length < 2) return null;
+        // Rotating calipers: one side of the smallest rectangle lies along a hull edge.
+        best = null;
+        for (let i = 0; i < hull.length; i++) {
+          const p0 = hull[i], p1 = hull[(i + 1) % hull.length];
+          const th = Math.atan2(p1.x - p0.x, p1.y - p0.y);          // bearing of the edge
+          const s = Math.sin(th), c = Math.cos(th);
+          let u0 = Infinity, u1 = -Infinity, v0 = Infinity, v1 = -Infinity;
+          for (const q of hull) { const u = q.x * s + q.y * c, v = q.x * c - q.y * s; if (u < u0) u0 = u; if (u > u1) u1 = u; if (v < v0) v0 = v; if (v > v1) v1 = v; }
+          const area = (u1 - u0) * (v1 - v0);
+          if (!best || area < best.area) best = { area, th, uc: (u0 + u1) / 2, vc: (v0 + v1) / 2 };
+        }
+        const s = Math.sin(best.th), c = Math.cos(best.th);
+        o = _aeqBack(o, best.uc * s + best.vc * c, best.uc * c - best.vc * s);
+      }
+      // The link's bearing is a whole degree: try the nearest few, each with
+      // its own centre, and keep the smallest that holds everything.
+      const th0 = best.th * 180 / Math.PI;
+      let pick = null;
+      for (const dth of [0, -1, 1, -2, 2]) {
+        const thDeg = ((Math.round(th0) + dth) % 180 + 180) % 180, t = thDeg * Math.PI / 180, s = Math.sin(t), c = Math.cos(t);
+        let P = _aeq(o, pts), u0 = Infinity, u1 = -Infinity, v0 = Infinity, v1 = -Infinity;
+        for (const q of P) { const u = q.x * s + q.y * c, v = q.x * c - q.y * s; if (u < u0) u0 = u; if (u > u1) u1 = u; if (v < v0) v0 = v; if (v > v1) v1 = v; }
+        const mid = _aeqBack(o, ((u0 + u1) / 2) * s + ((v0 + v1) / 2) * c, ((u0 + u1) / 2) * c - ((v0 + v1) / 2) * s);
+        const centre = _anchorAsLinked(mid);
+        P = _aeq(centre, pts);
+        let hu = 0, hv = 0;
+        for (const q of P) { hu = Math.max(hu, Math.abs(q.x * s + q.y * c)); hv = Math.max(hv, Math.abs(q.x * c - q.y * s)); }
+        let L = Math.max(1, Math.ceil(2 * hu)), S = Math.max(1, Math.ceil(2 * hv)), thetaDeg = thDeg;
+        if (S > L) { const tmp = L; L = S; S = tmp; thetaDeg = (thDeg + 90) % 180; }
+        if (!pick || L * S < pick.L * pick.S) pick = { centroid: centre, thetaDeg, L, S };
+      }
+      pick.sol = { type: 'rect', centroid: pick.centroid, thetaDeg: pick.thetaDeg, L: pick.L, S: pick.S };
+      return pick;
+    }
+
+    function _fmtLen(m) { return m >= 10000 ? (m / 1000).toFixed(0) + ' km' : m >= 1000 ? (m / 1000).toFixed(1) + ' km' : Math.round(m) + ' m'; }
+
+    function _applyBoundOffer(kind) {
+      const o = _lastBoundOffer && _lastBoundOffer[kind];
+      if (!o) return;
+      if (kind === 'circle') {
+        lastSolution = { type: 'circle', centroid: o.centroid, radius: o.radius };
+        try {
+          drawCircleOnMap(buildCircle(o.centroid, o.radius), o.centroid, o.radius, true);
+          const r = document.getElementById('results'), f = document.getElementById('finalCoords');
+          if (r) r.textContent = `Imported as the smallest circle holding it all\nCentroid: ${o.centroid[0].toFixed(6)}, ${o.centroid[1].toFixed(6)}\nRadius: ${o.radius} m`;
+          if (f) f.textContent = `Center: ${o.centroid[0].toFixed(6)}, ${o.centroid[1].toFixed(6)}`;
+        } catch (e) { console.warn('[geosonify] circle draw failed:', e); }
+      } else {
+        const rectRadio = document.querySelector('input[name="shapeMode"][value="rect"]');
+        if (rectRadio) rectRadio.checked = true;
+        lastSolution = { type: 'rect', centroid: o.centroid, thetaDeg: o.thetaDeg, L: o.L, S: o.S };
+        try {
+          const corners = buildRectangle(o.L, o.S, deg2rad(o.thetaDeg), o.centroid);
+          const r = document.getElementById('results'), f = document.getElementById('finalCoords');
+          if (r) r.textContent = `Imported as the smallest rectangle holding it all\nCentroid: ${o.centroid[0].toFixed(6)}, ${o.centroid[1].toFixed(6)}\n` +
+            `Long side: ${o.L} m\nShort side: ${o.S} m\nBearing: ${o.thetaDeg}°`;
+          if (f) f.textContent = corners.map(c => `${c[0].toFixed(6)}, ${c[1].toFixed(6)}`).join('\n');
+          if (typeof drawRectangleOnMap === 'function') drawRectangleOnMap(corners, o.centroid, false, { L: o.L, S: o.S, thetaDeg: o.thetaDeg, centroid: o.centroid });
+        } catch (e) { console.warn('[geosonify] rectangle draw failed:', e); }
+      }
+      if (typeof updateCompactOutputs === 'function') updateCompactOutputs();
+      const el = document.getElementById('importAccuracyBoundOffer');
+      if (el) el.innerHTML = '<span style="color:#1a7c4c;">✓ Imported as the smallest ' + kind + ' holding it all.</span>';
+      showToast('Imported as the smallest ' + (kind === 'circle' ? 'circle, radius ' + _fmtLen(o.radius) : 'rectangle, ' + _fmtLen(o.L) + ' × ' + _fmtLen(o.S)));
+      if (typeof switchToTab === 'function') switchToTab('output');
+    }
+
+    function _renderBoundOffer(gridDef) {
+      const el = document.getElementById('importAccuracyBoundOffer');
+      if (!el) return;
+      _lastBoundOffer = null;
+      el.innerHTML = '';
+      if (gridDef && gridDef.gis) return;
+      if (typeof geodesic === 'undefined' || !geodesic.Geodesic) return;
+      let src;
+      try { src = _boundSourcePoints(); } catch (e) { return; }
+      if (src.pts.length < 2) return;
+      let rect = null, circ = null;
+      try { rect = _boundRect(src.pts); } catch (e) { rect = null; }
+      try { circ = _boundCircle(src.pts); } catch (e) { circ = null; }
+      if (!rect && !circ) {
+        el.innerHTML = `<div style="border-top:0.5px solid #3a3a3c; margin-top:8px; padding-top:8px; color:#888;">Too large for a rectangle or circle that holds it all (more than about a hemisphere).</div>`;
+        return;
+      }
+      _lastBoundOffer = { rect, circle: circ };
+      // How much of each the shape fills: a single closed ring only.
+      let shapeArea = null;
+      if (src.groups.length === 1 && isClosedPolygon(src.groups[0]) && src.groups[0].length >= 4) {
+        try { shapeArea = Math.abs(calculatePolygonArea(src.groups[0].slice(0, -1))); } catch (e) {}
+      }
+      const fill = a => (shapeArea && a > 0) ? ` · the shape fills ${Math.min(100, Math.round(100 * shapeArea / a))}%` : '';
+      const row = (kind, label, detail, area, sol) => {
+        const url = _encodeSolutionURL(sol);
+        return `<div style="display:flex; flex-wrap:wrap; align-items:center; gap:6px 10px; margin-top:6px;">` +
+          `<div style="flex:1 1 180px; font-size:12px; line-height:1.5;"><strong>${label}</strong>: ${detail}${fill(area)}` +
+          (url ? `<br><span style="color:#888;">Link: ${url.length} chars</span>` : '') + `</div>` +
+          `<button id="boundImport_${kind}" class="btn btn-secondary" style="font-size:12px; padding:5px 12px; font-weight:600;">Import as ${kind === 'circle' ? 'this circle' : 'this rectangle'}</button></div>`;
+      };
+      el.innerHTML = `<div style="border-top:0.5px solid #3a3a3c; margin-top:8px; padding-top:8px;">` +
+        `<div style="font-weight:600;">Contains it all</div>` +
+        `<div style="color:#888; font-size:11.5px;">The smallest shapes that hold every point${src.groups.length > 1 ? ' of every part' : ''}, after the link's own rounding.</div>` +
+        (rect ? row('rect', 'Rectangle', `${_fmtLen(rect.L)} × ${_fmtLen(rect.S)}, bearing ${rect.thetaDeg}°`, rect.L * rect.S, rect.sol) : '') +
+        (circ ? row('circle', 'Circle', `radius ${_fmtLen(circ.radius)}`, Math.PI * circ.radius * circ.radius, circ.sol) : '') +
+        `</div>`;
+      const rb = document.getElementById('boundImport_rect'), cb = document.getElementById('boundImport_circle');
+      if (rb) rb.onclick = () => _applyBoundOffer('rect');
+      if (cb) cb.onclick = () => _applyBoundOffer('circle');
+    }
+
     function _applyRectangleImport() {
       if (!_lastRectOffer) return;
       const fit = _lastRectOffer.fit;
@@ -12087,6 +12334,9 @@ function encodeRaw(sol) {
           }
         }
       }
+
+      // Smallest rectangle and circle holding everything (any import)
+      try { _renderBoundOffer(gridDef); } catch (e) { console.warn('[geosonify] bounding offer failed:', e); }
 
       // Circle representation offer (closed shapes only)
       const circleOfferEl = document.getElementById('importAccuracyCircleOffer');

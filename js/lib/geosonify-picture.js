@@ -1,5 +1,5 @@
 /*
-  geosonify-picture.js v1.6 — a picture lined up on the Earth map, carried in the link
+  geosonify-picture.js v1.7 — a picture lined up on the Earth map, carried in the link
 
   WP3.10 (6 Dec 2026). Any picture on the web (an old plan, a scanned map, a
   drone photo) drawn on the map where it belongs, rotated and stretched, with
@@ -47,6 +47,20 @@
 
   ⇆ on the bar (v1.6) compares the picture with the map under a divider.
 
+  Handles work in metres (v1.7, 23 Dec). Moving, resizing and turning the
+  picture used to be done in screen pixels, which are Web Mercator. A picture
+  squared up there is not square in the local plane in metres that KML's
+  LatLonBox uses, and for a large picture the two differ: the Waterloo
+  campaign map (114 km tall) came out 0.013° from square after a KML import
+  and some dragging, and lost 13 m at its corners when exported. Now every
+  handle works in that plane in metres: a move keeps the picture's shape
+  exactly, a turn and a resize keep its angles, so a square picture stays
+  square and a picture skewed on purpose (a four-pair Match points fit with
+  the aspect free, a world file, a gx:LatLonQuad) keeps its skew. Skew only
+  arrives by those routes, the panel says how much there is, and KML export
+  writes a gx:LatLonQuad instead of a LatLonBox when there is any (more than
+  0.001°), so nothing is quietly dropped.
+
   KML's rotation is counter-clockwise about the box's centre. It is applied
   here in a local plane in metres (longitude scaled by cos latitude), the usual
   reading; over the few kilometres an overlay covers, the choice of plane
@@ -75,11 +89,12 @@
     downloadWorldFile()       save a world file and .aux.xml for the shown picture
     b64Encode / b64Decode     the core profile's Base64 grid
     boxToCorners / cornersToBox
+    skewDeg(corners)          how far from square, in degrees, in the LatLonBox's plane (v1.7)
 */
 (function (global) {
   'use strict';
 
-  var VERSION = 'v1.6';
+  var VERSION = 'v1.7';
   var MAX_STRIPS = 48;
   var A64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
   var LEVELS = 9;
@@ -163,6 +178,18 @@
     var hwDeg = w / 2 / (M_PER_DEG * Math.cos(lat0 * D2R)), hhDeg = h / 2 / M_PER_DEG;
     return { north: lat0 + hhDeg, south: lat0 - hhDeg, east: lon0 + hwDeg, west: lon0 - hwDeg, rotation: rot };
   }
+
+  // How far the picture is from square, in degrees, in the LatLonBox's
+  // plane in metres (0 for a rectangle; positive or negative).
+  function skewDeg(k) {
+    var lat0 = (k.tr[0] + k.bl[0]) / 2, lon0 = (k.tr[1] + k.bl[1]) / 2;
+    var tl = toLocal(k.tl, lat0, lon0), tr = toLocal(k.tr, lat0, lon0), bl = toLocal(k.bl, lat0, lon0);
+    var ux = tr[0] - tl[0], uy = tr[1] - tl[1], vx = tl[0] - bl[0], vy = tl[1] - bl[1];
+    var nu = Math.hypot(ux, uy), nv = Math.hypot(vx, vy);
+    if (!nu || !nv) return 0;
+    return 90 - Math.acos(Math.max(-1, Math.min(1, (ux * vx + uy * vy) / (nu * nv)))) / D2R;
+  }
+  var SKEW_KML_DEG = 0.001;
 
   // ── Link values ──
   function picfitValue(k) {
@@ -651,9 +678,25 @@
       t + '\t<name>' + esc(state.name || 'Picture') + '</name>\n' +
       (state.opacity < 1 ? t + '\t<color>' + ('0' + Math.round(state.opacity * 255).toString(16)).slice(-2) + 'ffffff</color>\n' : '') +
       t + '\t<Icon><href>' + esc(href) + '</href></Icon>\n' +
-      t + '\t<LatLonBox>\n' + t + '\t\t<north>' + b.north.toFixed(8) + '</north>\n' + t + '\t\t<south>' + b.south.toFixed(8) + '</south>\n' +
-      t + '\t\t<east>' + b.east.toFixed(8) + '</east>\n' + t + '\t\t<west>' + b.west.toFixed(8) + '</west>\n' +
-      t + '\t\t<rotation>' + b.rotation.toFixed(4) + '</rotation>\n' + t + '\t</LatLonBox>\n' + t + '</GroundOverlay>\n';
+      placement(t) + t + '</GroundOverlay>\n';
+    // A LatLonBox holds a rectangle and a rotation only. A skewed picture is
+    // written as a gx:LatLonQuad (its four corners, anticlockwise from the
+    // bottom left; the picture is linear in latitude and longitude between
+    // them, as here), with its namespace declared on the element itself so it
+    // stays valid inside any KML.
+    function placement(t) {
+      var k = state.corners;
+      if (Math.abs(skewDeg(k)) <= SKEW_KML_DEG) {
+        return t + '\t<LatLonBox>\n' + t + '\t\t<north>' + b.north.toFixed(8) + '</north>\n' + t + '\t\t<south>' + b.south.toFixed(8) + '</south>\n' +
+          t + '\t\t<east>' + b.east.toFixed(8) + '</east>\n' + t + '\t\t<west>' + b.west.toFixed(8) + '</west>\n' +
+          t + '\t\t<rotation>' + b.rotation.toFixed(4) + '</rotation>\n' + t + '\t</LatLonBox>\n';
+      }
+      var br = [k.tr[0] + k.bl[0] - k.tl[0], k.tr[1] + k.bl[1] - k.tl[1]];
+      var c = function (p) { return p[1].toFixed(8) + ',' + p[0].toFixed(8); };
+      return t + '\t<gx:LatLonQuad xmlns:gx="http://www.google.com/kml/ext/2.2">\n' +
+        t + '\t\t<coordinates>' + [k.bl, br, k.tr, k.tl].map(c).join(' ') + '</coordinates>\n' +
+        t + '\t</gx:LatLonQuad>\n';
+    }
   }
   function toKml() {
     if (!state) return '';
@@ -800,8 +843,27 @@
     }];
   }
   function adjustPanel() {
-    showPanel('Drag the picture to move it. Square handles resize' + (lockAspect ? '' : ' and stretch') + ', the round one rotates. Zoom the map with the wheel, a pinch, or + and \u2212.',
-      [lockButton(), ['📍 Match points', startMatch], ['Done', function () { stopAdjust(); }, true]]);
+    var sk = state ? skewDeg(state.corners) : 0, skewed = Math.abs(sk) > SKEW_KML_DEG;
+    var btns = [lockButton(), ['📍 Match points', startMatch]];
+    if (skewed) btns.push(['⊡ Square it up', function () { squareUp(); adjustPanel(); changed(); }]);
+    btns.push(['Done', function () { stopAdjust(); }, true]);
+    showPanel('Drag the picture to move it. Square handles resize' + (lockAspect ? '' : ' and stretch') + ', the round one rotates. Zoom the map with the wheel, a pinch, or + and \u2212.' +
+      (skewed ? ' It is skewed by ' + Math.abs(sk).toFixed(Math.abs(sk) < 0.1 ? 3 : 1) + '\u00b0 (from a fit or an import).' : ''), btns);
+  }
+  // v1.7: make the picture square in the LatLonBox's plane, keeping its
+  // centre, its top edge's direction and both side lengths.
+  function squareUp() { var k = squared(state.corners); if (k) setCornersLL(k); }
+  function squared(k) {
+    var lat0 = (k.tr[0] + k.bl[0]) / 2, lon0 = (k.tr[1] + k.bl[1]) / 2;
+    var tl = toLocal(k.tl, lat0, lon0), tr = toLocal(k.tr, lat0, lon0), bl = toLocal(k.bl, lat0, lon0);
+    var U = [tr[0] - tl[0], tr[1] - tl[1]], V = [tl[0] - bl[0], tl[1] - bl[1]];
+    var nu = Math.hypot(U[0], U[1]), nv = Math.hypot(V[0], V[1]);
+    if (!nu || !nv) return null;
+    var W = [-U[1] / nu * nv, U[0] / nu * nv];
+    if (W[0] * V[0] + W[1] * V[1] < 0) W = [-W[0], -W[1]];
+    var t2 = [-U[0] / 2 + W[0] / 2, -U[1] / 2 + W[1] / 2];
+    return { tl: fromLocal(t2[0], t2[1], lat0, lon0), tr: fromLocal(t2[0] + U[0], t2[1] + U[1], lat0, lon0),
+             bl: fromLocal(t2[0] - W[0], t2[1] - W[1], lat0, lon0) };
   }
   function stopAdjust(quiet) {
     var map = state && state.map;
@@ -834,7 +896,9 @@
     }
     if (!h && (matching || !onPicture(map, p))) return;      // the map's own pan
     e.preventDefault(); e.stopPropagation();
-    gesture = { kind: h ? (h === 'rot' ? 'rot' : 'corner') : 'body', corner: h, start: cornersPx(map), id: e.pointerId, from: p };
+    gesture = { kind: h ? (h === 'rot' ? 'rot' : 'corner') : 'body', corner: h, start: cornersPx(map), id: e.pointerId, from: p,
+                startLL: { tl: state.corners.tl.slice(), tr: state.corners.tr.slice(), bl: state.corners.bl.slice() }, fromLL: ll(map, p),
+                square: Math.abs(skewDeg(state.corners)) <= SKEW_KML_DEG };
     window.addEventListener('pointermove', onMove, true);
     window.addEventListener('pointerup', onUp, true);
     window.addEventListener('pointercancel', onUp, true);
@@ -842,11 +906,31 @@
   function onMove(e) {
     if (!gesture || e.pointerId !== gesture.id) return;
     e.preventDefault();
-    var map = state.map, P = evPt(map, e), S = gesture.start, q;
-    if (gesture.kind === 'corner') q = stretch(S, gesture.corner, P);
-    else if (gesture.kind === 'rot') q = rotateAbout(S, centre(S), angleBetween(centre(S), gesture.from, P), 1);
-    else { var d = [P[0] - gesture.from[0], P[1] - gesture.from[1]]; q = mapPts(S, function (p) { return [p[0] + d[0], p[1] + d[1]]; }); }
-    if (q) setCornersPx(map, q);
+    var map = state.map, P = evPt(map, e), S = gesture.start;
+    // v1.7: the shape changes in the LatLonBox's plane in metres, not on the
+    // Mercator screen, so its angles are kept (see the header).
+    var K = gesture.startLL, lat0 = (K.tr[0] + K.bl[0]) / 2, lon0 = (K.tr[1] + K.bl[1]) / 2;
+    var M = { tl: toLocal(K.tl, lat0, lon0), tr: toLocal(K.tr, lat0, lon0), bl: toLocal(K.bl, lat0, lon0) }, q = null, at = null;
+    if (gesture.kind === 'corner') {
+      var Pll = ll(map, P);
+      q = stretch(M, gesture.corner, toLocal(Pll, lat0, lon0));
+    } else if (gesture.kind === 'rot') {
+      // The screen's angle is the ground's (Mercator is conformal); the screen's
+      // y runs down, so the turn is the other way round in metres.
+      q = rotateAbout(M, [0, 0], -angleBetween(centre(S), gesture.from, P), 1);
+    } else {
+      // A move keeps the shape in metres around the new centre.
+      var now = ll(map, P);
+      lat0 += now[0] - gesture.fromLL[0]; lon0 += now[1] - gesture.fromLL[1];
+      q = M;
+    }
+    if (!q) return;
+    var k = { tl: fromLocal(q.tl[0], q.tl[1], lat0, lon0), tr: fromLocal(q.tr[0], q.tr[1], lat0, lon0), bl: fromLocal(q.bl[0], q.bl[1], lat0, lon0) };
+    // The plane is centred on the picture, so when a resize moves the centre
+    // of a large picture the plane moves too; a square picture is squared
+    // again in its new plane, so it stays square there.
+    if (gesture.square) k = squared(k) || k;
+    setCornersLL(k);
   }
   function onUp(e) {
     if (!gesture || e.pointerId !== gesture.id) return;
@@ -1150,7 +1234,7 @@
     VERSION: VERSION, set: set, clear: clear, get: get, queryParams: queryParams, fromUrlParams: fromUrlParams,
     parseGroundOverlay: parseGroundOverlay, toKml: toKml, resolve: resolve, picFromUrl: picFromUrl,
     originalSize: originalSize, downloadWorldFile: downloadWorldFile, groundOverlay: groundOverlay,
-    b64Encode: b64Encode, b64Decode: b64Decode, boxToCorners: boxToCorners, cornersToBox: cornersToBox,
+    b64Encode: b64Encode, b64Decode: b64Decode, boxToCorners: boxToCorners, cornersToBox: cornersToBox, skewDeg: skewDeg,
     picfitValue: picfitValue, parsePicfit: parsePicfit,
     add: add, normalise: normaliseAddress, startAdjust: startAdjust, stopAdjust: stopAdjust, isAdjusting: function () { return adjusting; },
     _fitPairs: function (pairs) { matching = { pairs: pairs.map(function (p) { return Object.assign({ placed: true }, p); }), opacity: state.opacity }; var n = fitPairs(); matching = null; return n; }
