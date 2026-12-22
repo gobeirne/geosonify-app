@@ -14,11 +14,16 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="theme-color" content="#325756" />
-<meta property="og:image" content="https://geosonify.org/geosonify.png">
+<!-- Link previews (iMessage, WhatsApp, Slack…). Every link gets this one card: the
+     previewers don't run scripts. A new card needs a new file name, as they cache by address. -->
+<meta property="og:title" content="geosonify!">
+<meta property="og:description" content="Someone shared a place with you. Tap to open it on the map.">
+<meta property="og:image" content="https://geosonify.org/geosonify-share.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="geosonify! Someone shared a place with you. Tap to open it on the map.">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:image" content="https://geosonify.org/geosonify.png">
+<meta name="twitter:image" content="https://geosonify.org/geosonify-share.png">
   <title>geosonify!</title>
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha384-sHL9NAb7lN7rfvG5lfHpm643Xkcjzp4jFvuavGOndn6pjVqS6ny56CAt3nsEVT4H" crossorigin="anonymous" />
   
@@ -1495,7 +1500,7 @@ window.GeosonifyGeoHack = (function () {
 <script src="js/lib/geosonify-bip39-entry.js?v=20261115a"></script>
 <script src="js/lib/geosonify-hpwords-entry.js?v=20261212"></script>
 <!-- The FAQ and Examples text (70 KB) loads when its tab first opens (WP1.3). -->
-<script>window.GEOSONIFY_FAQ_SRC = 'js/lib/faq-data.js?v=20261220c';</script>
+<script>window.GEOSONIFY_FAQ_SRC = 'js/lib/faq-data.js?v=20261222a';</script>
 <script src="js/ui/faq-ui.js?v=20261220"></script>
 <script src="js/ui/tour.js?v=20261220"></script>
   <script>

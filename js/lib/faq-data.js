@@ -1370,7 +1370,7 @@ AES URL encryption → standard authenticated encryption, recommended for sensit
           { label: "Harpers Ferry: Jackson's attack, 12–15 September 1862", href: "?basemap=topo&pic=commons:Attack_on_Harper%27s_Ferrypass5.jpg&picfit=SSBDYx7Bk~SSBDeVTYX~SSBTANwCc&display", code: "pic=commons" },
           { label: "Siena: the railway yards after Allied bombing, 1944", href: "?basemap=aerial&pic=commons:Italybombing4.jpg&picfit=UCgo_PRUf~UCgwPSGZ_~UCgo2mc1q&display", code: "pic=commons" },
           { label: "New York: Lower Manhattan from the air, 23 September 2001", href: "?basemap=aerial&pic=commons:Wtc-photo.jpg&picfit=SKmNmw_qw~SKmNW36Mw~SKmN3DsYS&display", code: "pic=commons" },
-          { label: "Belgium: the Waterloo campaign, 15–18 June 1815", href: "?basemap=topo&pic=commons:Waterloo_Campaign_map-alt3.svg&picfit=Mo9C12SAl~Mo_Cx1VAn~MwVCF26I1&display", code: "pic=commons" },
+          { label: "Belgium: the Waterloo campaign, 15–18 June 1815", href: "?basemap=topo&pic=commons:Waterloo_Campaign_map-alt3.svg&picfit=Mo9CO_t1o~Mo_KXxu3t~MwN5fYr8i&display", code: "pic=commons" },
           { label: "Gulf of Mexico: sediment off the Yucatán, from space", href: "?basemap=aerial&pic=commons:Sediment_off_the_Yucatan_Peninsula.jpg&picfit=ZHBotscr_~aABpuvfp7~ZPpgNEMrv&display", code: "pic=commons" },
         ]
       },
