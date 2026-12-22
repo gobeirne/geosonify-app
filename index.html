@@ -14,11 +14,35 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="theme-color" content="#325756" />
-<meta property="og:image" content="https://geosonify.org/geosonify.png">
+<!-- Link previews (iMessage, WhatsApp, Slack…). Apps that don't run the page get this
+     one card. A new card needs a new file name, as they cache images by address. -->
+<meta property="og:title" content="geosonify!">
+<meta property="og:image" content="https://geosonify.org/geosonify-share-2.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="geosonify! Someone shared a place with you">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:image" content="https://geosonify.org/geosonify.png">
+<meta name="twitter:image" content="https://geosonify.org/geosonify-share-2.png">
+<!-- Trial (22 Dec 2026): a display link takes the card away once the page runs, so a
+     previewer that runs the page (iMessage) has no image and pictures the map itself.
+     Previewers that call themselves Facebook's or Twitter's bots (iMessage reportedly does) get the
+     map without its buttons. Nothing changes for anyone else. -->
+<script>
+(function () {
+  try {
+    if (!/(^|[?&])display(=|&|$)/.test(location.search)) return;
+    document.querySelectorAll('meta[property^="og:image"], meta[name="twitter:image"]')
+      .forEach(function (m) { m.parentNode.removeChild(m); });
+    if (/facebookexternalhit|Facebot|Twitterbot/i.test(navigator.userAgent || '')) {
+      document.documentElement.classList.add('gs-preview');
+    }
+  } catch (e) {}
+})();
+</script>
+<style>
+  html.gs-preview .leaflet-top,
+  html.gs-preview .geosonify-viewer-tag > .geosonify-viewer-row:not(.geosonify-viewer-area) { display: none !important; }
+</style>
   <title>geosonify!</title>
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha384-sHL9NAb7lN7rfvG5lfHpm643Xkcjzp4jFvuavGOndn6pjVqS6ny56CAt3nsEVT4H" crossorigin="anonymous" />
   
