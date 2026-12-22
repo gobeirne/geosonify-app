@@ -165,7 +165,7 @@
 <p>Any link reads it, whether it carries a plain code, an obfuscated one, or a display view. For example, a parcel shown on satellite imagery:</p>
 <pre>?address_a=thp9el4j1&amp;auto=1&amp;display&amp;basemap=aerial</pre>
 <p>A link can also show two kinds of imagery side by side under a swipe divider, for then and now: <code>cmp=</code> names the second imagery (with the same values as <code>basemap=</code>: a preset, a dated Aerial or a layer from the Aerial list) and <code>swipe=</code> places the divider, <code>v</code> for vertical or <code>h</code> for horizontal, then its position in percent. The <code>cmp=</code> imagery is shown to the left of a vertical divider, or above a horizontal one; each side is labelled, the divider can be dragged, and shapes and labels sit on top of both. For example, the Louvre today beside the État-major map of 1820–1866:</p>
-<pre>?r=48.8611,2.3358&amp;zoom=17&amp;basemap=&lt;État-major map&gt;&amp;cmp=aerial&amp;swipe=v50&amp;display</pre>
+<pre>?b64=MwrCME34&amp;zoom=17&amp;basemap=&lt;État-major map&gt;&amp;cmp=aerial&amp;swipe=v50&amp;display</pre>
 <p>In the app, once a dated Aerial edition or a historical map is showing, a small <strong>⇆</strong> button appears under the zoom buttons. Tap it to swipe between the current imagery and the one you were looking at before it (or the latest aerial, if there was none); tap it again to close. The divider runs across the map when the map is taller than it is wide, as on a phone, and up and down otherwise; tap its round handle to turn it. Or press and hold ⇆ to flick: the other imagery fills the map while you hold it and goes away when you let go. So to compare two editions, choose one, then the other, then tap ⇆. A link made while the divider is open opens with it. See <em>Then and now (swipe)</em> in the Examples.</p>
 <p>A dated Aerial resolves to the edition published on that date, or the latest one before it, so a link can name any date. A sky link carries no <code>basemap=</code>: its <code>frame=icrs&amp;epoch=J2000</code> is what opens it on the sky, and its choice of pictures travels as <code>skyimg=</code>.</p>
 <p>The imagery address is readable in an ordinary link, and a source that covers only one region (a city council's historical photography, say) gives away roughly where the code is, even when the code itself is obfuscated. An <strong>encrypted</strong> link keeps <code>basemap=</code> inside the encryption, along with everything else, so it reveals nothing. When a link includes your own imagery, the Output tab says so under the code.</p>
@@ -1291,50 +1291,6 @@ AES URL encryption → standard authenticated encryption, recommended for sensit
     // ================================================================
     examples: [
       {
-        category: 'Circles',
-        intro: "A centre and a radius, carried as a short suffix on the code: in metres, or packed into emoji.",
-        items: [
-          { label: 'Melbourne 1km radius',   href: '?r=-37.814246,144.963170~1000m', code: '~1000m' },
-          { label: 'Melbourne (emoji radius)', href: '?r=-37.814246,144.963170~RS',   code: '~RS' },
-          { label: 'Mt Taranaki',            href: '?r=-39.296389,174.064722~9656m', code: '~9656m' },
-          { label: 'Mt Taranaki (emoji)',    href: '?r=-39.296389,174.064722~🚋🔕',  code: '~🚋🔕' },
-        ]
-      },
-      {
-        category: 'Graticules',
-        intro: "A box of latitude and longitude, given by its centre and its size, in degrees or kilometres.",
-        items: [
-          { label: 'South Australia',               href: '?r=-32.03,135~~💗💜🔗❎🐡',             code: '~~💗💜🔗❎🐡' },
-          { label: 'Colorado',                      href: '?r=39d0m0sN,105d32m48sW~~7deg_4deg',    code: '~~7deg_4deg' },
-          { label: 'Colorado (emoji)',               href: '?r=39,-105.546667~~🧰🦮🤲📺',           code: '~~🧰🦮🤲📺' },
-          { label: 'Hormuz Exclusion Zone Apr 2026', href: '?r=26d32m30sN,56d30m0sE~~20min_15min', code: '~~20min_15min' },
-        ]
-      },
-      {
-        category: 'Rectangles',
-        intro: "A rectangle at any angle: centre, length, width and bearing, in one short suffix.",
-        items: [
-          { label: 'Aotearoa',        href: '?r=-41.607904,173.046738~200.5deg_1525km_630km',  code: '1525km×630km' },
-          { label: 'Four Aves',       href: '?r=-43.530465,172.631455~🤼🐙🍉🦂',              code: '🤼🐙🍉🦂' },
-          { label: 'Parthenon',       href: '?r=37.971502,23.726621~257deg_70m_31m',           code: '70×31m' },
-          { label: 'Hoddle Grid',     href: '?r=-37.814246,144.963170~🚰🔗🏓🌠',              code: '🚰🔗🏓🌠' },
-          { label: 'Central Park',    href: '?r=40.782419,-73.965552~3BN4.36H',                code: '3BN4.36H' },
-          { label: 'Brooklyn Bridge', href: '?r=40.706254,-73.997051~136.4deg_1834m_26m',      code: '1834×26m' },
-          { label: 'Liberty Island',  href: '?r=40.689938,-74.045241~🌼🧩🍥',                 code: '🌼🧩🍥' },
-          { label: 'Aotearoa (emoji)', href: '?r=-41.618972,173.070043~⚓🍰🍏🥔', code: '⚓🍰🍏🥔' },
-          { label: 'Iceland',     href: '?r=64.969091,-18.952600~🐴🦁🛀💒',  code: '🐴🦁🛀💒' },
-          { label: 'Egypt',       href: '?r=26.852797,31.023946~🧺🍰🧸😚',   code: '🧺🍰🧸😚' },
-          { label: 'Montenegro',  href: '?r=42.730933,19.199956~🍆🧒💺🎲',   code: '🍆🧒💺🎲' },
-          { label: 'Nigeria',     href: '?r=9.036059,8.627316~🧺🍰👅👟',     code: '🧺🍰👅👟' },
-          { label: 'Ireland',     href: '?r=53.406288,-8.147845~🏀🦁💭🧷',   code: '🏀🦁💭🧷' },
-          { label: 'Singapore',   href: '?r=1.352223,103.808784~🔰🧙🎽🤠',   code: '🔰🧙🎽🤠' },
-          { label: 'Switzerland', href: '?r=46.827204,8.234257~💼💾💟🧓',    code: '💼💾💟🧓' },
-          { label: 'Panama',      href: '?r=8.417324,-80.099379~🌿🦁🦦🥰',   code: '🌿🦁🦦🥰' },
-          { label: 'Cuba',        href: '?r=21.555788,-79.369509~🤰🍰🌊👃',  code: '🤰🍰🌊👃' },
-          { label: 'Turkey',      href: '?r=38.956099,35.595855~🧻🍰🦮🚃',   code: '🧻🍰🦮🚃' },
-        ]
-      },
-      {
         category: 'Paths',
         intro: "Routes and outlines: the first point in full, then each step as a small offset, so long shapes stay short.",
         items: [
@@ -1348,15 +1304,28 @@ AES URL encryption → standard authenticated encryption, recommended for sensit
     ]
       },
       {
+        category: 'Shape Import',
+        intro: "Real boundaries fetched by name, OSM relation or file, then encoded, all from the link itself.",
+        items: [
+          { label: 'Budapest',       href: '?place=Budapest',                                   code: 'Place name' },
+          { label: 'Lake Geneva',    href: '?place=Lake Geneva',                                code: 'Place name' },
+          { label: 'Vatican City',   href: '?place=Vatican City',                               code: 'Place name' },
+          { label: 'Bibbulmun Track', href: '?wikidata=Q4902980',                               code: 'Wikidata' },
+          { label: 'Stockholm',      href: '?osmrelation=54391',                                code: 'OSM Relation' },
+          { label: 'Manhattan',      href: '?place=Manhattan,%20New%20York&auto=1&grid=a&result=s', code: 'Auto pipeline' },
+          { label: 'Carkfree',       href: '?place=Carkfree&auto=1&grid=a&result=s',            code: 'Auto pipeline' },
+        ]
+      },
+      {
         category: 'Then and now (swipe)',
         intro: "Old maps and aerial photographs against today's, with a divider to drag.",
         items: [
-          { label: "The Louvre: today | État-major map 1820–1866", href: "?r=48.86110,2.33580&basemap=https%3A%2F%2Fdata.geopf.fr%2Fwmts%3FSERVICE%3DWMTS%26REQUEST%3DGetTile%26VERSION%3D1.0.0%26STYLE%3Dnormal%26LAYER%3DGEOGRAPHICALGRIDSYSTEMS.ETATMAJOR40%26TILEMATRIXSET%3DPM_6_15%26FORMAT%3Dimage%2Fjpeg%26TILEMATRIX%3D%7Bz%7D%26TILEROW%3D%7By%7D%26TILECOL%3D%7Bx%7D&cmp=aerial&swipe=v50&zoom=17", code: "cmp=aerial&swipe=v50" },
-          { label: "The Louvre, as a display link", href: "?r=48.86110,2.33580&basemap=https%3A%2F%2Fdata.geopf.fr%2Fwmts%3FSERVICE%3DWMTS%26REQUEST%3DGetTile%26VERSION%3D1.0.0%26STYLE%3Dnormal%26LAYER%3DGEOGRAPHICALGRIDSYSTEMS.ETATMAJOR40%26TILEMATRIXSET%3DPM_6_15%26FORMAT%3Dimage%2Fjpeg%26TILEMATRIX%3D%7Bz%7D%26TILEROW%3D%7By%7D%26TILECOL%3D%7Bx%7D&cmp=aerial&swipe=v50&zoom=17&display", code: "display" },
-          { label: "Île de la Cité: today above, 1950s below", href: "?r=48.85300,2.34990&basemap=https%3A%2F%2Fdata.geopf.fr%2Fwmts%3Fservice%3DWMTS%26request%3DGetTile%26version%3D1.0.0%26tilematrixset%3DPM%26tilematrix%3D%7Bz%7D%26tilecol%3D%7Bx%7D%26tilerow%3D%7By%7D%26layer%3DORTHOIMAGERY.ORTHOPHOTOS.1950-1965%26format%3Dimage%2Fpng%26style%3Dnormal&cmp=aerial&swipe=h50&zoom=16&display", code: "swipe=h50" },
-          { label: "Ghent: today | Ferraris map 1771–1778", href: "?r=51.05430,3.71740&basemap=https%3A%2F%2Fgeo.api.vlaanderen.be%2Fhistcart%2Fwms%3Flayers%3Dferraris&cmp=aerial&swipe=v50&zoom=16", code: "cmp=aerial" },
-          { label: "St Paul's, London: today | OS five-foot plan 1893–1896", href: "?r=51.51381,-0.09841&basemap=https%3A%2F%2Fapi.maptiler.com%2Ftiles%2Fuk-oslondon1k1893%2F%7Bz%7D%2F%7Bx%7D%2F%7By%7D.jpg&cmp=aerial&swipe=v50&zoom=17", code: "cmp=aerial" },
-          { label: "Christchurch: today | Black Maps 1848–c.1870", href: "?r=-43.53100,172.63710&basemap=https%3A%2F%2Fgis.ecan.govt.nz%2Farcgis%2Frest%2Fservices%2FPublic%2FBlackMaps_Originals%2FMapServer&cmp=aerial&swipe=v50&zoom=16", code: "cmp=aerial" },
+          { label: "The Louvre: today | État-major map 1820–1866", href: "?b64=MwrCME34&basemap=https%3A%2F%2Fdata.geopf.fr%2Fwmts%3FSERVICE%3DWMTS%26REQUEST%3DGetTile%26VERSION%3D1.0.0%26STYLE%3Dnormal%26LAYER%3DGEOGRAPHICALGRIDSYSTEMS.ETATMAJOR40%26TILEMATRIXSET%3DPM_6_15%26FORMAT%3Dimage%2Fjpeg%26TILEMATRIX%3D%7Bz%7D%26TILEROW%3D%7By%7D%26TILECOL%3D%7Bx%7D&cmp=aerial&swipe=v50&zoom=17", code: "cmp=aerial&swipe=v50" },
+          { label: "The Louvre, as a display link", href: "?b64=MwrCME34&basemap=https%3A%2F%2Fdata.geopf.fr%2Fwmts%3FSERVICE%3DWMTS%26REQUEST%3DGetTile%26VERSION%3D1.0.0%26STYLE%3Dnormal%26LAYER%3DGEOGRAPHICALGRIDSYSTEMS.ETATMAJOR40%26TILEMATRIXSET%3DPM_6_15%26FORMAT%3Dimage%2Fjpeg%26TILEMATRIX%3D%7Bz%7D%26TILEROW%3D%7By%7D%26TILECOL%3D%7Bx%7D&cmp=aerial&swipe=v50&zoom=17&display", code: "display" },
+          { label: "Île de la Cité: today above, 1950s below", href: "?b64=MwrCVnpR&basemap=https%3A%2F%2Fdata.geopf.fr%2Fwmts%3Fservice%3DWMTS%26request%3DGetTile%26version%3D1.0.0%26tilematrixset%3DPM%26tilematrix%3D%7Bz%7D%26tilecol%3D%7Bx%7D%26tilerow%3D%7By%7D%26layer%3DORTHOIMAGERY.ORTHOPHOTOS.1950-1965%26format%3Dimage%2Fpng%26style%3Dnormal&cmp=aerial&swipe=h50&zoom=16&display", code: "swipe=h50" },
+          { label: "Ghent: today | Ferraris map 1771–1778", href: "?b64=Mo1yKy3T&basemap=https%3A%2F%2Fgeo.api.vlaanderen.be%2Fhistcart%2Fwms%3Flayers%3Dferraris&cmp=aerial&swipe=v50&zoom=16", code: "cmp=aerial" },
+          { label: "St Paul's, London: today | OS five-foot plan 1893–1896", href: "?b64=Lvve3Iil&basemap=https%3A%2F%2Fapi.maptiler.com%2Ftiles%2Fuk-oslondon1k1893%2F%7Bz%7D%2F%7Bx%7D%2F%7By%7D.jpg&cmp=aerial&swipe=v50&zoom=17", code: "cmp=aerial" },
+          { label: "Christchurch: today | Black Maps 1848–c.1870", href: "?b64=v-d0hmj_&basemap=https%3A%2F%2Fgis.ecan.govt.nz%2Farcgis%2Frest%2Fservices%2FPublic%2FBlackMaps_Originals%2FMapServer&cmp=aerial&swipe=v50&zoom=16", code: "cmp=aerial" },
         ]
       },
       {
@@ -1375,16 +1344,46 @@ AES URL encryption → standard authenticated encryption, recommended for sensit
         ]
       },
       {
-        category: 'Shape Import',
-        intro: "Real boundaries fetched by name, OSM relation or file, then encoded, all from the link itself.",
+        category: 'Rectangles',
+        intro: "A rectangle at any angle: centre, length, width and bearing, in one short suffix.",
         items: [
-          { label: 'Budapest',       href: '?place=Budapest',                                   code: 'Place name' },
-          { label: 'Lake Geneva',    href: '?place=Lake Geneva',                                code: 'Place name' },
-          { label: 'Vatican City',   href: '?place=Vatican City',                               code: 'Place name' },
-          { label: 'Bibbulmun Track', href: '?wikidata=Q4902980',                               code: 'Wikidata' },
-          { label: 'Stockholm',      href: '?osmrelation=54391',                                code: 'OSM Relation' },
-          { label: 'Manhattan',      href: '?place=Manhattan,%20New%20York&auto=1&grid=a&result=s', code: 'Auto pipeline' },
-          { label: 'Carkfree',       href: '?place=Carkfree&auto=1&grid=a&result=s',            code: 'Auto pipeline' },
+          { label: 'Aotearoa',        href: '?b64=v22Q3Y-K~200.5deg_1525km_630km',  code: '1525km×630km' },
+          { label: 'Four Aves',       href: '?b64=v-d0hazo~🤼🐙🍉🦂',              code: '🤼🐙🍉🦂' },
+          { label: 'Parthenon',       href: '?b64=UUZ9_d58~257deg_70m_31m',           code: '70×31m' },
+          { label: 'Hoddle Grid',     href: '?b64=vpeha2_9~🚰🔗🏓🌠',              code: '🚰🔗🏓🌠' },
+          { label: 'Central Park',    href: '?b64=SKe-7zXb~3BN4.36H',                code: '3BN4.36H' },
+          { label: 'Brooklyn Bridge', href: '?b64=SKmOosP3~136.4deg_1834m_26m',      code: '1834×26m' },
+          { label: 'Liberty Island',  href: '?b64=SKmVEh_x~🌼🧩🍥',                 code: '🌼🧩🍥' },
+          { label: 'Aotearoa (emoji)', href: '?b64=v22ZBhGI~⚓🍰🍏🥔', code: '⚓🍰🍏🥔' },
+          { label: 'Iceland',     href: '?b64=LE9Iiv5I~🐴🦁🛀💒',  code: '🐴🦁🛀💒' },
+          { label: 'Egypt',       href: '?b64=U1cg_m3M~🧺🍰🧸😚',   code: '🧺🍰🧸😚' },
+          { label: 'Montenegro',  href: '?b64=UDzarEnm~🍆🧒💺🎲',   code: '🍆🧒💺🎲' },
+          { label: 'Nigeria',     href: '?b64=ch0SZCRW~🧺🍰👅👟',     code: '🧺🍰👅👟' },
+          { label: 'Ireland',     href: '?b64=LuEDqqfq~🏀🦁💭🧷',   code: '🏀🦁💭🧷' },
+          { label: 'Singapore',   href: '?b64=e6jNI3pf~🔰🧙🎽🤠',   code: '🔰🧙🎽🤠' },
+          { label: 'Switzerland', href: '?b64=M5T1dU4g~💼💾💟🧓',    code: '💼💾💟🧓' },
+          { label: 'Panama',      href: '?b64=apGAdpbC~🌿🦁🦦🥰',   code: '🌿🦁🦦🥰' },
+          { label: 'Cuba',        href: '?b64=aBXof8Hw~🤰🍰🌊👃',  code: '🤰🍰🌊👃' },
+          { label: 'Turkey',      href: '?b64=UWKNgQAn~🧻🍰🦮🚃',   code: '🧻🍰🦮🚃' },
+        ]
+      },
+      {
+        category: 'Graticules',
+        intro: "A box of latitude and longitude, given by its centre and its size, in degrees or kilometres.",
+        items: [
+          { label: 'South Australia',               href: '?b64=vYYAw4Ag~~💗💜🔗❎🐡',             code: '~~💗💜🔗❎🐡' },
+          { label: 'Colorado',                      href: '?b64=RVJHgXKA~~7deg_4deg',    code: '~~7deg_4deg' },
+          { label: 'Colorado (emoji)',               href: '?b64=RVJHgXKA~~🧰🦮🤲📺',           code: '~~🧰🦮🤲📺' },
+          { label: 'Hormuz Exclusion Zone Apr 2026', href: '?b64=VygiGO4K~~20min_15min', code: '~~20min_15min' },
+        ]
+      },
+      {
+        category: 'Circles',
+        intro: "A centre and a radius, carried as a short suffix on the code: in metres, or packed into emoji.",
+        items: [
+          { label: 'Kingsley Lake, Florida: a circle fitted to the shore', href: '?b64=SpTzICJ0~.13X&display&basemap=aerial', code: '~.13X' },
+          { label: 'Mt Taranaki',            href: '?b64=vu_0LugD~9656m', code: '~9656m' },
+          { label: 'Mt Taranaki (emoji)',    href: '?b64=vu_0LugD~🚋🔕',  code: '~🚋🔕' },
         ]
       },
       {

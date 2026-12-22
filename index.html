@@ -811,6 +811,7 @@ window.GeosonifyGeoHack = (function () {
               <div id="importAccuracySuggestion" style="margin-top:4px;"></div>
               <div id="importAccuracyStepper" style="margin-top:6px;"></div>
               <div id="importAccuracyRectOffer"></div>
+              <div id="importAccuracyCircleOffer"></div>
             </div>
             <div style="display:flex; gap:8px; margin-top:8px;">
               <label style="display:flex; align-items:center; gap:4px; font-size:14px;">
@@ -1512,14 +1513,14 @@ window.GeosonifyGeoHack = (function () {
 <script src="js/lib/geosonify-chessboard-lib_v1_0.js?v=20260623"></script>
 <!-- Maps hand-off: pin links and the &nav directions sheet. Before card-renderer and the entry panels, which use it. -->
 <script src="js/ui/geosonify-nav.js?v=20261031a"></script>
-<script src="js/ui/card-renderer.js?v=20261212"></script>
+<script src="js/ui/card-renderer.js?v=20261223"></script>
 <script src="js/lib/geosonify-passphrase-strength.js?v=20261203a"></script>
 <script src="js/ui/geosonify-passphrase-ui.js?v=20261204"></script>
 <script src="js/lib/bip39-geo-lookup.js?v=20260324"></script>
 <script src="js/lib/geosonify-bip39-entry.js?v=20261115a"></script>
 <script src="js/lib/geosonify-hpwords-entry.js?v=20261212"></script>
 <!-- The FAQ and Examples text (70 KB) loads when its tab first opens (WP1.3). -->
-<script>window.GEOSONIFY_FAQ_SRC = 'js/lib/faq-data.js?v=20261222a';</script>
+<script>window.GEOSONIFY_FAQ_SRC = 'js/lib/faq-data.js?v=20261223';</script>
 <script src="js/ui/faq-ui.js?v=20261220"></script>
 <script src="js/ui/tour.js?v=20261220"></script>
   <script>
@@ -3122,7 +3123,9 @@ window.GeosonifyGeoHack = (function () {
       if (_nextShapeOrigin === 'import') _nextShapeOrigin = null;
       // D3: a shape made here (drawn or imported, not opened from a link) uses
       // the Base64 card unless the person has chosen a card; say so once.
-      if (_shapeOrigin.from !== 'link' && typeof CardRenderer !== 'undefined' && CardRenderer.adoptShapeCarrier && CardRenderer.adoptShapeCarrier()) {
+      if (_shapeOrigin.from !== 'link' && _keepShapeOffGisCard()) {
+        // said by _keepShapeOffGisCard
+      } else if (_shapeOrigin.from !== 'link' && typeof CardRenderer !== 'undefined' && CardRenderer.adoptShapeCarrier && CardRenderer.adoptShapeCarrier()) {
         try {
           if (!localStorage.getItem('gsCarrierNoted')) {
             localStorage.setItem('gsCarrierNoted', '1');
@@ -3130,6 +3133,24 @@ window.GeosonifyGeoHack = (function () {
           }
         } catch (e) {}
       }
+    }
+    /*
+      A GIS card's code holds one point, so it cannot carry a shape: a path
+      made with rHEALPix active came out as "?rhealpix=<code>~&lin=*" (Dec
+      2026). Whenever there is a shape (or one is being imported) and a GIS
+      card is active, the Base64 card takes over and the toast says why.
+      Returns true if it switched.
+    */
+    function _keepShapeOffGisCard(importing) {
+      try {
+        if (!importing && (!lastSolution || lastSolution.type === 'point')) return false;
+        if (typeof CardRenderer === 'undefined' || !CardRenderer.adoptShapeCarrier) return false;
+        const k = cardState && cardState.active, gd = k && CARD_GRIDS[k];
+        if (!gd || !gd.gis) return false;
+        if (CardRenderer.adoptShapeCarrier() !== 'gis') return false;
+        showToast((gd.name || k) + ' codes hold a single point, so shapes use the Base64 card.');
+        return true;
+      } catch (e) { return false; }
     }
     function _hasLoadedShape() {
       if (!lastSolution) return false;
@@ -8848,6 +8869,7 @@ function encodeRaw(sol) {
 
       const out = document.getElementById('compactOutput');
       if (!lastSolution) { out.textContent = ''; return; }
+      _keepShapeOffGisCard();
       
       // Show/hide appropriate encoding controls based on shape type
       const shapeControls = document.getElementById('shapeEncodingControls');
@@ -11764,6 +11786,121 @@ function encodeRaw(sol) {
         dots + `</svg>`;
     }
 
+    // ── Circle representation offer (Dec 2026) ───────────────
+    // A round closed shape (a crater lake, a sinkhole, a roundabout, a buffer)
+    // stores as {anchor}~{radius}: a few characters, whatever the outline.
+    // Unlike the rectangle, a natural shape is never exactly a circle, so the
+    // test is roundness, not the path's own error: offered when the outline
+    // sits within 3% of the radius on average (RMS) and 6% at worst. The
+    // figures shown say how far it really is. "Import as circle" is a click.
+    let _lastCircleOffer = null;
+
+    // Least-squares circle in local east/north metres. The outline is first
+    // spaced evenly (about 200 points), so a densely drawn stretch does not
+    // pull the fit its way. Algebraic fit (Kåsa), then Gauss-Newton on the
+    // true distances. Returns {centroid:[lat,lon], radius, rmsM, maxM, meanM,
+    // enuPoints, c:{x,y}} or null.
+    function _fitCircle(coords) {
+      try {
+        const origin = calculateCentroid(coords);
+        const enu = coords.map(p => toLocalENU(origin, [p[0], p[1]]));
+        let per = 0;
+        for (let i = 1; i < enu.length; i++) per += Math.hypot(enu[i].x - enu[i - 1].x, enu[i].y - enu[i - 1].y);
+        if (!(per > 0)) return null;
+        const step = per / 200, pts = [];
+        for (let i = 1; i < enu.length; i++) {
+          const a = enu[i - 1], b = enu[i], d = Math.hypot(b.x - a.x, b.y - a.y), n = Math.max(1, Math.round(d / step));
+          for (let k = 0; k < n; k++) pts.push({ x: a.x + (b.x - a.x) * k / n, y: a.y + (b.y - a.y) * k / n });
+        }
+        if (pts.length < 8) return null;
+        // Kåsa: x²+y² = 2cx·x + 2cy·y + c0, by the normal equations.
+        let Sxx = 0, Sxy = 0, Syy = 0, Sx = 0, Sy = 0, Sxz = 0, Syz = 0, Sz = 0;
+        const N = pts.length;
+        for (const p of pts) {
+          const z = p.x * p.x + p.y * p.y;
+          Sxx += p.x * p.x; Sxy += p.x * p.y; Syy += p.y * p.y; Sx += p.x; Sy += p.y;
+          Sxz += p.x * z; Syz += p.y * z; Sz += z;
+        }
+        const M = [[Sxx, Sxy, Sx], [Sxy, Syy, Sy], [Sx, Sy, N]], v = [Sxz, Syz, Sz];
+        const det3 = m => m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1]) - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0]) + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]);
+        const D = det3(M);
+        if (!D) return null;
+        const col = (j) => det3(M.map((r, i) => r.map((x, c) => c === j ? v[i] : x))) / D;
+        let cx = col(0) / 2, cy = col(1) / 2;
+        let r = Math.sqrt(Math.max(0, col(2) + cx * cx + cy * cy));
+        // Gauss-Newton on (distance - r).
+        for (let it = 0; it < 20; it++) {
+          let a11 = 0, a12 = 0, a13 = 0, a22 = 0, a23 = 0, a33 = 0, b1 = 0, b2 = 0, b3 = 0;
+          for (const p of pts) {
+            const dx = p.x - cx, dy = p.y - cy, d = Math.hypot(dx, dy) || 1e-9;
+            const j1 = -dx / d, j2 = -dy / d, j3 = -1, e = d - r;
+            a11 += j1 * j1; a12 += j1 * j2; a13 += j1 * j3; a22 += j2 * j2; a23 += j2 * j3; a33 += j3 * j3;
+            b1 -= j1 * e; b2 -= j2 * e; b3 -= j3 * e;
+          }
+          const A = [[a11, a12, a13], [a12, a22, a23], [a13, a23, a33]], B = [b1, b2, b3], dA = det3(A);
+          if (!dA) break;
+          const sol = [0, 1, 2].map(j => det3(A.map((row, i) => row.map((x, c) => c === j ? B[i] : x))) / dA);
+          cx += sol[0]; cy += sol[1]; r += sol[2];
+          if (Math.abs(sol[0]) + Math.abs(sol[1]) + Math.abs(sol[2]) < 1e-4) break;
+        }
+        if (!(r > 0)) return null;
+        let ss = 0, mx = 0, sa = 0;
+        for (const p of pts) { const e = Math.hypot(p.x - cx, p.y - cy) - r; ss += e * e; sa += Math.abs(e); if (Math.abs(e) > mx) mx = Math.abs(e); }
+        return { centroid: fromLocalENU(origin, { x: cx, y: cy }), radius: r, rmsM: Math.sqrt(ss / N),
+                 maxM: mx, meanM: sa / N, enuPoints: enu, c: { x: cx, y: cy } };
+      } catch (e) { return null; }
+    }
+
+    function _computeCircleOffer(originalCoords) {
+      if (originalCoords.length < 8) return null;
+      const fit = _fitCircle(originalCoords);
+      if (!fit) return null;
+      const radius = Math.max(1, Math.round(fit.radius));
+      const sol = { type: 'circle', centroid: fit.centroid, radius };
+      return { fit, radius, sol,
+               plausible: fit.rmsM <= 0.03 * fit.radius && fit.maxM <= 0.06 * fit.radius };
+    }
+
+    // Tiny SVG: the outline (dots + line) over the fitted circle.
+    function _circleOfferSVG(fit) {
+      const W = 120, H = 90, pad = 8;
+      const pts = fit.enuPoints, c = fit.c, r = fit.radius;
+      const xs = pts.map(p => p.x).concat([c.x - r, c.x + r]), ys = pts.map(p => p.y).concat([c.y - r, c.y + r]);
+      const minX = Math.min(...xs), maxX = Math.max(...xs), minY = Math.min(...ys), maxY = Math.max(...ys);
+      const sc = Math.min((W - 2 * pad) / ((maxX - minX) || 1), (H - 2 * pad) / ((maxY - minY) || 1));
+      const mx = (minX + maxX) / 2, my = (minY + maxY) / 2;
+      const tx = x => W / 2 + (x - mx) * sc, ty = y => H / 2 - (y - my) * sc;
+      const shapePath = pts.map((p, i) => `${i ? 'L' : 'M'}${tx(p.x).toFixed(1)},${ty(p.y).toFixed(1)}`).join(' ') + ' Z';
+      const step = Math.max(1, Math.floor(pts.length / 60));
+      const dots = pts.filter((p, i) => i % step === 0).map(p => `<circle cx="${tx(p.x).toFixed(1)}" cy="${ty(p.y).toFixed(1)}" r="1.5" fill="#00bcd4"/>`).join('');
+      return `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" style="background:#1c1c1e; border-radius:6px;">` +
+        `<circle cx="${tx(c.x).toFixed(1)}" cy="${ty(c.y).toFixed(1)}" r="${(r * sc).toFixed(1)}" fill="rgba(255,152,0,0.12)" stroke="#ff9800" stroke-width="1.5"/>` +
+        `<path d="${shapePath}" fill="none" stroke="#00bcd4" stroke-width="1" stroke-dasharray="2,2"/>` + dots + `</svg>`;
+    }
+
+    function _applyCircleImport() {
+      if (!_lastCircleOffer) return;
+      const o = _lastCircleOffer, centroid = o.fit.centroid, radius = o.radius;
+      lastSolution = { type: 'circle', centroid, radius };
+      try {
+        const circle = buildCircle(centroid, radius);
+        drawCircleOnMap(circle, centroid, radius, true);
+        const resultsEl = document.getElementById('results');
+        const finalEl = document.getElementById('finalCoords');
+        if (resultsEl) resultsEl.textContent =
+          `Imported as circle\nCentroid: ${centroid[0].toFixed(6)}, ${centroid[1].toFixed(6)}\nRadius: ${radius} m\n` +
+          `Outline within ${Math.round(o.fit.rmsM)} m of it (RMS), ${Math.round(o.fit.maxM)} m at most`;
+        if (finalEl) finalEl.textContent = `Center: ${centroid[0].toFixed(6)}, ${centroid[1].toFixed(6)}`;
+      } catch (e) { console.warn('[geosonify] circle draw failed:', e); }
+      if (typeof updateCompactOutputs === 'function') updateCompactOutputs();
+      const offerEl = document.getElementById('importAccuracyCircleOffer');
+      if (offerEl) offerEl.innerHTML = '<span style="color:#1a7c4c;">✓ Imported as circle.</span>';
+      const rectEl = document.getElementById('importAccuracyRectOffer');
+      if (rectEl) rectEl.innerHTML = '';
+      showToast('Imported as circle, radius ' + radius + ' m');
+      if (typeof switchToTab === 'function') switchToTab('output');
+    }
+
     function _applyRectangleImport() {
       if (!_lastRectOffer) return;
       const fit = _lastRectOffer.fit;
@@ -11835,6 +11972,10 @@ function encodeRaw(sol) {
       // (property boundary / parcel) defaults to "Import All Points" — every
       // corner matters; an open track (GPX) defaults to "Import Simplified".
       _setImportButtonDefault();
+
+      // A shape is on its way: off a GIS card first, so the figures and the
+      // offers below are for the card the link will use.
+      _keepShapeOffGisCard(true);
 
       const gridKey = (typeof getActiveGridKey === 'function' && getActiveGridKey()) || cardState.active;
       const gridDef = CARD_GRIDS[gridKey];
@@ -11943,6 +12084,41 @@ function encodeRaw(sol) {
               `</div>`;
             const rbtn = document.getElementById('rectImportBtn');
             if (rbtn) rbtn.onclick = _applyRectangleImport;
+          }
+        }
+      }
+
+      // Circle representation offer (closed shapes only)
+      const circleOfferEl = document.getElementById('importAccuracyCircleOffer');
+      if (circleOfferEl) {
+        _lastCircleOffer = null;
+        circleOfferEl.innerHTML = '';
+        const isClosedC = original.length >= 8 &&
+          Math.abs(original[0][0] - original[original.length - 1][0]) < 1e-5 &&
+          Math.abs(original[0][1] - original[original.length - 1][1]) < 1e-5;
+        if (isClosedC && !(gridDef && gridDef.gis)) {
+          const offer = _computeCircleOffer(original);
+          if (offer && offer.plausible) {
+            _lastCircleOffer = offer;
+            const fmt = ImportAccuracy.fmtError;
+            const cUrl = _encodeSolutionURL(offer.sol);
+            const pLen = _pathEncodedLength(original);
+            circleOfferEl.innerHTML =
+              `<div style="border-top:0.5px solid #3a3a3c; margin-top:8px; padding-top:8px;">` +
+                `<div style="font-weight:600; margin-bottom:6px;">This is close to a circle</div>` +
+                `<div style="display:flex; gap:10px; align-items:flex-start;">` +
+                  `<div style="flex-shrink:0;">${_circleOfferSVG(offer.fit)}</div>` +
+                  `<div style="font-size:12px; line-height:1.7;">` +
+                    `<div><span style="color:#ff9800;">◯ Circle</span>: radius ${offer.radius} m</div>` +
+                    `<div>Outline within ${fmt(offer.fit.rmsM)} (RMS), worst ${fmt(offer.fit.maxM)}</div>` +
+                    `<div><span style="color:#00bcd4;">⋯ Path</span>: worst ${fmt(result.current.max)}</div>` +
+                    (cUrl ? `<div style="color:#888;">Link: ${cUrl.length}${pLen ? ' chars, against ' + pLen + ' for the path' : ' chars'}</div>` : '') +
+                  `</div>` +
+                `</div>` +
+                `<button id="circleImportBtn" class="btn btn-primary" style="font-size:12px; padding:5px 12px; font-weight:600; margin-top:8px;">Import as circle</button>` +
+              `</div>`;
+            const cbtn = document.getElementById('circleImportBtn');
+            if (cbtn) cbtn.onclick = _applyCircleImport;
           }
         }
       }

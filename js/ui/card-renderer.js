@@ -311,12 +311,13 @@
     // adds the device-language list in front of it. The legacy 45×45 BIP39 cards
     // stay available (and decodable forever) via "+ Add Mode", but are not shown
     // by default.
-    visible: ['alphanumeric', 'chromacoord', 'emoji', 'music', 'datamatrix', 'qrurl', 'hpbip39english', 'hphex'],   // QR URL replaces QR Hex: a QR is expected to open a link (Nov 2026)
-    order: ['alphanumeric', 'chromacoord', 'emoji', 'music', 'datamatrix', 'qrhex', 'qrbin', 'qrurl',
+    // Base64 is a default card (Dec 2026): it carries every shape, and is the one imports use.
+    visible: ['alphanumeric', 'base64', 'chromacoord', 'emoji', 'music', 'datamatrix', 'qrurl', 'hpbip39english', 'hphex'],   // QR URL replaces QR Hex: a QR is expected to open a link (Nov 2026)
+    order: ['alphanumeric', 'base64', 'chromacoord', 'emoji', 'music', 'datamatrix', 'qrhex', 'qrbin', 'qrurl',
       'hpbip39english', 'hpbip39spanish', 'hpbip39french', 'hpbip39italian', 'hpbip39portuguese',
       'hpbip39czech', 'hpbip39german', 'hpbip39japanese', 'hpbip39korean',
       'hpbip39chinesesimplified', 'hpbip39chinesetraditional',
-      'bip39english', 'bip39spanish', 'bip39french', 'bip39italian', 'bip39portuguese', 'bip39czech', 'bip39japanese', 'bip39korean', 'bip39chinesesimplified', 'bip39chinesetraditional', 'hexbyte', 'nato', 'base64', 'hphex', 'hpquad', 'hp64', 'hpmatrix', 'chessboard', 'hpchessboard'],
+      'bip39english', 'bip39spanish', 'bip39french', 'bip39italian', 'bip39portuguese', 'bip39czech', 'bip39japanese', 'bip39korean', 'bip39chinesesimplified', 'bip39chinesetraditional', 'hexbyte', 'nato', 'hphex', 'hpquad', 'hp64', 'hpmatrix', 'chessboard', 'hpchessboard'],
     iterations: {},
     active: 'alphanumeric',
     checksumEnabled: {}  // Track which grids have checksum enabled (currently just bip39english)
@@ -1210,11 +1211,22 @@
     (Alphanumeric) and was never chosen; a card set by an opened link counts
     as that link's choice and is left alone by the caller. Returns true if it
     switched, so the caller can say so once.
+
+    A GIS card (Plus Code, MGRS, H3, rHEALPix…) is different: its code holds
+    one point and has no shape form, so a shape made while one is active came
+    out as "code~" with nothing after it (Dec 2026). The Base64 card takes over
+    whether or not the GIS card was chosen. Returns 'gis' then, so the caller
+    can say why every time. Raw mode carries shapes itself and is left alone.
   */
   function adoptShapeCarrier() {
-    if (cardState.activeChosen || rawModeActive) return false;
-    if (cardState.active && cardState.active !== 'alphanumeric') return false;
+    if (rawModeActive) return false;
     if (typeof CARD_GRIDS === 'undefined' || !CARD_GRIDS.base64) return false;
+    const gd = cardState.active && CARD_GRIDS[cardState.active];
+    const fromGis = !!(gd && gd.gis);
+    if (!fromGis) {
+      if (cardState.activeChosen) return false;
+      if (cardState.active && cardState.active !== 'alphanumeric') return false;
+    }
     if (Array.isArray(cardState.visible) && cardState.visible.indexOf('base64') < 0) {
       const i = cardState.visible.indexOf('alphanumeric');
       cardState.visible.splice(i >= 0 ? i + 1 : 0, 0, 'base64');
@@ -1223,7 +1235,7 @@
     saveCardState();
     renderCards();
     if (typeof MapManager !== 'undefined' && MapManager.refreshHierarchicalGrid) MapManager.refreshHierarchicalGrid();
-    return true;
+    return fromGis ? 'gis' : true;
   }
 
   function saveCardState() {
