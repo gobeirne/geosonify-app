@@ -624,7 +624,23 @@ const GISGrids = (function () {
   // authalic latitude by its 6-term series,
   // the HEALPix projection, the polar-triangle rearrangement, then base-3
   // digits of the offset within the face. Verified against that library.
-  const RHP_A = 6378137.0, RHP_E = 0.08181919084262149, RHP_LON0 = 50, RHP_MAXRES = 15;
+  //
+  // Depth (24 Dec 2026). That library stops at resolution 15 (70 cm cells, its
+  // default of a 1 m² finest cell), and this double path stays bit-identical to
+  // it up to there (RHP_LIB_MAXRES). The grid itself has no last level, so codes
+  // now go to resolution 631 (RHP_MAXRES), as deep as HEALPix's order 999:
+  // deeper digits come from the arbitrary-precision projection in
+  // geosonify-precision.js (GeoPrecision.rhealpixExactIngest, exact authalic
+  // latitude, BigInt digits), with the same rule as HEALPix's exact ingest.
+  // Without that module (Node tests, other pages) deeper digits are read from
+  // the double's own bits with BigInt arithmetic: valid cells containing the
+  // point, but refinement rather than information below about a nanometre.
+  const RHP_A = 6378137.0, RHP_E = 0.08181919084262149, RHP_LON0 = 50;
+  const RHP_LIB_MAXRES = 15, RHP_MAXRES = 631;
+  function rhpPrecision() {
+    try { if (typeof GeoPrecision !== 'undefined' && GeoPrecision && !GeoPrecision._unavailable && GeoPrecision.rhealpixExactIngest) return GeoPrecision; } catch (e) { /* none */ }
+    return null;
+  }
   const RHP_RA = (() => { const e = RHP_E;
     return RHP_A * Math.sqrt(0.5 * (1 - (1 - e * e) / (2 * e) * Math.log((1 - e) / (1 + e)))); })();
   const RHP_FACES = ['N', 'O', 'P', 'Q', 'R', 'S'];
@@ -750,13 +766,32 @@ const GISGrids = (function () {
     return null;
   }
   function rhpEncode(lat, lon, res) {
+    if (res > RHP_LIB_MAXRES) {
+      const GPr = rhpPrecision();
+      if (GPr) {
+        try { const c = GPr.rhealpixExactIngest(lat, lon, res); if (c) return c; }
+        catch (e) { console.warn('[gis-grids] exact rHEALPix failed, using the double:', e); }
+      }
+    }
     const [x, y] = rhpForward(lat, lon);
     const f = rhpFace(x, y);
     if (!f) return '';
     let dx = Math.abs(x - RHP_UL[f][0]) / RHP_W0, dy = Math.abs(y - RHP_UL[f][1]) / RHP_W0;
-    const smidgen = 0.5 * (RHP_W0 / Math.pow(3, RHP_MAXRES)) / RHP_W0;
+    const smidgen = 0.5 * (RHP_W0 / Math.pow(3, RHP_LIB_MAXRES)) / RHP_W0;
     if (dx === 1) dx -= smidgen;
     if (dy === 1) dy -= smidgen;
+    if (res > RHP_LIB_MAXRES) {
+      // Past 3^15 the doubles can't hold row and column, so take them from the
+      // fractions' own bits: floor(d · 3^res) exactly, for d truncated to 2^−53.
+      const P3 = 3n ** BigInt(res), last = P3 - 1n;
+      const idx = d => { let b = (BigInt(Math.floor(d * 9007199254740992)) * P3) >> 53n; return b > last ? last : b; };
+      let rowB = idx(dy), colB = idx(dx), out = '';
+      for (let i = res - 1; i >= 0; i--) {
+        const q = 3n ** BigInt(i), r = rowB / q, c = colB / q;
+        out += String(Number(r * 3n + c)); rowB -= r * q; colB -= c * q;
+      }
+      return f + out;
+    }
     const p = Math.pow(3, res);
     let row = Math.floor(dy * p), col = Math.floor(dx * p);
     let s = '';
@@ -775,9 +810,31 @@ const GISGrids = (function () {
     for (const ch of m[2]) { const d = +ch; w /= 3; x += (d % 3) * w; y -= Math.floor(d / 3) * w; }
     return { x, y, w, res: m[2].length };
   }
+  let _rhpLastExact = null;
+  // The exact centre of the deep rHEALPix cell most recently decoded, when
+  // (lat, lon) is the double that decode returned; else null.
+  function exactCentreFor(lat, lon) {
+    const e = _rhpLastExact;
+    return (e && e.lat === lat && e.lon === lon) ? e : null;
+  }
   function rhpDecode(code) {
     const sq = rhpSquare(code);
     if (!sq) return null;
+    if (sq.res > RHP_LIB_MAXRES) {
+      const GPr = rhpPrecision();
+      if (GPr && GPr.rhealpixExactCentre) {
+        try {
+          const c = GPr.rhealpixExactCentre(String(code).trim());
+          if (c) {
+            const ll = [c.lat.toNumber(), c.lon.toNumber()];
+            // Kept so the app can take this exact centre as its exact point
+            // (a double cannot carry a deep cell): see exactCentreFor.
+            _rhpLastExact = { lat: ll[0], lon: ll[1], latStr: c.lat.toString(), lonStr: c.lon.toString(), res: sq.res };
+            return ll;
+          }
+        } catch (e) { console.warn('[gis-grids] exact rHEALPix centre failed, using the double:', e); }
+      }
+    }
     return rhpInverse(sq.x + sq.w / 2, sq.y - sq.w / 2);
   }
   // The cell's outline: its planar square's edges, sampled and projected back.
@@ -1356,7 +1413,7 @@ const GISGrids = (function () {
 
   return {
     SCHEMES, encode, decode, precisionText, cellCorners, showInfo, renderResolutionPopup, cardDefs, localScheme,
-    libraryFor, libraryReady, loadLibrary, onLibraryReady, passphraseCapable, passphraseUsable, carriesShapes, obfuscationCapable,
+    libraryFor, libraryReady, loadLibrary, onLibraryReady, passphraseCapable, passphraseUsable, carriesShapes, obfuscationCapable, exactCentreFor,
     // exposed for tests
     _tm: { NZTM, BNG_TM, utmTM, wgs84ToUTM },
     _datum: { wgs84ToOSGB36, osgb36ToWGS84 },

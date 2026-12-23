@@ -566,6 +566,268 @@
     return { f: r.f, x: r.x, y: r.y };
   }
 
+  // ── rHEALPix, exact (24 Dec 2026) ─────────────────────────
+  // The rHEALPix grid as gis-grids.js defines it (OGC rHEALPix: WGS84, N_side
+  // 3, prime meridian 50° E, north_square = south_square = 0), computed in
+  // arbitrary precision so codes can go as deep as HEALPix's: resolution 631,
+  // whose cells (about 1.6e-294 m) are smaller than HEALPix order 999's.
+  //
+  //   - The authalic latitude is the exact closed form (sin β = q(φ)/q_p), the
+  //     definition the grid names (FROZEN-GIS-PASS-V1.md §2), not the 6-term
+  //     series rhealpixdggs and the double path use; the two differ by about
+  //     1e-20 rad (0.1 pm), far inside resolution 15's 70 cm.
+  //   - Inverse authalic latitude by Newton's method to full precision, so the
+  //     centre of every cell encodes back to the same cell at every depth.
+  //   - e² = f(2 − f) from f = 1/298.257223563 (the double path's e is the
+  //     rounded value); plane fractions are taken in units of the authalic
+  //     radius, which cancels.
+  //   - Precision grows with depth: near a pole 1 − |sin β| is about 3^(−2r),
+  //     so a resolution-r cell needs about 0.96·r digits there; each depth gets
+  //     a Decimal clone with ceil(0.96·r) + 40 digits (multiple of 20, at least
+  //     the default 120). Resolution 631 needs 660, inside decimal.js's π.
+  //
+  // gis-grids.js keeps its double path, bit-identical to rhealpixdggs, up to
+  // resolution 15 (RHP_LIB_MAXRES there) and asks here for deeper codes, with
+  // the same rule as HEALPix's exactIngest: the app's exact point when (lat,
+  // lon) is its double view, else the decimal value of the doubles. Every
+  // digit of a deep code then comes from this projection, so for a point
+  // within about a nanometre of a resolution-15 edge its first 15 digits can
+  // differ from the resolution-15 code (HEALPix has the same property at 26).
+  const RHP_MAX_RES = 631;
+  function rhpPrecisionFor(res) {
+    const need = Math.ceil(0.96 * (res || 0)) + 40;
+    return Math.max(DEFAULT_PRECISION, Math.ceil(need / 20) * 20);
+  }
+  const _rhpCache = {};
+  function rhpFor(res) {
+    const p = rhpPrecisionFor(res);
+    if (!_rhpCache[p]) _rhpCache[p] = makeRhp(p === DEFAULT_PRECISION ? Decimal : Decimal.clone({ precision: p }));
+    return _rhpCache[p];
+  }
+  function makeRhp(D) {
+    const PI = D.acos(-1), PI_2 = PI.div(2), PI_4 = PI.div(4);
+    const ONE = new D(1), TWO = new D(2), THREE = new D(3);
+    const F = ONE.div('298.257223563');
+    const E2 = F.times(TWO.minus(F)), E = E2.sqrt();
+    const D180 = new D(180), D360 = new D(360), LON0 = new D(50);
+    // q(s) for s = sin φ: (1 − e²)·[s/(1 − e² s²) − (1/2e)·ln((1 − e s)/(1 + e s))]
+    function q(s) {
+      const es = E.times(s);
+      return ONE.minus(E2).times(s.div(ONE.minus(E2.times(s).times(s)))
+        .minus(D.ln(ONE.minus(es).div(ONE.plus(es))).div(E.times(2))));
+    }
+    const QP = q(ONE);
+    // Own sine and arctangent: decimal.js's trig needs π to about twice the
+    // working precision for a full-precision argument, which its built-in π
+    // (about 1,025 digits) allows only to about 500 digits; resolution 631
+    // needs 660. These need π to the working precision only.
+    const EPS = new D(10).pow(-(D.precision + 2));
+    function sinD(x) {                 // |x| ≤ π/2: Taylor series
+      const x2 = x.times(x);
+      let term = x, sum = x;
+      for (let k = 1; k < 4000; k++) {
+        term = term.times(x2).div((2 * k) * (2 * k + 1)).neg();
+        sum = sum.plus(term);
+        if (term.abs().lt(EPS)) break;
+      }
+      return sum;
+    }
+    function atanD(x) {
+      if (x.isZero()) return x;
+      if (x.abs().gt(1)) return PI_2.times(x.s).minus(atanD(ONE.div(x)));
+      let k = 0;                       // halve the angle until it is small
+      while (x.abs().gt('1e-3')) { x = x.div(ONE.plus(ONE.plus(x.times(x)).sqrt())); k++; }
+      const x2 = x.times(x);
+      let term = x, sum = x;
+      for (let n = 1; n < 100000; n++) {
+        term = term.times(x2).neg();
+        const t = term.div(2 * n + 1);
+        sum = sum.plus(t);
+        if (t.abs().lt(EPS)) break;
+      }
+      return sum.times(TWO.pow(k));
+    }
+    function asinD(v) {                // |v| ≤ 1
+      if (v.abs().gte(1)) return PI_2.times(v.s);
+      return atanD(v.div(ONE.minus(v.times(v)).sqrt()));
+    }
+    const FACES = ['N', 'O', 'P', 'Q', 'R', 'S'];
+    // Upper-left corners in units of the authalic radius (face width π/2).
+    const UL = {
+      N: [PI.neg(), PI.times(3).div(4)], O: [PI.neg(), PI_4], P: [PI_2.neg(), PI_4],
+      Q: [new D(0), PI_4], R: [PI_2, PI_4], S: [PI.neg(), PI_4.neg()]
+    };
+    function wrapLon(l) {          // degrees into [−180, 180)
+      let r = l.plus(180).mod(360);
+      if (r.isNeg()) r = r.plus(360);
+      return r.minus(180);
+    }
+    function rot(k, x, y) {        // k quarter turns anticlockwise
+      k = ((k % 4) + 4) % 4;
+      for (let i = 0; i < k; i++) { const t = x; x = y.neg(); y = t; }
+      return [x, y];
+    }
+    // lat/lon (Decimal degrees) → plane (units of the authalic radius).
+    function forward(lat, lon) {
+      const lam = wrapLon(new D(lon).minus(LON0)).times(PI).div(D180);
+      const phi = new D(lat).times(PI).div(D180);
+      let sb = q(sinD(phi)).div(QP);                    // sin β, exact closed form
+      if (sb.gt(1)) sb = ONE; else if (sb.lt(-1)) sb = ONE.neg();
+      let x, y;
+      if (sb.abs().lte(TWO.div(3))) { x = lam; y = PI.times(3).div(8).times(sb); }
+      else {
+        const sigma = THREE.times(ONE.minus(sb.abs())).sqrt();
+        let cap = lam.times(2).div(PI).plus(2).floor().toNumber();
+        cap = Math.min(Math.max(cap, 0), 3);
+        const lamc = PI.times(-3).div(4).plus(PI_2.times(cap));
+        x = lamc.plus(lam.minus(lamc).times(sigma));
+        y = PI_4.times(TWO.minus(sigma)).times(sb.s);
+      }
+      if (y.gt(PI_4) || y.lt(PI_4.neg())) {
+        const c = x.lt(PI_2.neg()) ? 0 : (x.isNeg() ? 1 : (x.lt(PI_2) ? 2 : 3));
+        const north = y.gt(PI_4);
+        const tc = [PI.times(-3).div(4).plus(PI_2.times(c)), north ? PI_2 : PI_2.neg()];
+        const u = [PI.times(-3).div(4), north ? PI_2 : PI_2.neg()];
+        const r = rot(north ? c : -c, x.minus(tc[0]), y.minus(tc[1]));
+        x = r[0].plus(u[0]); y = r[1].plus(u[1]);
+      }
+      return [x, y];
+    }
+    function faceOf(x, y) {
+      const p34 = PI.times(3).div(4);
+      if (y.gt(PI_4) && y.lt(p34) && x.gt(PI.neg()) && x.lt(PI_2.neg())) return 'N';
+      if (y.gt(p34.neg()) && y.lt(PI_4.neg()) && x.gt(PI.neg()) && x.lt(PI_2.neg())) return 'S';
+      if (y.gte(PI_4.neg()) && y.lte(PI_4)) {
+        if (x.gte(PI.neg()) && x.lt(PI_2.neg())) return 'O';
+        if (x.gte(PI_2.neg()) && x.isNeg()) return 'P';
+        if (!x.isNeg() && x.lt(PI_2)) return 'Q';
+        if (x.gte(PI_2) && x.lt(PI)) return 'R';
+      }
+      return null;
+    }
+    // → { face, row, col } (BigInt, 0 … 3^res − 1) at resolution res.
+    function cell(lat, lon, res) {
+      const [x, y] = forward(lat, lon);
+      const f = faceOf(x, y);
+      if (!f) return null;
+      const n = THREE.pow(res);
+      const last = BigInt(n.minus(1).toFixed(0));
+      const idx = v => { let b = BigInt(v.times(n).floor().toFixed(0)); if (b < 0n) b = 0n; if (b > last) b = last; return b; };
+      return { face: f, row: idx(y.minus(UL[f][1]).abs().div(PI_2)), col: idx(x.minus(UL[f][0]).abs().div(PI_2)) };
+    }
+    // Inverse authalic latitude: s = sin φ with q(s) = sin β · q_p, by Newton's
+    // method on s (dq/ds = 2(1 − e²)/(1 − e² s²)², no trig), then φ = asin s.
+    function invAuthalic(sb) {
+      if (sb.abs().gte(1)) return PI_2.times(sb.s);
+      const target = sb.times(QP);
+      const tol = new D(10).pow(-(D.precision - 6));
+      let s = sb;
+      for (let i = 0; i < 200; i++) {
+        const w = ONE.minus(E2.times(s).times(s));
+        const step = target.minus(q(s)).times(w).times(w).div(ONE.minus(E2).times(2));
+        s = s.plus(step);
+        if (s.gte(1)) s = ONE.minus(EPS); else if (s.lte(-1)) s = ONE.neg().plus(EPS);
+        if (step.abs().lte(tol)) break;
+      }
+      return asinD(s);
+    }
+    // plane → { lat, lon } (Decimal degrees).
+    function inverse(x, y) {
+      if (y.gt(PI_4) || y.lt(PI_4.neg())) {
+        const north = y.gt(PI_4);
+        let c;
+        if (north) {
+          const L1 = x.minus(PI.times(-3).div(4).minus(PI_2)), L2 = x.neg().plus(PI.times(-3).div(4).plus(PI_2));
+          if (y.lt(L1) && y.gte(L2)) c = 1; else if (y.gte(L1) && y.gt(L2)) c = 2; else if (y.gt(L1) && y.lte(L2)) c = 3; else c = 0;
+        } else {
+          const L1 = x.minus(PI.times(-3).div(4).plus(PI_2)), L2 = x.neg().plus(PI.times(-3).div(4).minus(PI_2));
+          if (y.lte(L1) && y.gt(L2)) c = 1; else if (y.lt(L1) && y.lte(L2)) c = 2; else if (y.gte(L1) && y.lt(L2)) c = 3; else c = 0;
+        }
+        const tc = [PI.times(-3).div(4).plus(PI_2.times(c)), north ? PI_2 : PI_2.neg()];
+        const u = [PI.times(-3).div(4), north ? PI_2 : PI_2.neg()];
+        const r = rot(north ? -c : c, x.minus(u[0]), y.minus(u[1]));
+        x = r[0].plus(tc[0]); y = r[1].plus(tc[1]);
+      }
+      let lam, sb;
+      if (y.abs().lte(PI_4)) { lam = x; sb = y.times(8).div(PI.times(3)); }
+      else if (y.abs().lt(PI_2)) {
+        let cap = x.times(2).div(PI).plus(2).floor().toNumber();
+        cap = Math.min(Math.max(cap, 0), 3);
+        const xc = PI.times(-3).div(4).plus(PI_2.times(cap));
+        const tau = TWO.minus(y.abs().times(4).div(PI));
+        lam = D.max(PI.neg(), D.min(PI, xc.plus(x.minus(xc).div(tau))));
+        sb = ONE.minus(tau.times(tau).div(3)).times(y.s);
+      } else { lam = PI.neg(); sb = new D(y.s); }
+      const phi = invAuthalic(sb);
+      return { lat: phi.times(D180).div(PI), lon: wrapLon(lam.times(D180).div(PI).plus(LON0)) };
+    }
+    // A cell's centre: { lat, lon } Decimal degrees, or null for a bad code.
+    function centre(code) {
+      const m = /^([NOPQRS])([0-8]*)$/.exec(code);
+      if (!m) return null;
+      let row = 0n, col = 0n;
+      for (const ch of m[2]) { const d = BigInt(+ch); row = row * 3n + d / 3n; col = col * 3n + d % 3n; }
+      const n = THREE.pow(m[2].length);
+      const fx = new D((2n * col + 1n).toString()).div(n.times(2));
+      const fy = new D((2n * row + 1n).toString()).div(n.times(2));
+      const [ux, uy] = UL[m[1]];
+      return inverse(ux.plus(fx.times(PI_2)), uy.minus(fy.times(PI_2)));
+    }
+    return { cell, centre, forward, inverse, q, QP, E2 };
+  }
+  function rhpDigits(face, row, col, res) {
+    let s = '';
+    const pw = []; let p = 1n; for (let i = 0; i < res; i++) { pw.push(p); p *= 3n; }
+    for (let i = res - 1; i >= 0; i--) {
+      const r = row / pw[i], c = col / pw[i];
+      s += String(Number(r * 3n + c)); row -= r * pw[i]; col -= c * pw[i];
+    }
+    return face + s;
+  }
+  const _rhpIngest = new Map();      // point key → { res, face, row, col }, most recent last
+  // (lat, lon) doubles → the rHEALPix code at res, from the exact point (rule above).
+  function rhealpixExactIngest(lat, lon, res) {
+    res = Math.max(0, Math.min(RHP_MAX_RES, res | 0));
+    let latS = null, lonS = null;
+    const AS = global && global.AppState;
+    const ex = (AS && typeof AS.get === 'function') ? AS.get('exact') : null;
+    if (ex && ex.latStr != null && ex.lonStr != null) {
+      const el = Number(ex.latStr), eo = Number(ex.lonStr);
+      const dLon = Math.abs(((((lon - eo) % 360) + 540) % 360) - 180);
+      if (Math.abs(el - lat) < 1e-9 && dLon < 1e-9) { latS = String(ex.latStr); lonS = String(ex.lonStr); }
+    }
+    if (latS === null) { latS = String(lat); lonS = String(lon); }
+    const key = latS + '|' + lonS;
+    const hit = _rhpIngest.get(key);
+    if (hit && hit.res >= res) {
+      const s = 3n ** BigInt(hit.res - res);
+      return rhpDigits(hit.face, hit.row / s, hit.col / s, res);
+    }
+    const c = rhpFor(res).cell(latS, lonS, res);
+    if (!c) return '';
+    _rhpIngest.delete(key);
+    _rhpIngest.set(key, { res, face: c.face, row: c.row, col: c.col });
+    if (_rhpIngest.size > 16) _rhpIngest.delete(_rhpIngest.keys().next().value);
+    return rhpDigits(c.face, c.row, c.col, res);
+  }
+  // A TRUE (unkeyed, plain) rHEALPix code → its centre as Decimal degrees.
+  function rhealpixExactCentre(code) {
+    const m = /^([NOPQRSnopqrs])([0-8]*)$/.exec(String(code).trim());
+    if (!m || m[2].length > RHP_MAX_RES) return null;
+    const c = rhpFor(m[2].length).centre(m[1].toUpperCase() + m[2]);
+    return c ? { lat: new Decimal(c.lat), lon: new Decimal(c.lon) } : null;
+  }
+  // …and as an exact point whose uncertainty is the cell's own width.
+  function fromRhealpixCode(code, widthMetres) {
+    const c = rhealpixExactCentre(code);
+    if (!c) return null;
+    const res = String(code).trim().length - 1;
+    return new ExactPoint(c.lat, c.lon, {
+      source: 'rhealpix', depth: res, scheme: 'rhealpix',
+      uncertaintyMetres: widthMetres != null ? widthMetres : null, basis: 'code, resolution ' + res
+    });
+  }
+
   function makeStub() {
     const err = () => { throw new Error('[geosonify-precision] decimal.js not loaded'); };
     return { fromLatLon: err, fromGeosonifyCode: err, fromHealpixCode: err,
@@ -587,7 +849,8 @@
     formatMetres: fmtM,
     equirectCellMetres, healpixCellMetres, decimalsToMetres, pinMetres,
     exactIngest,
+    rhealpixExactIngest, rhealpixExactCentre, fromRhealpixCode, RHEALPIX_MAX_RES: RHP_MAX_RES,
     // exposed for tests
-    _proj: { latlonToFxy }, _grid: { tokenizeGeo, fxyToDigits }
+    _proj: { latlonToFxy }, _grid: { tokenizeGeo, fxyToDigits }, _rhp: { rhpFor, rhpPrecisionFor }
   };
 });

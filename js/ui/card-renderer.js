@@ -7569,7 +7569,12 @@ if (gridDef.hpwords && typeof HPWordsEntry !== 'undefined' && !gisRedact) {
       } else if (gd && gd.gis) {
         // GIS schemes are externally-defined; fall back to lat/lon-derived point
         // but tag basis as decoded code (uncertainty ≈ the scheme cell at its iters).
-        pt = GeoPrecision.fromLatLon(lat, lon, {});
+        // A deep rHEALPix cell (resolution > 15) has an exact centre the double
+        // can't carry; GISGrids kept it from the decode, so it becomes the exact
+        // point and the code reads back at any depth (24 Dec 2026).
+        const ex = (typeof GISGrids !== 'undefined' && GISGrids.exactCentreFor) ? GISGrids.exactCentreFor(lat, lon) : null;
+        pt = ex ? GeoPrecision.makeExactPoint(ex.latStr, ex.lonStr, { source: 'rhealpix', depth: ex.res, scheme: gd.gis })
+                : GeoPrecision.fromLatLon(lat, lon, {});
         if (pt && typeof GISGrids !== 'undefined' && GISGrids.SCHEMES && GISGrids.SCHEMES[gd.gis]) {
           const it = cardState.iterations[gridKey] || gd.defaultIterations;
           const d = GISGrids.SCHEMES[gd.gis].cellMetres(it, lat, lon);
@@ -7588,7 +7593,7 @@ if (gridDef.hpwords && typeof HPWordsEntry !== 'undefined' && !gisRedact) {
       // A code deeper than the double projection (order > 26): the cards were
       // drawn from the double before this exact point existed. Draw them again
       // so their deep digits come from it, and the code just read comes back.
-      else if (pt.meta && pt.meta.depth > 26) renderCards();
+      else if (pt.meta && (pt.meta.depth > 26 || (pt.meta.source === 'rhealpix' && pt.meta.depth > 15))) renderCards();
       return true;
     } catch (e) { return false; }
   }
