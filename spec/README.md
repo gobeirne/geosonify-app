@@ -13,13 +13,14 @@ Published 28 November 2026. This folder is the specification of what a Geosonify
 | [FROZEN-HEALPIX-PASS-V1.md](FROZEN-HEALPIX-PASS-V1.md) | healpix-pass-v1: passphrase-keyed HEALPix codes | Frozen | `node spec/healpix-pass-v1-reference.js --selftest` |
 | [HEALPIX-OBF-V2.md](HEALPIX-OBF-V2.md) | healpix-obf-v2 and healpix-bip39-obf-v1: HEALPix obfuscation | Frozen | `node spec/healpix-obf-v2-reference.js --selftest` |
 | [FROZEN-GIS-PASS-V1.md](FROZEN-GIS-PASS-V1.md) | rhealpix-pass-v1 and h3-pass-v1: passphrase-keyed rHEALPix and H3 codes (frozen 5 December 2026) | Frozen | `node spec/gis-pass-v1-reference.js --selftest`; `python3 spec/gis-pass-v1-reference.py --selftest` |
+| [RHEALPIX-OBF-V1.md](RHEALPIX-OBF-V1.md) | rhealpix-obf-v1: rHEALPix obfuscation, healpix-obf-v2's construction on rHEALPix identifiers (the `j` flag on `?rhealpix…=` links) | Draft (23 December 2026) | `node spec/rhealpix-obf-v1-reference.js --selftest` |
 | [FROZEN-HEALPIX-KEYED-ORDERS-V1.md](FROZEN-HEALPIX-KEYED-ORDERS-V1.md) | healpix-keyed-orders-v1: passphrase and obfuscated HEALPix codes at orders 74–999, the frozen derivations continued (frozen 12 December 2026) | Frozen | `node spec/healpix-keyed-orders-v1-reference.js --selftest` |
 | [HEALPIX-BIP39-V1-SPEC.md](HEALPIX-BIP39-V1-SPEC.md) | healpix-bip39-v1: HEALPix addresses as BIP39 words | Frozen (sections 2–7 and 9; each section is marked) | the vectors in the document |
 | [FROZEN-HEALPIX-BIP39-LONG-V1.md](FROZEN-HEALPIX-BIP39-LONG-V1.md) | healpix-bip39-long-v1: word codes of 9 to 182 words (to order 999), with checksum weights w₈…w₁₈₁ (frozen 12 December 2026) | Frozen | `node spec/healpix-bip39-long-v1-reference.js --selftest` |
 
 Outside the formats, the sky area MOCs Geosonify reads and writes follow IVOA MOC 2.0 (space, ICRS) in canonical form, as ASCII, JSON and FITS (written as MOCPy writes it, `ORDERING = 'RANGE'`; read in RANGE or NUNIQ ordering); `js/lib/geosonify-moc.js --selftest` checks them against `spec/moc-vectors.json`, generated once with MOCPy by `spec/moc-vectors-generate.py`, including MOCPy's own FITS files.
 
-Statuses: **Frozen** means byte for byte final: no change of any kind, ever, because a change would not fail loudly but would silently decode old links to plausible wrong places. **Stable** means links that decode today keep decoding to the same result; new behaviour is added only as new parameters, flags or forms (below), with a new minor version of the document. A **draft** would be marked as such; there are none in v1.0.
+Statuses: **Frozen** means byte for byte final: no change of any kind, ever, because a change would not fail loudly but would silently decode old links to plausible wrong places. **Stable** means links that decode today keep decoding to the same result; new behaviour is added only as new parameters, flags or forms (below), with a new minor version of the document. A **draft** is marked as such: it may still change before it is frozen, so links made with it are not yet promised.
 
 ## Compatibility policy
 

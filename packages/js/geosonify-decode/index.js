@@ -73,7 +73,16 @@ function decodeShape(payload, graticule) {        // §4
   } else if ((m = payload.match(/^(~*)([0-9A-Z]+)$/)) && m[2].length === 3 + m[1].length) {
     return { type: 'circle', radius: parseInt(m[2], 36) };
   }
-  if (payload.length > 3 && checksumChar(payload.slice(0, -1)) === payload.slice(-1)) payload = payload.slice(0, -1);
+  // A trailing checksum character is removed (§4.3). B32 (v1.6): a payload
+  // with no checksum can end, by chance, in the checksum of the rest (the
+  // rectangle "7J!6ZP!6VJ"); if the shortened payload cannot be read, the
+  // payload as written is read instead.
+  if (payload.length > 3 && checksumChar(payload.slice(0, -1)) === payload.slice(-1)) {
+    try { return shapeBody(payload.slice(0, -1), graticule); } catch (e) { /* read as written */ }
+  }
+  return shapeBody(payload, graticule);
+}
+function shapeBody(payload, graticule) {
   const f = payload.split('_');
   if (graticule) {
     const ang = x => { let mm = x.match(/^([\d.]+)deg$/i); if (mm) return +mm[1]; mm = x.match(/^([\d.]+)(?:'|’|min)$/i); return mm ? mm[1] / 60 : null; };
@@ -327,6 +336,10 @@ const VECTORS = [
   ['b64=v-dzcFN-&frame=earth', { point: [-43.522505164, 172.581106424], frame: null }],
   ['hphexd=01DA08C76E9C~d9AA1C745BB8B95D1A4F8B25B5402~dACFDD8560CD~d8F66EF94CC916E2214FEA8545E53BC70E&frame=icrs&epoch=J2000&lbl=0:Matariki', { n: 9, frame: 'icrs', epoch: 'J2000', ann: { labels: { 0: 'Matariki' }, styles: 0 } }],
   ['frame=galactic&hphex=4AAAAAAAAAA@22', { frame: 'galactic' }],
+  // §4.3 (v1.6, B32): a Base36 rectangle the app wrote whose last character is,
+  // by chance, the checksum of the rest. Removing it leaves a field one digit
+  // short, so the payload is read as written.
+  ['b64=U1cg_m3M~7J!6ZP!6VJ', { shape: { type: 'rect', thetaDeg: 271, L: 1285000, S: 1135000 } }],
 ];
 // §7 (v1.4, B23): links a decoder must refuse. A character outside the code's
 // alphabet, including an "@k" it does not recognise, is refused, not read.

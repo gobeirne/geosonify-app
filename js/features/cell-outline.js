@@ -21,8 +21,11 @@
       at the receiver's stepper order, e.g. 22, into a corner sub-cell).
     - HEALPix words (?hpw<lang>[j]=): the word count; odd counts are the exact
       half cells HealpixWords traces.
-  Not offered for GIS codes (external standards with their own precision
-  rules), shapes, raw coordinates, or presentation cards (boards, swatches).
+    - rHEALPix (?rhealpix=, Dec 2026): the code names its resolution (a face
+      letter, then one digit a level); the outline is the cell's own square,
+      traced by GISGrids (cellRing), equal in area at every place.
+  Not offered for the other GIS codes (external standards with their own
+  precision rules), shapes, raw coordinates, or presentation cards.
 
   Coordinates here are only for DRAWING at map scale, so the decoded doubles
   are enough; nothing is re-encoded from them.
@@ -45,6 +48,14 @@
   }
   function HG() { try { return (typeof HealpixGrids !== 'undefined') ? HealpixGrids : null; } catch (e) { return null; } }
   function HW() { try { return (typeof HealpixWords !== 'undefined') ? HealpixWords : null; } catch (e) { return null; } }
+  function GG() { try { return (typeof GISGrids !== 'undefined') ? GISGrids : null; } catch (e) { return null; } }
+  // A GIS scheme whose cells nest exactly (rHEALPix), with its scheme object.
+  function nestScheme(gd) {
+    var G = GG();
+    if (!gd || !gd.gis || !G || !G.carriesShapes || !G.carriesShapes(gd.gis)) return null;
+    var s = G.SCHEMES[gd.gis];
+    return (s && s.cellRing && s.levelOf) ? s : null;
+  }
   function theMap() {
     if (global.__geosonifyMap) return global.__geosonifyMap;
     try { if (typeof MapManager !== 'undefined' && MapManager.getMap) return MapManager.getMap(); } catch (e) {}
@@ -52,6 +63,7 @@
   }
   function kindOf(gd) {
     if (!gd) return null;
+    if (nestScheme(gd)) return 'gisnest';
     if (gd.chessOf || gd.chromaOf || gd.gis || gd.dynamicIterations) return null;
     if (gd.hpwords) return 'hpwords';
     if (gd.healpix) return 'healpix';
@@ -109,6 +121,10 @@
         var k = HG().inferOrder(gd.healpix, String(code).trim());
         if (k) cardState.iterations[gridKey] = k;
       }
+      if (kind === 'gisnest') {
+        var r = nestScheme(gd).levelOf(String(code).trim());
+        if (r) cardState.iterations[gridKey] = r;
+      }
     } catch (e) {}
   }
 
@@ -142,6 +158,12 @@
       depth = (opts && opts.order) || H.inferOrder(gd.healpix, String(code).trim());
       ring = H.cellCorners(gd.healpix, lat, lon, depth, depth < 6 ? 48 : 18);
       area = H.cellAreaM2(depth);
+    } else if (kind === 'gisnest') {
+      var S = nestScheme(gd);
+      depth = S.levelOf(String(code).trim());
+      if (!depth) return null;
+      ring = S.cellRing(lat, lon, depth);
+      var cm = S.cellMetres(depth); area = cm.w * cm.h;
     } else if (kind === 'hpwords') {
       var W = HW(); if (!W) return null;
       depth = opts && opts.words;

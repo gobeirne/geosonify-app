@@ -939,7 +939,15 @@ const GISGrids = (function () {
       cellRing: (lat, lon, it) => rhpRing(lat, lon, Math.max(1, Math.min(RHP_MAXRES, it))),
       levelOf: str => { const sq = rhpSquare(str); return sq && sq.res >= 1 ? sq.res : null; },
       exactArea: true,
-      passphrase: true
+      passphrase: true,
+      // Cells nest exactly (dropping digits gives the containing cell), and
+      // every code at a resolution has the same length, so the path machinery
+      // the HEALPix cards use works unchanged: a path is its first code, then
+      // each later code's differing end (?rhealpixd=, Dec 2026).
+      shapes: true,
+      // rhealpix-obf-v1 (DRAFT, spec/RHEALPIX-OBF-V1.md): healpix-obf-v2's
+      // construction on rHEALPix tokens; links carry the j flag.
+      obfuscation: true
     },
     localgrid: {
       name: 'Local Grid',
@@ -974,6 +982,19 @@ const GISGrids = (function () {
   const PASS_MISSING = '— passphrase code not loaded —';
   function gisPass() { return (typeof GisPass !== 'undefined' && GisPass) || null; }
   function passphraseCapable(schemeKey) { return !!(SCHEMES[schemeKey] && SCHEMES[schemeKey].passphrase); }
+  // Can this scheme's codes carry a shape (a path or area as a first code and
+  // deltas)? Only where cells nest exactly and codes at one level share a
+  // length: rHEALPix. The others hold a single point.
+  function carriesShapes(schemeKey) { return !!(SCHEMES[schemeKey] && SCHEMES[schemeKey].shapes); }
+  // Obfuscation (opt.obf): rHEALPix only (rhealpix-obf-v1, js/lib/geosonify-gis-obf.js).
+  // Order as on every card: passphrase first, then obfuscation.
+  function gisObf() { return (typeof GisObf !== 'undefined' && GisObf) || null; }
+  function obfuscationCapable(schemeKey) {
+    const o = gisObf();
+    return !!(SCHEMES[schemeKey] && SCHEMES[schemeKey].obfuscation && o && o.capable(schemeKey));
+  }
+  function obfOn(opt, schemeKey) { return !!(opt && opt.obf && SCHEMES[schemeKey] && SCHEMES[schemeKey].obfuscation); }
+  const OBF_MISSING = '— obfuscation code not loaded —';
   // Can this passphrase key these grids? (Unassigned code points and lone
   // surrogates are refused rather than normalised differently later.)
   function passphraseUsable(pass) { const gp = gisPass(); return !!gp && gp.passUsable(pass); }
@@ -985,18 +1006,32 @@ const GISGrids = (function () {
     let code;
     try { code = s.encode(lat, lon, iterations) || ''; }
     catch (e) { console.warn('[gis-grids] encode failed:', schemeKey, e); return ''; }
-    if (!code || !keyed(opt, s) || /—/.test(code)) return code;
-    const gp = gisPass();
-    if (!gp || typeof opt.shuffleFn !== 'function') return PASS_MISSING;
-    if (!gp.passUsable(opt.pass)) return PASS_UNUSABLE;
-    try { return gp.encode(schemeKey, code, opt.pass, opt.shuffleFn); }
-    catch (e) { console.warn('[gis-grids] keyed encode failed:', schemeKey, e); return PASS_UNUSABLE; }
+    if (!code || /—/.test(code)) return code;
+    if (keyed(opt, s)) {
+      const gp = gisPass();
+      if (!gp || typeof opt.shuffleFn !== 'function') return PASS_MISSING;
+      if (!gp.passUsable(opt.pass)) return PASS_UNUSABLE;
+      try { code = gp.encode(schemeKey, code, opt.pass, opt.shuffleFn); }
+      catch (e) { console.warn('[gis-grids] keyed encode failed:', schemeKey, e); return PASS_UNUSABLE; }
+    }
+    if (obfOn(opt, schemeKey)) {
+      const o = gisObf();
+      if (!o || typeof opt.shuffleFn !== 'function') return OBF_MISSING;
+      try { code = o.encode(schemeKey, code, opt.shuffleFn); }
+      catch (e) { console.warn('[gis-grids] obfuscated encode failed:', schemeKey, e); return OBF_MISSING; }
+    }
+    return code;
   }
 
   function decode(schemeKey, str, opt) {
     const s = SCHEMES[schemeKey];
     if (!s || !str) return null;
     try {
+      if (obfOn(opt, schemeKey)) {
+        const o = gisObf();
+        if (!o || typeof opt.shuffleFn !== 'function') return null;
+        str = o.decode(schemeKey, String(str).trim(), opt.shuffleFn);
+      }
       if (keyed(opt, s)) {
         const gp = gisPass();
         if (!gp || typeof opt.shuffleFn !== 'function' || !gp.passUsable(opt.pass)) return null;
@@ -1321,7 +1356,7 @@ const GISGrids = (function () {
 
   return {
     SCHEMES, encode, decode, precisionText, cellCorners, showInfo, renderResolutionPopup, cardDefs, localScheme,
-    libraryFor, libraryReady, loadLibrary, onLibraryReady, passphraseCapable, passphraseUsable,
+    libraryFor, libraryReady, loadLibrary, onLibraryReady, passphraseCapable, passphraseUsable, carriesShapes, obfuscationCapable,
     // exposed for tests
     _tm: { NZTM, BNG_TM, utmTM, wgs84ToUTM },
     _datum: { wgs84ToOSGB36, osgb36ToWGS84 },

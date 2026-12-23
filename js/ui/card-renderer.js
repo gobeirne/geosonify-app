@@ -1212,17 +1212,22 @@
     as that link's choice and is left alone by the caller. Returns true if it
     switched, so the caller can say so once.
 
-    A GIS card (Plus Code, MGRS, H3, rHEALPix…) is different: its code holds
-    one point and has no shape form, so a shape made while one is active came
+    A GIS card (Plus Code, MGRS, H3…) is different: its code holds one point
+    and has no shape form, so a shape made while one is active came
     out as "code~" with nothing after it (Dec 2026). The Base64 card takes over
     whether or not the GIS card was chosen. Returns 'gis' then, so the caller
     can say why every time. Raw mode carries shapes itself and is left alone.
+    rHEALPix is the exception among GIS cards: its cells nest exactly, so it
+    carries shapes as HEALPix does (Dec 2026) and is treated like any card.
   */
   function adoptShapeCarrier() {
     if (rawModeActive) return false;
     if (typeof CARD_GRIDS === 'undefined' || !CARD_GRIDS.base64) return false;
     const gd = cardState.active && CARD_GRIDS[cardState.active];
-    const fromGis = !!(gd && gd.gis);
+    // rHEALPix carries shapes itself (GISGrids.carriesShapes), like HEALPix,
+    // except on the sky, where every GIS card (an Earth grid) is hidden.
+    const onSky = (() => { try { const f = typeof AppState !== 'undefined' && AppState.get && AppState.get('frame'); return !!(f && f.sphere === 'sky'); } catch (e) { return false; } })();
+    const fromGis = !!(gd && gd.gis && (onSky || !(typeof GISGrids !== 'undefined' && GISGrids.carriesShapes && GISGrids.carriesShapes(gd.gis))));
     if (!fromGis) {
       if (cardState.activeChosen) return false;
       if (cardState.active && cardState.active !== 'alphanumeric') return false;
@@ -1311,16 +1316,29 @@
   // GIS cards are real, interoperable standards, so most can't be
   // privacy-transformed and are redacted under a passphrase or obfuscation.
   // H3 and rHEALPix take a passphrase (frozen gis-pass-v1, keyed codes stay
-  // valid cells), so they're redacted only under obfuscation.
+  // valid cells), so they're redacted only under obfuscation. rHEALPix also
+  // takes obfuscation (rhealpix-obf-v1, Dec 2026: healpix-obf-v2's
+  // construction; every code still a valid cell), so it is never redacted.
   function gisKeyable(gridDef) {
     return !!(gridDef && gridDef.gis && typeof GISGrids !== 'undefined' &&
               GISGrids.passphraseCapable && GISGrids.passphraseCapable(gridDef.gis));
   }
-  function gisRedacted(gridDef) {
-    return !!(gridDef && gridDef.gis && (obfuscated || (passphrase && !gisKeyable(gridDef))));
+  function gisObfuscable(gridDef) {
+    return !!(gridDef && gridDef.gis && typeof GISGrids !== 'undefined' &&
+              GISGrids.obfuscationCapable && GISGrids.obfuscationCapable(gridDef.gis));
   }
-  function gisPassOpt() {
-    return passphrase ? { pass: passphrase, shuffleFn: shuffleGridAndOrder } : undefined;
+  function gisRedacted(gridDef) {
+    return !!(gridDef && gridDef.gis && ((obfuscated && !gisObfuscable(gridDef)) || (passphrase && !gisKeyable(gridDef))));
+  }
+  // obfMode: whether to apply (encode) or undo (decode) obfuscation; the app's
+  // switch unless a caller (a link's j flag) says otherwise.
+  function gisPassOpt(obfMode) {
+    const obf = (obfMode === undefined) ? obfuscated : !!obfMode;
+    if (!passphrase && !obf) return undefined;
+    const o = { shuffleFn: shuffleGridAndOrder };
+    if (passphrase) o.pass = passphrase;
+    if (obf) o.obf = true;
+    return o;
   }
 
   function getShuffledGrid(gridKey, chainPrefix = '') {
@@ -1687,7 +1705,7 @@
       return HealpixGrids.decode(gridDef.healpix, code, order, opt);
     }
     if (gridDef && gridDef.gis && typeof GISGrids !== 'undefined') {
-      return GISGrids.decode(gridDef.gis, code, gisPassOpt());
+      return GISGrids.decode(gridDef.gis, code, gisPassOpt(deobfuscate || obfuscated));
     }
     if (!gridDef || !gridDef.grid) return null;
     
@@ -5936,7 +5954,16 @@ if (gridDef.hpwords && typeof HPWordsEntry !== 'undefined' && !gisRedact) {
     if (gd && gd.gis && passphrase && gisKeyable(gd)) {
       if (/—/.test(code)) { showToast('This passphrase can’t key this card'); return; }
       const base = window.location.origin + window.location.pathname;
-      shareURLOut(`${base}?${gd.gis}=${encodeURIComponent(code)}&pass${linkSuffix()}`);
+      const jf = (obfuscated && gisObfuscable(gd)) ? 'j' : '';
+      shareURLOut(`${base}?${gd.gis}${jf}=${encodeURIComponent(code)}&pass${linkSuffix()}`);
+      return;
+    }
+    // An obfuscated rHEALPix code is likewise a valid cell, but the wrong one
+    // for anyone reading it as plain: it goes as a link with the j flag.
+    if (gd && gd.gis && obfuscated && gisObfuscable(gd)) {
+      if (/—/.test(code)) { showToast('Obfuscation isn’t available for this card here'); return; }
+      const base = window.location.origin + window.location.pathname;
+      shareURLOut(`${base}?${gd.gis}j=${encodeURIComponent(code)}${linkSuffix()}`);
       return;
     }
     if (gd && gd.gis) {
@@ -6090,7 +6117,7 @@ if (gridDef.hpwords && typeof HPWordsEntry !== 'undefined' && !gisRedact) {
     // rHEALPix, which take one (gis-pass-v1).
     const _gd = CARD_GRIDS[gridKey];
     const isGis = !!(_gd && _gd.gis);
-    const noDeobf = isGis;
+    const noDeobf = isGis && !gisObfuscable(_gd);
     const noPassBtn = isGis && !gisKeyable(_gd);
     
     const modal = document.createElement('div');
@@ -7962,8 +7989,19 @@ if (gridDef.hpwords && typeof HPWordsEntry !== 'undefined' && !gisRedact) {
       if (gridDef && gridDef.healpix && typeof HealpixGrids !== 'undefined') {
         const opt = {};
         if (passphrase) { opt.pass = passphrase; opt.shuffleFn = shuffleGridAndOrder; }
-        if (obfuscated) { opt.obf = true; }
+        // B34 (Dec 2026): obfuscation also needs the frozen shuffle (obf-v2).
+        // Without a passphrase it was missing here, so every vertex of an
+        // obfuscated HEALPix path encoded to '' and the link lost them.
+        hpObfOpt(opt, !!obfuscated);
         return HealpixGrids.encode(gridDef.healpix, lat, lon, iterations, opt) || '';
+      }
+
+      // A GIS card that carries shapes (rHEALPix): its own code, keyed by any
+      // passphrase (gis-pass-v1 keeps every prefix, so paths still share them).
+      // Never obfuscated: such a card is hidden while obfuscation is on.
+      if (gridDef && gridDef.gis && typeof GISGrids !== 'undefined' && GISGrids.carriesShapes && GISGrids.carriesShapes(gridDef.gis)) {
+        const c = GISGrids.encode(gridDef.gis, lat, lon, iterations, gisPassOpt()) || '';
+        return /—/.test(c) ? '' : c;
       }
 
       const baseGrid = gridDef?.grid;
@@ -8023,8 +8061,15 @@ if (gridDef.hpwords && typeof HPWordsEntry !== 'undefined' && !gisRedact) {
         if (!code) return null;
         const opt = {};
         if (passphrase) { opt.pass = passphrase; opt.shuffleFn = shuffleGridAndOrder; }
-        if (obfuscated) { opt.obf = true; }
+        hpObfOpt(opt, !!obfuscated);                    // B34, as in encodeRaw
         const ll = HealpixGrids.decode(gridDef.healpix, code, iterations, opt);
+        return ll ? [ll[0], ll[1]] : null;
+      }
+
+      // rHEALPix: the code names its own resolution, so iterations is not needed.
+      if (gridDef && gridDef.gis && typeof GISGrids !== 'undefined' && GISGrids.carriesShapes && GISGrids.carriesShapes(gridDef.gis)) {
+        if (!code) return null;
+        const ll = GISGrids.decode(gridDef.gis, code, gisPassOpt());
         return ll ? [ll[0], ll[1]] : null;
       }
 

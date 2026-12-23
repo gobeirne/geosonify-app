@@ -1348,7 +1348,7 @@ window.GeosonifyGeoHack = (function () {
 <script src="js/lib/geosonify-wayback.js?v=20261024i"></script>
 <script src="js/lib/geosonify-imagery-catalogue.js?v=20261205a"></script>
 <script src="js/features/map-manager.js?v=20261203b"></script>
-<script src="js/features/cell-outline.js?v=20261029a"></script>
+<script src="js/features/cell-outline.js?v=20261223"></script>
 <script src="js/features/gps-tracking.js?v=20260109"></script>
 <script src="js/features/shape-import.js?v=20261219"></script>
 <script src="js/features/geojson-export.js?v=20261205"></script>
@@ -1372,8 +1372,9 @@ window.GeosonifyGeoHack = (function () {
 </script>
 <script src="js/ui/piano-roll.js?v=202603173"></script>
 <script src="js/ui/scanner-ui.js?v=20261115h"></script>
-<script src="js/lib/gis-grids.js?v=20261204"></script>
+<script src="js/lib/gis-grids.js?v=20261223"></script>
 <script src="js/lib/geosonify-gis-pass.js?v=20261204"></script>
+<script src="js/lib/geosonify-gis-obf.js?v=20261223"></script>
 <script src="js/lib/geosonify-healpix.js?v=20261212"></script>
 <!-- HEALPix words (healpix-bip39-v1, BETA): official 2048-word BIP39 lists + codec. Must load before card-renderer. -->
 <script src="js/lib/bip39-official-wordlists.js?v=20260929c"></script>
@@ -1540,14 +1541,14 @@ window.GeosonifyGeoHack = (function () {
 <script src="js/lib/geosonify-chessboard-lib_v1_0.js?v=20260623"></script>
 <!-- Maps hand-off: pin links and the &nav directions sheet. Before card-renderer and the entry panels, which use it. -->
 <script src="js/ui/geosonify-nav.js?v=20261031a"></script>
-<script src="js/ui/card-renderer.js?v=20261223"></script>
+<script src="js/ui/card-renderer.js?v=20261223r"></script>
 <script src="js/lib/geosonify-passphrase-strength.js?v=20261203a"></script>
 <script src="js/ui/geosonify-passphrase-ui.js?v=20261204"></script>
 <script src="js/lib/bip39-geo-lookup.js?v=20260324"></script>
 <script src="js/lib/geosonify-bip39-entry.js?v=20261115a"></script>
 <script src="js/lib/geosonify-hpwords-entry.js?v=20261212"></script>
 <!-- The FAQ and Examples text (70 KB) loads when its tab first opens (WP1.3). -->
-<script>window.GEOSONIFY_FAQ_SRC = 'js/lib/faq-data.js?v=20261223d';</script>
+<script>window.GEOSONIFY_FAQ_SRC = 'js/lib/faq-data.js?v=20261223r';</script>
 <script src="js/ui/faq-ui.js?v=20261220"></script>
 <script src="js/ui/tour.js?v=20261220"></script>
   <script>
@@ -3174,12 +3175,28 @@ window.GeosonifyGeoHack = (function () {
         if (!importing && (!lastSolution || lastSolution.type === 'point')) return false;
         if (typeof CardRenderer === 'undefined' || !CardRenderer.adoptShapeCarrier) return false;
         const k = cardState && cardState.active, gd = k && CARD_GRIDS[k];
-        if (!gd || !gd.gis) return false;
+        if (!_gisPointOnly(gd)) return false;
         if (CardRenderer.adoptShapeCarrier() !== 'gis') return false;
-        showToast((gd.name || k) + ' codes hold a single point, so shapes use the Base64 card.');
+        showToast(_gisShapes(gd)
+          ? (gd.name || k) + ' is an Earth grid, so shapes on the sky use the Base64 card.'
+          : (gd.name || k) + ' codes hold a single point, so shapes use the Base64 card.');
         return true;
       } catch (e) { return false; }
     }
+    /*
+      rHEALPix (Dec 2026) is the one GIS card that carries shapes: its cells
+      nest exactly and its codes at one resolution share a length, so a path
+      is written as HEALPix paths are (first code, then each later code's
+      differing end; ?rhealpixd=, ?rhealpixr=, ?rhealpixdr=, add-only). The
+      other GIS cards hold one point. _gisPointOnly is true for those, and for
+      rHEALPix on the sky: it is an Earth grid (OGC-registered on WGS84), hidden
+      on the sky like every GIS card, so sky shapes stay on the Base64 card.
+      A link that arrives as ?rhealpixd=… is read whatever its frame.
+    */
+    function _gisShapes(gd) {
+      return !!(gd && gd.gis && typeof GISGrids !== 'undefined' && GISGrids.carriesShapes && GISGrids.carriesShapes(gd.gis));
+    }
+    function _gisPointOnly(gd) { return !!(gd && gd.gis) && (!_gisShapes(gd) || isSkyFrameNow()); }
     function _hasLoadedShape() {
       if (!lastSolution) return false;
       // Some link paths are built without createPathPoly: a shape already on
@@ -3257,14 +3274,37 @@ window.GeosonifyGeoHack = (function () {
       const k = Math.round(Math.log(area / (12 * sideM * sideM)) / Math.log(4));
       return Math.max(1, Math.min(24, k));
     }
+    /*
+      With the rHEALPix card in use (on Earth), the area is an rHEALPix cell
+      instead: also equal-area everywhere, a square each side a third of its
+      parent's. The resolution is the one whose side is nearest the chosen
+      size on a log scale (100 m: res 10, 170 m; 1 km: res 8, 1.5 km; 10 km:
+      res 6, 14 km; 100 km: res 4, 124 km). The link is ?rhealpix=<code>&cell.
+    */
+    function generalisedRhealpixLink(side) {
+      if (typeof GISGrids === 'undefined' || !currentCardCoord || isSkyFrameNow()) return null;
+      const gd = CARD_GRIDS[cardState && cardState.active];
+      if (!_gisShapes(gd)) return null;
+      const S = GISGrids.SCHEMES[gd.gis];
+      const W0 = S.cellMetres(0).w;
+      const r = Math.max(S.minIterations, Math.min(S.maxIterations, Math.round(Math.log(W0 / side) / Math.log(3))));
+      const code = GISGrids.encode(gd.gis, currentCardCoord.lat, currentCardCoord.lon, r);
+      if (!code) return null;
+      const w = S.cellMetres(r).w;
+      return { k: r, code, areaKm2: w * w / 1e6, sideM: w, scheme: gd.gis, label: (gd.name || gd.gis) + ' resolution ' + r,
+               url: window.location.origin + window.location.pathname + '?' + gd.gis + '=' + code + '&cell' };
+    }
     function generalisedLink() {
       if (typeof HealpixGrids === 'undefined' || !currentCardCoord) return null;
       if (lastSolution && lastSolution.type && lastSolution.type !== 'point') return null;
       const side = +document.getElementById('generaliseSel').value;
+      const rhp = generalisedRhealpixLink(side);
+      if (rhp) return rhp;
       const k = generaliseOrderFor(side);
       const code = HealpixGrids.encodeStandalone('hphex', currentCardCoord.lat, currentCardCoord.lon, k);
       const areaKm2 = 4 * Math.PI * 6371.0088 * 6371.0088 / (12 * Math.pow(4, k));
       return { k, code, areaKm2, sideM: Math.sqrt(areaKm2) * 1000,
+               label: 'HEALPix order ' + k,
                url: window.location.origin + window.location.pathname + '?hphex=' + code + '&cell' };
     }
     function updateGeneraliseNote() {
@@ -3276,7 +3316,7 @@ window.GeosonifyGeoHack = (function () {
       const fmtA = a => a >= 1 ? a.toLocaleString(undefined, { maximumFractionDigits: a >= 100 ? 0 : 1 }) + ' km²' : Math.round(a * 1e6).toLocaleString() + ' m²';
       const fmtS = m => m >= 1000 ? (m / 1000).toFixed(m >= 10000 ? 0 : 1) + ' km' : Math.round(m) + ' m';
       note.textContent = 'The link shows only an equal-area cell of ' + fmtA(g.areaKm2) + ' (about ' + fmtS(g.sideM) +
-        ' across) containing the place, not the place itself. HEALPix order ' + g.k + '.';
+        ' across) containing the place, not the place itself. ' + g.label + '.';
     }
     document.getElementById('generaliseSel').addEventListener('change', updateGeneraliseNote);
     document.getElementById('generaliseToggle').addEventListener('click', function () {
@@ -5008,6 +5048,9 @@ var randominitiallocation = randominitiallocations[Math.floor((randominitialloca
         if (!paramValue) continue;
         if (typeof GISGrids === 'undefined' || !GISGrids.SCHEMES.hasOwnProperty(paramName)) continue;
         const decodedVal = decodeURIComponent(paramValue);
+        // A shape on a card that carries shapes (rHEALPix: "code~…") is read
+        // by the grid decode further down, as HEALPix shapes are.
+        if (GISGrids.carriesShapes && GISGrids.carriesShapes(paramName) && decodedVal.indexOf('~') >= 0) continue;
         // H3 and rHEALPix take a passphrase: &pass asks for it first, and the
         // card's decode applies it (gis-pass-v1). Other GIS schemes ignore &pass.
         const keyable = !!(GISGrids.passphraseCapable && GISGrids.passphraseCapable(paramName) && CARD_GRIDS[paramName]);
@@ -5036,6 +5079,12 @@ var randominitiallocation = randominitiallocations[Math.floor((randominitialloca
           }
           if (map && currentCardCoord) {
             map.setView([currentCardCoord.lat, currentCardCoord.lon], 15);
+          }
+          // &cell on a GIS card whose code names a cell (rHEALPix): outline it.
+          if (urlParams.has('cell') && typeof GeosonifyCell !== 'undefined' && GeosonifyCell.supports(CARD_GRIDS[paramName])) {
+            try {
+              GeosonifyCell.show(paramName, decodedVal, coord[0], coord[1], { sky: !!(urlFrame && urlFrame.sphere === 'sky') });
+            } catch (e) { console.warn('[geosonify] &cell:', e); }
           }
           switchToTab('home');
           // Most GIS schemes have no passphrase: &pass ignored, no banner. H3 and
@@ -5387,6 +5436,21 @@ var randominitiallocation = randominitiallocations[Math.floor((randominitialloca
             }
           }
         }
+        // GIS cards that carry shapes (rHEALPix, Dec 2026): the scheme key,
+        // then d (delta), r (every side rhumb) and j (obfuscated,
+        // rhealpix-obf-v1), any order, no repeats. The bare name reaches here
+        // only with a shape ("code~…"); a single plain code is read by the GIS
+        // loop above.
+        if (typeof GISGrids !== 'undefined' && GISGrids.carriesShapes) {
+          for (const gk of Object.keys(GISGrids.SCHEMES)) {
+            if (!GISGrids.carriesShapes(gk) || !paramName.startsWith(gk) || !CARD_GRIDS[gk]) continue;
+            const suffix = paramName.slice(gk.length);
+            const flags = (GISGrids.obfuscationCapable && GISGrids.obfuscationCapable(gk)) ? /^[drj]{0,3}$/ : /^[dr]{0,2}$/;
+            if (flags.test(suffix) && new Set(suffix).size === suffix.length) {
+              return { grid: gk, obf: suffix.includes('j'), delta: suffix.includes('d'), rhumb: suffix.includes('r'), compress: false };
+            }
+          }
+        }
         // Custom grid: z.GridName or z.GridName.o or z.GridName.d or z.GridName.od
         if (paramName.startsWith('z.')) {
           const dotParts = paramName.split('.');
@@ -5592,6 +5656,12 @@ var randominitiallocation = randominitiallocations[Math.floor((randominitialloca
                 // HEALPix order is carried by the code itself (@k suffix) or
                 // inferred inside decodeCardCode — it has no 2D grid to tokenize,
                 // so skip the vocabulary-grid inference below.
+              } else if (_gisShapes(urlGridDef)) {
+                // rHEALPix (reached here for shapes and ?rhealpixj=): the code
+                // names its own resolution, and the card takes it, as the GIS
+                // loop does for a plain point.
+                const _lvl = pathCodeLevel(config.grid, centroidCode);
+                if (_lvl) cardState.iterations[config.grid] = _lvl;
               } else if (urlGridDef && !urlGridDef.fixedIterations) {
                 const shuffled = getShuffledGrid(config.grid);
                 if (shuffled && typeof GeoCodec !== 'undefined' && GeoCodec.tokenizeCode) {
@@ -5917,8 +5987,14 @@ var randominitiallocation = randominitiallocations[Math.floor((randominitialloca
       }
 
       // GIS card — param name IS the scheme key, bare (no o/d/r flags;
-      // GIS formats can't obfuscate or delta-encode).
+      // GIS formats can't obfuscate or delta-encode). rHEALPix carries shapes
+      // and takes HEALPix's d (delta) and r (every side rhumb) flags.
       if (gridDef && gridDef.gis) {
+        if (_gisShapes(gridDef)) {
+          // j: obfuscated (rhealpix-obf-v1), like HEALPix's obf-v2 flag.
+          const j = (obfuscated && GISGrids.obfuscationCapable && GISGrids.obfuscationCapable(gridDef.gis)) ? 'j' : '';
+          return gridDef.gis + j + (isDelta ? 'd' : '') + (isAllRhumb ? 'r' : '');
+        }
         // localgrid is decode-only: a bare ?localgrid= is ambiguous because
         // its projection is chosen by location. Emit the concrete scheme
         // (mga/nztm/etc.) resolved from the current coordinate instead.
@@ -9254,7 +9330,8 @@ function encodeRaw(sol) {
       // projection. Only vocab grids need the shuffled grid; bailing on a null
       // shuffle here was dropping every HEALPix delta (anchor encoded, rest
       // empty). For HEALPix, skip the grid setup and encode through encodeRaw.
-      const isHealpix = !!gridDef.healpix;
+      // rHEALPix (a GIS card that carries shapes) likewise encodes by projection.
+      const isHealpix = !!gridDef.healpix || _gisShapes(gridDef);
       let grid = null, flat = null;
       if (!isHealpix) {
         const shuffled = getShuffledGrid(gridKey);
@@ -10600,6 +10677,17 @@ function encodeRaw(sol) {
     // wins when present; otherwise the length gives the order exactly for even
     // orders (and one level too deep, still inside the cell, for odd ones).
     // null when this is not a HEALPix grid.
+    // The level a path's first code was written at, for HEALPix (above) and
+    // for rHEALPix, whose code names its resolution (a face letter, then one
+    // digit a level). null for every other grid.
+    function pathCodeLevel(gridKey, firstPart) {
+      const k = healpixPathOrder(gridKey, firstPart);
+      if (k) return k;
+      const gd = CARD_GRIDS[gridKey];
+      if (!_gisShapes(gd)) return null;
+      const s = GISGrids.SCHEMES[gd.gis];
+      try { return (s && s.levelOf) ? (s.levelOf(String(firstPart || '').trim()) || null) : null; } catch (e) { return null; }
+    }
     function healpixPathOrder(gridKey, firstPart) {
       const gd = CARD_GRIDS[gridKey];
       if (!gd || !gd.healpix || typeof HealpixGrids === 'undefined' || !HealpixGrids.inferOrder) return null;
@@ -10626,6 +10714,12 @@ function encodeRaw(sol) {
       const groups = [];
       groups._roles = [];   // WP2.1: 'outer' or 'hole', one per group
       let detectedGrid = null;
+      // B33 (Dec 2026): the level the first coded group was written at
+      // (HEALPix order, rHEALPix resolution). A one-part path already takes
+      // it from its first code; a multi-part link kept the receiver's card
+      // level instead, so re-sharing padded every vertex with digits it never
+      // had (false precision).
+      let firstLevel = null;
       
       for (let si = 0; si < segments.length; si++) {
         let seg = segments[si].trim();
@@ -10662,6 +10756,7 @@ function encodeRaw(sol) {
           const grid = ((window._pathGridHint && CARD_GRIDS[window._pathGridHint]) ? window._pathGridHint : null) || detectedGrid || detectGridFromCode(seg);
           if (grid) {
             if (!detectedGrid) detectedGrid = grid;
+            if (firstLevel == null) firstLevel = pathCodeLevel(grid, seg);
             const coord = decodeCardCode(grid, seg, obfuscated);
             if (coord) {
               groups.push([coord]);
@@ -10682,6 +10777,7 @@ function encodeRaw(sol) {
         const _hint = (window._pathGridHint && CARD_GRIDS[window._pathGridHint]) ? window._pathGridHint : null;
         const gridKey = _hint || detectedGrid || detectGridFromCode(firstPart);
         if (gridKey && !detectedGrid) detectedGrid = gridKey;
+        if (gridKey && firstLevel == null) firstLevel = pathCodeLevel(gridKey, firstPart);
         
         if (gridKey) {
           // Decode as delta-encoded path
@@ -10723,6 +10819,7 @@ function encodeRaw(sol) {
         if (!cardState.visible.includes(detectedGrid)) {
           cardState.visible.push(detectedGrid);
         }
+        if (firstLevel && cardState.iterations) cardState.iterations[detectedGrid] = firstLevel;
         saveCardState();
       }
       
@@ -10770,7 +10867,7 @@ function encodeRaw(sol) {
       if (!gridDef) return null;
       
       // Infer iterations (HEALPix: the sender's order, from the code)
-      const hpOrder = healpixPathOrder(gridKey, firstPart);
+      const hpOrder = pathCodeLevel(gridKey, firstPart);
       const iterations = (() => {
         if (gridDef.fixedIterations) return gridDef.fixedIterations;
         if (hpOrder) return hpOrder;
@@ -11030,7 +11127,7 @@ function encodeRaw(sol) {
           
           if (gridKey) {
             // Infer iterations from code length to preserve URL precision
-            const hpOrder = healpixPathOrder(gridKey, firstPart);
+            const hpOrder = pathCodeLevel(gridKey, firstPart);
             const urlInferredIters = (() => {
               const gDef = CARD_GRIDS[gridKey];
               if (gDef?.fixedIterations) return gDef.fixedIterations;
@@ -11435,11 +11532,21 @@ function encodeRaw(sol) {
         const m = payload.match(/^(~*)([0-9A-Z]+)$/);
         if (m && m[2].length === 3 + m[1].length) decoded = { type: 'circle', radius: parseInt(m[2], 36) };
       }
-      // Try to strip checksum
+      // Try to strip checksum. B32 (Dec 2026): a payload with no checksum can
+      // end, by chance (about 1 in 36), in the checksum of the rest, e.g. the
+      // rectangle "7J!6ZP!6VJ"; stripping it left a field one digit short and
+      // the link opened as a bare point. So the stripped form is tried first,
+      // as before, and the payload as written if that does not decode.
+      const _payloadAsWritten = payload;
       if (!decoded && payload.length > 3) {
         const guess = payload.slice(0, -1);
         if (checksumChar(guess) === payload.slice(-1)) payload = guess;
       }
+      const _payloadTries = payload === _payloadAsWritten ? [payload] : [payload, _payloadAsWritten];
+      const _decidedBefore = decoded;
+      let _payloadErr = null;
+      for (const _pl of _payloadTries) {
+      payload = _pl; decoded = _decidedBefore; _payloadErr = null;
       try {
         if (decoded) {
           // decided above
@@ -11514,8 +11621,14 @@ function encodeRaw(sol) {
             }
           }
         }
+        if (!decoded) throw new Error('Unreadable shape');
       } catch (e) {
-        alert('Parse error: ' + e.message);
+        _payloadErr = e;
+      }
+      if (!_payloadErr) break;
+      }
+      if (_payloadErr) {
+        alert('Parse error: ' + _payloadErr.message);
         return;
       }
 
@@ -12485,7 +12598,7 @@ function encodeRaw(sol) {
       if (!el) return;
       _lastBoundOffer = null;
       el.innerHTML = '';
-      if (gridDef && gridDef.gis) return;
+      if (_gisPointOnly(gridDef)) return;
       if (typeof geodesic === 'undefined' || !geodesic.Geodesic) return;
       const sky = _skyNow();
       let src;
@@ -12580,7 +12693,7 @@ function encodeRaw(sol) {
       if (!el) return;
       if (!groups) { el.innerHTML = '<div style="color:#888; font-size:12.5px; margin-top:6px;">Draw, import or open a shape first: a path, an area or some points.</div>'; return; }
       const gk = cardState.active, gd = CARD_GRIDS[gk];
-      if (gd && gd.gis) _keepShapeOffGisCard(true);
+      if (_gisPointOnly(gd)) _keepShapeOffGisCard(true);
       _renderBoundOffer(CARD_GRIDS[cardState.active], { elId: 'encloseOffer', groups });
       const head = el.querySelector(':scope > div > div');
       if (head && /Contains it all/.test(head.textContent)) head.textContent = 'Enclose it';
@@ -12727,7 +12840,7 @@ function encodeRaw(sol) {
         const isClosed = original.length >= 4 &&
           Math.abs(original[0][0] - original[original.length - 1][0]) < 1e-5 &&
           Math.abs(original[0][1] - original[original.length - 1][1]) < 1e-5;
-        if (isClosed && !(gridDef && gridDef.gis)) {
+        if (isClosed && !_gisPointOnly(gridDef)) {
           const pathLen = _pathEncodedLength(original);
           const offer = _computeRectangleOffer(original, result.current.max, pathLen);
           if (offer && offer.plausible) {
@@ -12784,7 +12897,7 @@ function encodeRaw(sol) {
         const isClosedC = original.length >= 8 &&
           Math.abs(original[0][0] - original[original.length - 1][0]) < 1e-5 &&
           Math.abs(original[0][1] - original[original.length - 1][1]) < 1e-5;
-        if (isClosedC && !(gridDef && gridDef.gis)) {
+        if (isClosedC && !_gisPointOnly(gridDef)) {
           const offer = _computeCircleOffer(original);
           if (offer && offer.plausible) {
             _lastCircleOffer = offer;

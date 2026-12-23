@@ -156,8 +156,19 @@ def decode_shape(payload, graticule=False):
         m = re.match(r'^(~*)([0-9A-Z]+)$', payload)
         if m and len(m.group(2)) == 3 + len(m.group(1)):
             return {'type': 'circle', 'radius': int(m.group(2), 36)}
+    # A trailing checksum character is removed (section 4.3). B32 (v1.6): a
+    # payload with no checksum can end, by chance, in the checksum of the rest
+    # (the rectangle "7J!6ZP!6VJ"); if the shortened payload cannot be read,
+    # the payload as written is read instead.
     if len(payload) > 3 and _checksum_char(payload[:-1]) == payload[-1]:
-        payload = payload[:-1]
+        try:
+            return _shape_body(payload[:-1], graticule)
+        except (ValueError, IndexError):
+            pass
+    return _shape_body(payload, graticule)
+
+
+def _shape_body(payload, graticule):
     f = payload.split('_')
     if graticule:
         def ang(x):

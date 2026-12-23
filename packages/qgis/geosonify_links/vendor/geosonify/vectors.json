@@ -1918,6 +1918,33 @@
     "labels": {},
     "styles": []
    }
+  },
+  {
+   "link": "b64=U1cg_m3M~7J!6ZP!6VJ",
+   "want": {
+    "shape": {
+     "type": "rect",
+     "thetaDeg": 271,
+     "L": 1285000,
+     "S": 1135000
+    }
+   },
+   "decoded": {
+    "centre": [
+     26.8528014421463,
+     31.023942232131958
+    ],
+    "shape": {
+     "type": "rect",
+     "thetaDeg": 271,
+     "L": 1285000,
+     "S": 1135000
+    }
+   },
+   "annotations": {
+    "labels": {},
+    "styles": []
+   }
   }
  ]
 }
