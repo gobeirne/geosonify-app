@@ -829,10 +829,11 @@ sty=s&lt;i&gt;[-j]:&lt;colour&gt;[,w&lt;n&gt;][,dash]   sides i to j</pre>
 
           {
             id: 'contains-it-all',
-            q: 'Can I put one box or circle round a whole shape?',
+            q: 'Can I put one box, circle or ellipse round a whole shape?',
             a: `<p>Yes. Whatever you import (a lake, a country with its islands, a day's walk), the import panel offers, under <strong>Contains it all</strong>, the smallest <strong>rectangle</strong>, <strong>square</strong>, <strong>circle</strong>, <strong>ellipse</strong> and <strong>graticule</strong> (a box of latitude and longitude, the usual GIS bounding box) that hold every point of it. Each one gives its size, how much of it the shape fills, and how long its link is; a click imports it instead of the shape. A rectangle or circle link is a few dozen characters, however detailed the outline.</p>
 <p>Every point is inside the shape the link draws, not just inside the shape before the link rounds things: the centre's code is decoded again, sizes are whole metres and a rectangle's bearing is a whole degree, and the box is checked and grown until nothing pokes out. Long edges are filled in first, so an edge cannot leave the box between its ends. The circle is exact on the ellipsoid: its radius is the distance to the farthest point.</p>
 <p>For a shape in several parts, <strong>Leave out parts smaller than</strong> drops the small ones from the box (New Zealand without the Chatham Islands, say). To put several places in one box, import the first, tick <strong>Add the next import to this one</strong>, and import the next: Ireland and Northern Ireland, for example, become two parts of one import, and the offers bound them together.</p>
+<p>The same works for any shape you draw, import or open from a link, on the map or on the sky: <strong>⬚ Enclose it</strong> on the Output tab offers them for the shape showing. On the sky the ellipse is in arcseconds, arcminutes or degrees with a position angle, as astronomers give them; for the Southern Cross, for example, it is a 10.7° × 3.4° ellipse.</p>
 <p>Separately, when an outline is <em>nearly</em> a rectangle or a circle (a city block, a round lake), the panel says so and offers it as the shape itself, with how far the outline sits from it.</p>`
           },
 

@@ -1020,6 +1020,11 @@ window.GeosonifyGeoHack = (function () {
             </span>
             <span id="ellipseHint" style="flex-basis:100%; text-align:right; font-size:12px; color:#888;">semi-axes and bearing, e.g. 1.2 km 400 35</span>
           </div>
+          <!-- ⬚ Enclose it: the smallest rectangle, square, circle, ellipse and graticule round the shape showing (23 Dec 2026). -->
+          <div style="margin-top:6px;">
+            <button type="button" class="btn btn-secondary" id="encloseBtn" style="font-size:13px; padding:6px 12px;" title="The smallest rectangle, square, circle, ellipse and graticule that hold the whole shape, on the map or the sky">⬚ Enclose it</button>
+            <div id="encloseOffer"></div>
+          </div>
           <div class="result-box" id="compactOutput" style="margin-top:12px;"></div>
           <p id="shareImageryNote" style="display:none; margin:6px 2px 0; font-size:12.5px; line-height:1.45; color:var(--ios-secondary-label, #8a8a8e);"></p>
 
@@ -1521,7 +1526,7 @@ window.GeosonifyGeoHack = (function () {
 <script src="js/lib/geosonify-worldfile.js?v=20261219"></script>
 <script src="js/lib/geosonify-picture.js?v=20261223"></script>
 <script src="js/lib/geosonify-corridor.js?v=20261223b"></script>
-<script src="js/lib/geosonify-ellipse.js?v=20261223"></script>
+<script src="js/lib/geosonify-ellipse.js?v=20261223b"></script>
 <!-- pic= on a sky link: a picture lined up on the sky (TAN corners, WCS headers, star matching; WP3.9 step 3). -->
 <script src="js/lib/geosonify-sky-picfit.js?v=20261220"></script>
 <!-- ?wander=: the Sun, Moon and planets as paths. Astronomy Engine loads only when one is asked for. -->
@@ -1542,7 +1547,7 @@ window.GeosonifyGeoHack = (function () {
 <script src="js/lib/geosonify-bip39-entry.js?v=20261115a"></script>
 <script src="js/lib/geosonify-hpwords-entry.js?v=20261212"></script>
 <!-- The FAQ and Examples text (70 KB) loads when its tab first opens (WP1.3). -->
-<script>window.GEOSONIFY_FAQ_SRC = 'js/lib/faq-data.js?v=20261223c';</script>
+<script>window.GEOSONIFY_FAQ_SRC = 'js/lib/faq-data.js?v=20261223d';</script>
 <script src="js/ui/faq-ui.js?v=20261220"></script>
 <script src="js/ui/tour.js?v=20261220"></script>
   <script>
@@ -8819,6 +8824,8 @@ function encodeRaw(sol) {
           if (GeosonifyEllipse.parse(v, _skyNow())) setEllipse(v);
           else { syncShapeExtraInputs(); showToast(_skyNow() ? 'Two semi-axes and a position angle, like 3.4 arcmin 2.3 arcmin 35' : 'Two semi-axes and a bearing, like 1.2 km 400 35', 'error'); }
         };
+        const eb = document.getElementById('encloseBtn');
+        if (eb) eb.addEventListener('click', () => { try { encloseShapeNow(); } catch (x) { console.warn('[geosonify] enclose:', x); } });
         [[ci, takeC], [ei, takeE]].forEach(([inp, take]) => {
           if (!inp) return;
           inp.addEventListener('change', take);
@@ -12096,8 +12103,9 @@ function encodeRaw(sol) {
     // closed parts smaller than this share of the largest closed part are not
     // bounded. 0 keeps everything. Holes are inside their outer ring anyway.
     let _boundMinShare = 0;
-    function _boundSourcePoints() {
-      let groups = (_pendingImportGroups && _pendingImportGroups.length > 1)
+    function _boundSourcePoints(groupsIn) {
+      let groups = groupsIn ? groupsIn
+        : (_pendingImportGroups && _pendingImportGroups.length > 1)
         ? _pendingImportGroups.filter(g => !g._hole).map(g => g.map(c => [c.lat, c.lon]))
         : [gpxOriginalCoords.map(c => [c.lat, c.lon])];
       const all0 = groups.length;
@@ -12129,6 +12137,10 @@ function encodeRaw(sol) {
             const t = k / (n + 1);
             all.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
             const q = line.Position(r.s12 * t); all.push([q.lat2, q.lon2]);
+            // and along the rhumb line (straight in Mercator), for rhumb sides
+            const psi = la => Math.log(Math.tan(Math.PI / 4 + la * Math.PI / 360));
+            const pa = psi(a[0]), pb = psi(b[0]), pm = pa + (pb - pa) * t;
+            all.push([(2 * Math.atan(Math.exp(pm)) - Math.PI / 2) * 180 / Math.PI, a[1] + (b[1] - a[1]) * t]);
           }
         }
       }
@@ -12157,6 +12169,25 @@ function encodeRaw(sol) {
       if (!d) return [o[0], o[1]];
       const r = G.Direct(o[0], o[1], Math.atan2(x, y) * 180 / Math.PI, d, geodesic.Geodesic.LONG_UNROLL | geodesic.Geodesic.STANDARD);
       return [r.lat2, r.lon2];
+    }
+
+    // The same plane on the celestial sphere, in degrees (for sky ellipses).
+    function _saeq(o, pts) {
+      const r = Math.PI / 180, f0 = o[0] * r;
+      return pts.map(p => {
+        const f1 = p[0] * r, dl = (p[1] - o[1]) * r;
+        const c = Math.sin(f0) * Math.sin(f1) + Math.cos(f0) * Math.cos(f1) * Math.cos(dl);
+        const d = Math.acos(Math.max(-1, Math.min(1, c)));
+        const az = Math.atan2(Math.sin(dl) * Math.cos(f1), Math.cos(f0) * Math.sin(f1) - Math.sin(f0) * Math.cos(f1) * Math.cos(dl));
+        const dd = d / r;
+        return { x: dd * Math.sin(az), y: dd * Math.cos(az), d: dd };
+      });
+    }
+    function _saeqBack(o, x, y) {
+      const r = Math.PI / 180, d = Math.hypot(x, y) * r, az = Math.atan2(x, y), f0 = o[0] * r;
+      const f1 = Math.asin(Math.sin(f0) * Math.cos(d) + Math.cos(f0) * Math.sin(d) * Math.cos(az));
+      const dl = Math.atan2(Math.sin(az) * Math.sin(d) * Math.cos(f0), Math.cos(d) - Math.sin(f0) * Math.sin(f1));
+      return [f1 / r, o[1] + dl / r];
     }
 
     // Smallest circle holding planar points (Welzl, iterative, shuffled).
@@ -12307,8 +12338,9 @@ function encodeRaw(sol) {
     // held to what ell= writes: the centre as its code decodes, semi-axes in
     // whole metres, the bearing to a tenth of a degree, and every point
     // checked on the ellipsoid and the axes grown until all are inside.
-    function _boundEllipse(pts) {
+    function _boundEllipse(pts, sky) {
       if (typeof GeosonifyEllipse === 'undefined') return null;
+      if (sky) return _boundEllipseSky(pts);
       let o = calculateCentroid(pts), f = null;
       for (let it = 0; it < 3; it++) {
         const P = _aeq(o, pts);
@@ -12336,6 +12368,40 @@ function encodeRaw(sol) {
                sol: { type: 'point', centroid: centre }, extra: GeosonifyEllipse.param(e, false) };
     }
 
+    // On the sky an ellipse is angles on the celestial sphere (ell= with
+    // arcseconds): the same method in degrees, semi-axes rounded up to a
+    // hundredth of an arcsecond, every point checked on the sphere.
+    function _boundEllipseSky(pts) {
+      let o = calculateCentroid(pts), f = null;
+      for (let it = 0; it < 3; it++) {
+        const P = _saeq(o, pts);
+        if (Math.max(...P.map(q => q.d)) > 45) return null;
+        const hull = convexHull2D(P.map(q => ({ x: q.x, y: q.y })));
+        if (!hull || hull.length < 3) return null;
+        f = GeosonifyEllipse.smallestAround(hull);
+        if (!f) return null;
+        o = _saeqBack(o, f.cx, f.cy);
+      }
+      const centre = _anchorAsLinked(o);
+      const pa = Math.round(f.paDeg * 10) / 10 % 180;
+      // Rounded up to a step that suits the size: 0.001° above a degree,
+      // 0.01′ above an arcminute, else 0.01″, so the link reads naturally.
+      const q = f.a >= 1 ? 1000 : f.a * 60 >= 1 ? 6000 : 360000;
+      const up = v => Math.ceil(v * q - 1e-9) / q;
+      let e = { a: f.a, b: f.b, pa }, k = 0;
+      for (const p of pts) k = Math.max(k, GeosonifyEllipse.normSky(centre, e, p));
+      e = { a: up(f.a * k), b: up(f.b * k), pa };
+      for (let it = 0; it < 50; it++) {
+        let worst = 0;
+        for (const p of pts) worst = Math.max(worst, GeosonifyEllipse.normSky(centre, e, p));
+        if (worst <= 1) break;
+        e = { a: up(e.a + 1 / q), b: up(e.b + 1 / q), pa };
+      }
+      if (e.b > e.a) { const t = e.a; e.a = e.b; e.b = t; e.pa = (e.pa + 90) % 180; }
+      return { centroid: centre, e, sky: true, area: Math.PI * e.a * e.b,
+               sol: { type: 'point', centroid: centre }, extra: GeosonifyEllipse.param(e, true) };
+    }
+
     function _fmtLen(m) { return m >= 10000 ? (m / 1000).toFixed(0) + ' km' : m >= 1000 ? (m / 1000).toFixed(1) + ' km' : Math.round(m) + ' m'; }
 
     function _applyBoundOffer(kind) {
@@ -12346,13 +12412,13 @@ function encodeRaw(sol) {
         currentCardCoord = { lat: c[0], lon: c[1] };
         if (shapeLayer) { try { map.removeLayer(shapeLayer); } catch (x) {} shapeLayer = null; }
         lastSolution = { type: 'point', centroid: [c[0], c[1]], points: [[c[0], c[1]]] };
-        setEllipse(GeosonifyEllipse.format(o.e, false), true);
+        setEllipse(GeosonifyEllipse.format(o.e, !!o.sky), true);
         try {
           updateCoordDisplay(); renderCards();
           if (typeof MapManager !== 'undefined') MapManager.updatePin(c[0], c[1], { isTracking: false });
           const r = document.getElementById('results'), f = document.getElementById('finalCoords');
-          if (r) r.textContent = `Imported as the smallest ellipse holding it all\nCentre: ${c[0].toFixed(6)}, ${c[1].toFixed(6)}\n` +
-            `Semi-axes: ${o.e.a} m × ${o.e.b} m\nBearing of the major axis: ${o.e.pa}°`;
+          if (r) r.textContent = `${_boundVerb} as the smallest ellipse holding it all\nCentre: ${c[0].toFixed(6)}, ${c[1].toFixed(6)}\n` +
+            (o.sky ? `Semi-axes: ${_fmtAng(o.e.a)} × ${_fmtAng(o.e.b)}\nPosition angle: ${o.e.pa}°` : `Semi-axes: ${o.e.a} m × ${o.e.b} m\nBearing of the major axis: ${o.e.pa}°`);
           if (f) f.textContent = `${c[0].toFixed(6)}, ${c[1].toFixed(6)}`;
         } catch (x) {}
       } else if (kind === 'graticule') {
@@ -12363,7 +12429,7 @@ function encodeRaw(sol) {
           drawGraticuleOnMap(buildGraticule(o.centroid, o.lonSpanDeg, o.nsMeters, 32), o.centroid, false, true);
           const corners = buildGraticuleCorners(o.centroid, o.lonSpanDeg, o.nsMeters);
           const r = document.getElementById('results'), f = document.getElementById('finalCoords');
-          if (r) r.textContent = `Imported as the smallest graticule holding it all\nCentroid: ${o.centroid[0].toFixed(6)}, ${o.centroid[1].toFixed(6)}\n` +
+          if (r) r.textContent = `${_boundVerb} as the smallest graticule holding it all\nCentroid: ${o.centroid[0].toFixed(6)}, ${o.centroid[1].toFixed(6)}\n` +
             `Longitude Span: ${o.lonSpanDeg.toFixed(2)}°\nN-S Distance: ${(o.nsMeters / 1000).toFixed(2)} km`;
           if (f) f.textContent = corners.map(c => `${c[0].toFixed(6)}, ${c[1].toFixed(6)}`).join('\n');
         } catch (e) { console.warn('[geosonify] graticule draw failed:', e); }
@@ -12372,7 +12438,7 @@ function encodeRaw(sol) {
         try {
           drawCircleOnMap(buildCircle(o.centroid, o.radius), o.centroid, o.radius, true);
           const r = document.getElementById('results'), f = document.getElementById('finalCoords');
-          if (r) r.textContent = `Imported as the smallest circle holding it all\nCentroid: ${o.centroid[0].toFixed(6)}, ${o.centroid[1].toFixed(6)}\nRadius: ${o.radius} m`;
+          if (r) r.textContent = `${_boundVerb} as the smallest circle holding it all\nCentroid: ${o.centroid[0].toFixed(6)}, ${o.centroid[1].toFixed(6)}\nRadius: ${o.radius} m`;
           if (f) f.textContent = `Center: ${o.centroid[0].toFixed(6)}, ${o.centroid[1].toFixed(6)}`;
         } catch (e) { console.warn('[geosonify] circle draw failed:', e); }
       } else {
@@ -12382,32 +12448,48 @@ function encodeRaw(sol) {
         try {
           const corners = buildRectangle(o.L, o.S, deg2rad(o.thetaDeg), o.centroid);
           const r = document.getElementById('results'), f = document.getElementById('finalCoords');
-          if (r) r.textContent = `Imported as the smallest ${kind === 'square' ? 'square' : 'rectangle'} holding it all\nCentroid: ${o.centroid[0].toFixed(6)}, ${o.centroid[1].toFixed(6)}\n` +
+          if (r) r.textContent = `${_boundVerb} as the smallest ${kind === 'square' ? 'square' : 'rectangle'} holding it all\nCentroid: ${o.centroid[0].toFixed(6)}, ${o.centroid[1].toFixed(6)}\n` +
             `Long side: ${o.L} m\nShort side: ${o.S} m\nBearing: ${o.thetaDeg}°`;
           if (f) f.textContent = corners.map(c => `${c[0].toFixed(6)}, ${c[1].toFixed(6)}`).join('\n');
           if (typeof drawRectangleOnMap === 'function') drawRectangleOnMap(corners, o.centroid, false, { L: o.L, S: o.S, thetaDeg: o.thetaDeg, centroid: o.centroid });
         } catch (e) { console.warn('[geosonify] rectangle draw failed:', e); }
       }
       if (typeof updateCompactOutputs === 'function') updateCompactOutputs();
+      // With the sky open, show the new shape there in place of the old one.
+      try {
+        if (typeof GeosonifySkyView !== 'undefined' && GeosonifySkyView.isOpen && GeosonifySkyView.isOpen()) {
+          if (lastSolution.type === 'point') { if (GeosonifySkyView.clearShapes) GeosonifySkyView.clearShapes(); }
+          else if (typeof GeosonifySkyCarry !== 'undefined') GeosonifySkyCarry.carryToSky(lastSolution);
+          scheduleCorridor();
+        }
+      } catch (x) {}
       const name = { rect: 'rectangle', square: 'square', circle: 'circle', graticule: 'graticule', ellipse: 'ellipse' }[kind];
-      const el = document.getElementById('importAccuracyBoundOffer');
-      if (el) el.innerHTML = '<span style="color:#1a7c4c;">✓ Imported as the smallest ' + name + ' holding it all.</span>';
-      showToast('Imported as the smallest ' + (kind === 'ellipse' ? 'ellipse, ' + _fmtLen(o.e.a) + ' × ' + _fmtLen(o.e.b) + ' semi-axes'
-        : kind === 'circle' ? 'circle, radius ' + _fmtLen(o.radius)
-        : kind === 'graticule' ? 'graticule, ' + o.lonSpanDeg.toFixed(2) + '° × ' + _fmtLen(o.nsMeters)
-        : name + ', ' + _fmtLen(o.L) + ' × ' + _fmtLen(o.S)));
+      const el = document.getElementById(_boundTargetId);
+      if (el) el.innerHTML = '<span style="color:#1a7c4c;">✓ ' + _boundVerb + ' as the smallest ' + name + ' holding it all.</span>';
+      showToast(_boundVerb + ' as the smallest ' + (kind === 'ellipse' ? 'ellipse, ' + (o.sky ? _fmtAng(o.e.a) + ' × ' + _fmtAng(o.e.b) : _fmtLen(o.e.a) + ' × ' + _fmtLen(o.e.b)) + ' semi-axes'
+        : kind === 'circle' ? 'circle, radius ' + _fmtSize(o.radius, _skyNow())
+        : kind === 'graticule' ? 'graticule, ' + o.lonSpanDeg.toFixed(2) + '° × ' + _fmtSize(o.nsMeters, _skyNow())
+        : name + ', ' + _fmtSize(o.L, _skyNow()) + ' × ' + _fmtSize(o.S, _skyNow())));
       if (typeof switchToTab === 'function') switchToTab('output');
     }
 
-    function _renderBoundOffer(gridDef) {
-      const el = document.getElementById('importAccuracyBoundOffer');
+    // opts.el: where to show it (the import panel's box by default);
+    // opts.groups: the points to hold (the import by default). The Output
+    // tab's "⬚ Enclose it" passes the shape on the map or the sky.
+    let _boundTargetId = 'importAccuracyBoundOffer', _boundVerb = 'Imported';
+    function _renderBoundOffer(gridDef, opts) {
+      opts = opts || {};
+      _boundTargetId = opts.elId || 'importAccuracyBoundOffer';
+      _boundVerb = opts.elId ? 'Enclosed' : 'Imported';
+      const el = document.getElementById(_boundTargetId);
       if (!el) return;
       _lastBoundOffer = null;
       el.innerHTML = '';
       if (gridDef && gridDef.gis) return;
       if (typeof geodesic === 'undefined' || !geodesic.Geodesic) return;
+      const sky = _skyNow();
       let src;
-      try { src = _boundSourcePoints(); } catch (e) { return; }
+      try { src = _boundSourcePoints(opts.groups || null); } catch (e) { return; }
       if (src.pts.length < 2) return;
       let rect = null, circ = null, sq = null, grat = null;
       try { rect = _boundRect(src.pts); } catch (e) { rect = null; }
@@ -12415,7 +12497,7 @@ function encodeRaw(sol) {
       try { circ = _boundCircle(src.pts); } catch (e) { circ = null; }
       try { grat = _boundGraticule(src.pts); } catch (e) { grat = null; }
       let ell = null;
-      try { ell = _boundEllipse(src.pts); } catch (e) { ell = null; }
+      try { ell = _boundEllipse(src.pts, sky); } catch (e) { ell = null; }
       if (!rect && !circ && !grat) {
         el.innerHTML = `<div style="border-top:0.5px solid #3a3a3c; margin-top:8px; padding-top:8px; color:#888;">Too large for a rectangle or circle that holds it all (more than about a hemisphere).</div>`;
         return;
@@ -12432,7 +12514,7 @@ function encodeRaw(sol) {
         return `<div style="display:flex; flex-wrap:wrap; align-items:center; gap:6px 10px; margin-top:6px;">` +
           `<div style="flex:1 1 180px; font-size:12px; line-height:1.5;"><strong>${label}</strong>: ${detail}${fill(area)}` +
           (url ? `<br><span style="color:#888;">Link: ${url.length} chars</span>` : '') + `</div>` +
-          `<button id="boundImport_${kind}" class="btn btn-secondary" style="font-size:12px; padding:5px 12px; font-weight:600;">Import as this ${({ rect: 'rectangle', square: 'square', circle: 'circle', graticule: 'graticule', ellipse: 'ellipse' })[kind]}</button></div>`;
+          `<button id="boundImport_${kind}" class="btn btn-secondary" style="font-size:12px; padding:5px 12px; font-weight:600;">${opts.elId ? 'Use' : 'Import as'} this ${({ rect: 'rectangle', square: 'square', circle: 'circle', graticule: 'graticule', ellipse: 'ellipse' })[kind]}</button></div>`;
       };
       // Parts: leave out the small ones (shown only for a shape in parts).
       let partsRow = '';
@@ -12446,18 +12528,62 @@ function encodeRaw(sol) {
         `<div style="font-weight:600;">Contains it all</div>` +
         `<div style="color:#888; font-size:11.5px;">The smallest shapes that hold every point${src.groups.length > 1 ? ' of every part' : ''}${src.dropped ? ' kept' : ''}, after the link's own rounding.</div>` +
         partsRow +
-        (rect ? row('rect', 'Rectangle', `${_fmtLen(rect.L)} × ${_fmtLen(rect.S)}, bearing ${rect.thetaDeg}°`, rect.L * rect.S, rect.sol) : '') +
-        (sq ? row('square', 'Square', `${_fmtLen(sq.L)} a side, bearing ${sq.thetaDeg}°`, sq.L * sq.S, sq.sol) : '') +
-        (circ ? row('circle', 'Circle', `radius ${_fmtLen(circ.radius)}`, Math.PI * circ.radius * circ.radius, circ.sol) : '') +
-        (ell ? row('ellipse', 'Ellipse', `${_fmtLen(ell.e.a)} × ${_fmtLen(ell.e.b)} semi-axes, bearing ${ell.e.pa}°`, ell.area, ell.sol, ell.extra) : '') +
-        (grat ? row('graticule', 'Graticule', `${grat.lonSpanDeg.toFixed(2)}° of longitude × ${_fmtLen(grat.nsMeters)} north to south`, grat.area, grat.sol) : '') +
+        (rect ? row('rect', 'Rectangle', `${_fmtSize(rect.L, sky)} × ${_fmtSize(rect.S, sky)}, ${sky ? 'PA' : 'bearing'} ${rect.thetaDeg}°`, rect.L * rect.S, rect.sol) : '') +
+        (sq ? row('square', 'Square', `${_fmtSize(sq.L, sky)} a side, ${sky ? 'PA' : 'bearing'} ${sq.thetaDeg}°`, sq.L * sq.S, sq.sol) : '') +
+        (circ ? row('circle', 'Circle', `radius ${_fmtSize(circ.radius, sky)}`, Math.PI * circ.radius * circ.radius, circ.sol) : '') +
+        (ell ? row('ellipse', 'Ellipse', ell.sky
+            ? `${_fmtAng(ell.e.a)} × ${_fmtAng(ell.e.b)} semi-axes, PA ${ell.e.pa}°`
+            : `${_fmtLen(ell.e.a)} × ${_fmtLen(ell.e.b)} semi-axes, bearing ${ell.e.pa}°`,
+            ell.sky ? ell.area * Math.pow(Math.PI / 180 * 6371008.8, 2) : ell.area, ell.sol, ell.extra) : '') +
+        (grat ? row('graticule', 'Graticule', sky ? `${grat.lonSpanDeg.toFixed(2)}° of RA × ${_fmtSize(grat.nsMeters, true)} of Dec` : `${grat.lonSpanDeg.toFixed(2)}° of longitude × ${_fmtLen(grat.nsMeters)} north to south`, grat.area, grat.sol) : '') +
         `</div>`;
       ['rect', 'square', 'circle', 'ellipse', 'graticule'].forEach(k => {
         const btn = document.getElementById('boundImport_' + k);
         if (btn) btn.onclick = () => _applyBoundOffer(k);
       });
       const ms = document.getElementById('boundMinShare');
-      if (ms) ms.onchange = () => { _boundMinShare = +ms.value || 0; _renderBoundOffer(gridDef); };
+      if (ms) ms.onchange = () => { _boundMinShare = +ms.value || 0; _renderBoundOffer(gridDef, opts); };
+    }
+
+    // Sizes on the sky: the app's sky shapes are lat/lon shapes read as
+    // Dec/RA, so their metres are on the Earth's sphere; shown as the angle.
+    function _fmtAng(deg) { return deg >= 1 ? +deg.toFixed(3) + '°' : deg * 60 >= 1 ? +(deg * 60).toFixed(2) + '′' : +(deg * 3600).toFixed(2) + '″'; }
+    function _fmtSize(m, sky) { return sky ? _fmtAng(m / (Math.PI / 180 * 6371008.8)) : _fmtLen(m); }
+
+    // "⬚ Enclose it" (Output tab): the same offers for the shape showing,
+    // drawn, imported or opened from a link, on the map or the sky.
+    function _shapeGroupsNow() {
+      const sol = lastSolution;
+      if (!sol || sol.type === 'point') return null;
+      const out = [];
+      const fromLayer = (layer) => {
+        if (!layer) return;
+        if (layer.eachLayer && !(layer instanceof L.Polyline)) { layer.eachLayer(fromLayer); return; }
+        if (layer instanceof L.Circle) {
+          try { out.push(buildCircle([layer.getLatLng().lat, layer.getLatLng().lng], layer.getRadius()).map(p => [p[0], p[1]])); } catch (e) {}
+          return;
+        }
+        if (layer.getLatLngs) {
+          const flat = a => (a.length && a[0].lat !== undefined) ? [a] : a.reduce((r, x) => r.concat(flat(x)), []);
+          flat(layer.getLatLngs()).forEach(ring => { if (ring.length) out.push(ring.map(p => [p.lat, p.lng])); });
+        }
+      };
+      if (sol.groups && sol.groups.length) sol.groups.forEach(g => out.push(g.map(p => Array.isArray(p) ? p : [p.lat, p.lon])));
+      else if (sol.points && sol.points.length > 1) out.push(sol.points.map(p => [p[0], p[1]]));
+      // circles, rectangles and graticules (and densified sides): as drawn
+      if (!out.length || ['circle', 'rect', 'graticule'].includes(sol.type)) { out.length = 0; fromLayer(shapeLayer); }
+      return out.length ? out : null;
+    }
+    function encloseShapeNow() {
+      const groups = _shapeGroupsNow();
+      const el = document.getElementById('encloseOffer');
+      if (!el) return;
+      if (!groups) { el.innerHTML = '<div style="color:#888; font-size:12.5px; margin-top:6px;">Draw, import or open a shape first: a path, an area or some points.</div>'; return; }
+      const gk = cardState.active, gd = CARD_GRIDS[gk];
+      if (gd && gd.gis) _keepShapeOffGisCard(true);
+      _renderBoundOffer(CARD_GRIDS[cardState.active], { elId: 'encloseOffer', groups });
+      const head = el.querySelector(':scope > div > div');
+      if (head && /Contains it all/.test(head.textContent)) head.textContent = 'Enclose it';
     }
 
     function _applyRectangleImport() {

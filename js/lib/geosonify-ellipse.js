@@ -42,6 +42,7 @@
     ringEarth(centre, e, n)    [[lat, lon], …] closed, on the ellipsoid
     ringSky(centre, e, n)      [[dec, ra], …] closed, on the sphere
     containsEarth(centre, e, p) / norm(centre, e, p)   p inside? / its scaled distance (≤ 1 inside)
+    normSky(centre, e, p)      the same on the celestial sphere (degrees)
     smallestAround(pts)        the smallest ellipse holding planar points {x,y}: {cx, cy, a, b, paDeg}
 */
 (function (global) {
@@ -151,6 +152,13 @@
     return r.s12 / rhoAt(e, t);
   }
   function containsEarth(c, e, p) { return norm(c, e, p) <= 1; }
+  // The same on the celestial sphere: c and p as [dec, ra], axes in degrees.
+  function normSky(c, e, p) {
+    var f0 = c[0] * D2R, f1 = p[0] * D2R, dl = (p[1] - c[1]) * D2R;
+    var d = Math.acos(Math.max(-1, Math.min(1, Math.sin(f0) * Math.sin(f1) + Math.cos(f0) * Math.cos(f1) * Math.cos(dl)))) * R2D;
+    var az = Math.atan2(Math.sin(dl) * Math.cos(f1), Math.cos(f0) * Math.sin(f1) - Math.sin(f0) * Math.cos(f1) * Math.cos(dl)) * R2D;
+    return d / rhoAt(e, (az - e.pa) * D2R);
+  }
 
   /*
     The smallest ellipse holding planar points (Khachiyan's algorithm for the
@@ -197,7 +205,7 @@
   }
 
   var API = { parse: parse, canonical: canonical, format: format, param: param, describe: describe, ringEarth: ringEarth, ringSky: ringSky,
-              norm: norm, containsEarth: containsEarth, smallestAround: smallestAround, VERSION: 'v1.0' };
+              norm: norm, normSky: normSky, containsEarth: containsEarth, smallestAround: smallestAround, VERSION: 'v1.0' };
   global.GeosonifyEllipse = API;
   if (typeof module !== 'undefined' && module.exports) module.exports = API;
 })(typeof window !== 'undefined' ? window : globalThis);
