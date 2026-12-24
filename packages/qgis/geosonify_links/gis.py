@@ -31,6 +31,7 @@ from . import core as K
 SCHEMA_VERSION = 1
 DEFAULT_TOLERANCE_M = 0.5
 SAME_M = 0.01                      # a vertex counts as the link's own within this
+BENDS = (0.5, 0.25, 0.75)          # where along a side its bend is looked for
 JOIN_M = 0.001                     # sections join when their ends meet within this (exact, in effect)
 AREA_OUTLINE_PX = 2                # the app's outline width
 LINE_PX = 3                        # the app's line width
@@ -81,12 +82,22 @@ def true_point(a, b, mode, f=0.5):
 
 
 def departure_m(a, b, mode):
-    """How far the side's middle is from the straight lat/lon chord's middle."""
+    """How far a side runs from its straight lat/lon chord: the most at a
+    quarter, half and three quarters along. The middle alone is not enough: a
+    side bending both ways (across the equator, say) can cross its chord there."""
     if mode == 'L':
         return 0.0
-    m = true_point(a, b, mode)
-    c = (0.5 * (a[0] + b[0]), 0.5 * (a[1] + K._near(b[1], a[1])))
-    return K._approx_m(m, (c[0], K._near(c[1], m[1])))
+    lat = max(abs(a[0]), abs(b[0]))
+    if lat < 85:                                   # a short side cannot bend this far: no need to measure it
+        most = K._approx_m(a, (b[0], K._near(b[1], a[1]))) ** 2 * (0.1 + math.tan(math.radians(lat))) / 4e7
+        if most < 0.01:
+            return most
+    bl, worst = K._near(b[1], a[1]), 0.0
+    for f in BENDS:
+        m = true_point(a, b, mode, f)
+        c = (a[0] + f * (b[0] - a[0]), a[1] + f * (bl - a[1]))
+        worst = max(worst, K._approx_m(m, (c[0], K._near(c[1], m[1]))))
+    return worst * 1.03                            # an S-bend peaks a little to either side of the quarters
 
 
 def _densify_side(a, b, mode, tol, depth=0):
@@ -202,8 +213,7 @@ def build_layers(info, title='Geosonify', geometry='gis', tol=DEFAULT_TOLERANCE_
              dict(common(0, 0, 0, ''), label=info['labels'].get(0), marker=('#' + st['colour']) if st else None,
                   marker_sz=st.get('width') if st else None))
     elif 'shape' in d:
-        fc = K.gs.to_geojson(q)
-        ring = K._unwrap([(c[1], c[0]) for c in fc['features'][0]['geometry']['coordinates'][0]])
+        ring = K.shape_ring(q)
         core = next((p for p in q.split('&') if re.match(r'^(b64[odrc]*|hphex[odrcj]*|hp64[odrcj]*)=', p)), q.split('&')[0])
         _add(L['areas'], QgsGeometry.fromPolygonXY([K._xy(ring)]),
              dict(common(0, 0, 0, 'L' * (len(ring) - 1), core), **_style_of(None)))
@@ -262,7 +272,7 @@ def build_layers(info, title='Geosonify', geometry='gis', tol=DEFAULT_TOLERANCE_
     for f in L['points'].getFeatures():
         point_idx.add(f['gs_first'])
     want = sorted(i for i in (set(info['labels']) | set(pstyle)) if i < len(vertices) and i not in point_idx)
-    if want and 'shape' not in d:
+    if want:                                     # a circle's, rectangle's or graticule's vertex 0 is its centre
         m = _layer('Point', '%s marks' % title, MARK_FIELDS, 'marks')
         for i in want:
             st = pstyle.get(i)
@@ -647,7 +657,12 @@ def _source_groups(rings_src, kind, crs, sides, tol, notes):
         return (q.y(), q.x())
 
     def line(src):
-        if mode == 'L' or geographic or reinterpret:
+        if mode == 'L':
+            out = [to_ll(src[0])]
+            for i in range(len(src) - 1):
+                out += _split_wide(src[i], src[i + 1], to_ll)
+            return K._unwrap(out), [mode] * (len(out) - 1)
+        if geographic or reinterpret:
             out = [to_ll(p) for p in src]
             return K._unwrap(out), [mode] * (len(out) - 1)
         out = [to_ll(src[0])]
@@ -680,15 +695,32 @@ def _source_groups(rings_src, kind, crs, sides, tol, notes):
     return groups
 
 
+def _split_wide(p, q, to_ll, depth=0):
+    """[points after p up to q] in lat/lon, with midpoints added to a side that
+    runs the long way round the world: a link's side goes the short way, so one
+    of 180 degrees or more needs points between to say which way it went."""
+    a, b = to_ll(p), to_ll(q)
+    if depth < 6:
+        mid = ((p[0] + q[0]) / 2, (p[1] + q[1]) / 2)
+        m, bl = to_ll(mid), K._near(b[1], a[1])
+        if abs(bl - a[1]) > 150 or (abs(q[1] - p[1]) > 1e-9 and abs(a[0]) < 89.9 and abs(b[0]) < 89.9
+                                    and abs(K._near(m[1], (a[1] + bl) / 2) - (a[1] + bl) / 2) > 90):
+            return _split_wide(p, mid, to_ll, depth + 1) + _split_wide(mid, q, to_ll, depth + 1)
+    return [b]
+
+
 def _split_projected(p, q, to_ll, tol, depth=0):
     """[points after p up to q] in lat/lon, with midpoints of the straight
-    projected segment added while its geodesic departs from it by more than tol."""
+    projected segment added while its geodesic departs from it by more than tol
+    (at a quarter, half and three quarters along)."""
     a, b = to_ll(p), to_ll(q)
     if depth < 14:
         mid_src = ((p[0] + q[0]) / 2, (p[1] + q[1]) / 2)
-        m_true = to_ll(mid_src)
-        m_geo = true_point(a, b, 'G')
-        if K._approx_m(m_true, (m_geo[0], K._near(m_geo[1], m_true[1]))) > tol:
+
+        def off(f):
+            m, g = to_ll((p[0] + f * (q[0] - p[0]), p[1] + f * (q[1] - p[1]))), true_point(a, b, 'G', f)
+            return K._approx_m(m, (g[0], K._near(g[1], m[1])))
+        if any(off(f) > tol for f in BENDS):
             return _split_projected(p, mid_src, to_ll, tol, depth + 1) + _split_projected(mid_src, q, to_ll, tol, depth + 1)
     return [b]
 
@@ -783,10 +815,10 @@ def collect(selection, context_layers=(), styling='map', sides='auto', tol=DEFAU
                if it['gid'] else (rank[None], 0, 0))
 
     # one unchanged circle, rectangle or graticule: its own form
-    cell = len(items) == 1 and bool(re.search(r'&(cell$|ell=)', str(items[0].get('core') or '')))
+    cell = len(items) == 1 and bool(items[0].get('core'))
     if len(items) == 1 and items[0].get('core') and (not ann or cell):
         labels = {}
-        if cell:                                            # a cell's label is on its centre, vertex 0 of its link
+        if cell:                                            # the label of a cell, ellipse, circle… is on its centre, vertex 0
             own = str(items[0]['label'] or '')
             labels = {0: str(_val(f, 'label')) for l, f in ann if _val(f, 'gs_index') == 0 and _val(f, 'label') is not None}
             if own and not labels:
@@ -870,6 +902,11 @@ def _changed_groups(f, kind, rings, sides):
     holes = [False] * len(flat) if kind != 'area' else [k > 0 for poly in rings for k in range(len(poly))]
     out = []
     for k, r in enumerate(flat):
+        if kind != 'point' and not (k < len(stored) and len(stored[k]) == len(r) - 1) and sides != 'geodesic':
+            wide = [r[0]]
+            for a, b in zip(r, r[1:]):
+                wide += _split_wide(a, b, lambda p: p)
+            r = wide
         r = K._unwrap(r)
         if kind == 'point':
             out.append({'pts': r, 'modes': [], 'hole': False}); continue
@@ -897,7 +934,7 @@ def _restore(f, kind, rings, link, tol):
             return _restore_cell(str(shape), '', rings)
         if kind == 'area' and shape and 'shape' in d:
             try:
-                ref = [(c[1], c[0]) for c in K.gs.to_geojson(shape)['features'][0]['geometry']['coordinates'][0]]
+                ref = K.shape_ring(shape)
                 now = rings[0][0]
                 if len(ref) == len(now) and all(K._approx_m(r, (p[0], K._near(p[1], r[1]))) <= SAME_M for r, p in zip(ref, now)):
                     return [{'pts': K._unwrap(now), 'modes': ['L'] * (len(now) - 1), 'hole': False}], [list(range(len(now)))], shape

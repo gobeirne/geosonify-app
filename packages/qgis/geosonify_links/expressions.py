@@ -122,7 +122,7 @@ def _cell(values, context, parent):
     if code is None or str(code).strip() == '':
         return None
     try:
-        return grids.cell_geometry(grids.G.parse(code, grids.grid_name(values[1] if len(values) > 1 else None)))
+        return grids.cell_geometry(grids.parse(code, grids.grid_name(values[1] if len(values) > 1 else None)))
     except Exception as e:
         parent.setEvalErrorString(str(e))
         return None

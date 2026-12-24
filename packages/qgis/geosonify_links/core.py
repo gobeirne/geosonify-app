@@ -42,7 +42,7 @@ from qgis.core import (QgsCoordinateReferenceSystem, QgsCoordinateTransform, Qgs
                        QgsSettings, QgsRasterLayer, QgsGeometryCollection)
 from . import compat as C                                  # noqa: E402
 
-VERSION = '0.6.3'
+VERSION = '0.6.4'
 WGS84 = QgsCoordinateReferenceSystem('EPSG:4326')
 SHAPE_COLOUR = '#800080'          # the app's shape colour (CSS purple)
 SIDE_WIDTH_PX = 4                 # the app's width for a coloured side with no w
@@ -365,6 +365,21 @@ def link_to_layers(link, name=None):
     from . import gis
     lay = gis.build_layers(parse_link(link), name or 'Geosonify', options()['geometry'], options()['tolerance'])
     return [lay[k] for k in ('areas', 'lines', 'points', 'edges', 'marks', 'within') if lay[k] is not None]
+
+
+def close_pole(ring):
+    """A closed ring made of continuous longitudes; one that goes round a pole
+    is taken along it, so that the polygon holds the pole."""
+    r = _unwrap(ring)
+    if abs(r[-1][1] - r[0][1]) > 180:
+        pole = 90.0 if r[0][0] > 0 else -90.0
+        r += [(pole, r[-1][1]), (pole, r[0][1]), r[0]]
+    return r
+
+
+def shape_ring(q):
+    """A circle's, rectangle's or graticule's outline [(lat, lon)], closed."""
+    return close_pole([(c[1], c[0]) for c in gs.to_geojson(q)['features'][0]['geometry']['coordinates'][0]])
 
 
 def title_for(info):
@@ -852,8 +867,7 @@ def link_geometry(link, densify=False, passphrase=None, tolerance=0.5):
     if 'point' in d:
         return QgsGeometry.fromPointXY(QgsPointXY(d['point'][1], d['point'][0]))
     if 'shape' in d:
-        ring = [(c[1], c[0]) for c in gs.to_geojson(info['q'])['features'][0]['geometry']['coordinates'][0]]
-        return QgsGeometry.fromPolygonXY([_xy(_unwrap(ring))])
+        return QgsGeometry.fromPolygonXY([_xy(shape_ring(info['q']))])
     pts_, lines, polys = [], [], []
     for g in d['groups']:
         pts, modes = g['pts'], g['modes']
@@ -896,10 +910,9 @@ def geometry_link(geom, crs=None, levels=None, sides=None, private=False):
     o = options()
     levels = o['levels'] if levels is None else levels
     sides = o['sides'] if sides is None else sides
-    g = _plain(geom)
-    g.transform(QgsCoordinateTransform(crs, WGS84, QgsProject.instance().transformContext()))
-    lin = sides == 'linear' or (sides == 'auto' and crs.isGeographic())
-    groups = _groups_of_geometry(g, lambda k, n: ['L' if lin else 'G'] * n)
+    from . import gis                                  # as Copy link for selection reads a layer's features
+    kind, rings = gis._feature_rings(_plain(geom))
+    groups = gis._source_groups(rings, kind, crs, sides, o['tolerance'], None) if kind else []
     q = encode_groups(groups, levels)
     return gs.link(q, private=private or None)              # None: #? if it is long
 

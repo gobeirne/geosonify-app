@@ -212,6 +212,28 @@ def _geometry(obj):
     return obj
 
 
+def _split_wide(g):
+    """Sides 180 degrees or more wide, with points added between: GeoJSON's run
+    the way they are written, a link's always the short way round."""
+    def line(cs):
+        out = [cs[0]] if cs else []
+        for a, b in zip(cs, cs[1:]):
+            d = b[0] - a[0]
+            n = math.ceil(abs(d) / 120) if abs(d) >= 179 else 1
+            out += [[a[0] + d * k / n, a[1] + (b[1] - a[1]) * k / n] for k in range(1, n)] + [b]
+        return out
+    t = g['type']
+    if t == 'GeometryCollection':
+        return dict(g, geometries=[_split_wide(x) for x in g['geometries']])
+    deep = {'LineString': 0, 'MultiLineString': 1, 'Polygon': 1, 'MultiPolygon': 2}.get(t)
+    if deep is None:
+        return g
+
+    def walk(c, k):
+        return line(c) if k == 0 else [walk(x, k - 1) for x in c]
+    return dict(g, coordinates=walk(g['coordinates'], deep))
+
+
 def from_geojson(obj, levels=DEFAULT_LEVELS, grid='b64', order=None, linear=True, **ann):
     """A GeoJSON geometry, Feature or FeatureCollection to a link's query.
     Point, MultiPoint, LineString, MultiLineString, Polygon (with holes),
@@ -219,6 +241,8 @@ def from_geojson(obj, levels=DEFAULT_LEVELS, grid='b64', order=None, linear=True
     written linear (lin=*), as GeoJSON draws them; linear=False makes them
     geodesics instead."""
     g = _geometry(obj)
+    if linear:
+        g = _split_wide(g)
     t = g['type']
     rev = lambda cs: [(c[1], c[0]) for c in cs]
     if t == 'Point':

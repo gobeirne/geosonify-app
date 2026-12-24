@@ -82,7 +82,7 @@ Each cell carries `gs_code`, `gs_grid`, `gs_level`, `gs_width` (metres, of the s
 ## Processing (Toolbox → Geosonify)
 
 - **Links to features:** a table or layer with a column of links (a CSV works) becomes points, lines and areas. Each feature keeps its row's fields. *Add points* (on by default) puts points along geodesic and rhumb sides to the tolerance given, so buffers and lengths follow them. For links with a distance, tick the *within=* box to get the area instead of the shape.
-- **Features to links:** a layer becomes a copy with a `geosonify` link field, or one link holding every feature (the `LINK` output). When there is just one link, it goes on the clipboard, with a button to open it. You choose the precision, the side type, a label field, and whether the links are private. Colours come from the fields, not the map.
+- **Features to links:** a layer becomes a copy with a `geosonify` link field (in place of one already there), or one link holding every feature (the `LINK` output). When there is just one link, it goes on the clipboard, with a button to open it. You choose the precision, the side type, a label field, and whether the links are private. Colours come from the fields, not the map.
 - **Cover with grid cells** and **Codes to grid cells**: see *Grid cells* above.
 
 ## Expression functions (group Geosonify)

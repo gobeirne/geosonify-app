@@ -23,4 +23,4 @@ from . import rhealpix, cells  # noqa
 from .geo import to_geojson, from_geojson, to_shapely, from_shapely  # noqa
 from . import private  # noqa
 
-__version__ = '1.6.0'
+__version__ = '1.6.1'

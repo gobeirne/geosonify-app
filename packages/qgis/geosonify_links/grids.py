@@ -65,6 +65,17 @@ def describe_cell(cell):
     return 'the %s cell %s (%s %d, about %s wide)' % (NAMES[cell[0]], G.code(cell), G.LEVEL_WORD[cell[0]], cell[1], size(G.width_m(cell[0], cell[1], G.centre(cell)[0])))
 
 
+def parse(text, grid=None):
+    """A code, or a link to one, to its cell on the Earth. A sky link's cell is
+    on the sky, whatever its code would name here."""
+    q = K.gs.query_of(str(text).strip())
+    if '=' in q:
+        frame = K.gs.parse_frame(q).get('frame')
+        if frame:
+            raise ValueError('this is a sky link (frame=%s): its cell is on the sky, not the Earth' % frame)
+    return G.parse(text, grid)
+
+
 def grid_name(text):
     """A grid's name as a person might write it, or None for 'work it out'."""
     t = str(text or '').strip().lower()
@@ -107,11 +118,16 @@ def _follow(src, ll, xf, tol):
         if depth >= 14 or (depth == 0 and K._approx_m(a, (b[0], K._near(b[1], a[1]))) < 1000 * math.sqrt(tol / 0.5)
                            and abs(a[0]) < 80):
             return []
+        bl = K._near(b[1], a[1])
+
+        def off(f):                                        # at three places: an S-bend crosses its chord in the middle
+            m = to_ll(QgsPointXY(p.x() + f * (q.x() - p.x()), p.y() + f * (q.y() - p.y())))
+            c = (a[0] + f * (b[0] - a[0]), a[1] + f * (bl - a[1]))
+            return K._approx_m(m, (c[0], K._near(c[1], m[1])))
+        if all(off(f) <= tol for f in (0.5, 0.25, 0.75)):
+            return []
         mid = QgsPointXY((p.x() + q.x()) / 2, (p.y() + q.y()) / 2)
         m = to_ll(mid)
-        c = ((a[0] + b[0]) / 2, (a[1] + K._near(b[1], a[1])) / 2)
-        if K._approx_m(m, (c[0], K._near(c[1], m[1]))) <= tol:
-            return []
         return split(p, mid, a, m, depth + 1) + [m] + split(mid, q, m, b, depth + 1)
     out = [ll[0]]
     for i in range(len(src) - 1):
@@ -147,10 +163,7 @@ def to_lonlat(geom, crs, tol=0.5):
                     if len(r) < 4:
                         continue
                     pts = _follow(r, ll(r), xf, tol)
-                    turn = pts[-1][1] - pts[0][1]
-                    if abs(turn) > 180:                     # a ring round a pole: closed along it
-                        pole = 90.0 if pts[0][0] > 0 else -90.0
-                        pts += [(pole, pts[-1][1]), (pole, pts[0][1]), pts[0]]
+                    pts = K.close_pole(pts)
                     if rings:                               # a hole beside its outer ring
                         mid = sum(p[1] for p in rings[0]) / len(rings[0])
                         k = round((mid - pts[0][1]) / 360)
@@ -161,16 +174,21 @@ def to_lonlat(geom, crs, tol=0.5):
             g = QgsGeometry.fromMultiPolygonXY(polys)
     if QgsWkbTypes.geometryType(g.wkbType()) == C.POLYGON and not g.isGeosValid():
         g = _only_areas(g.makeValid())
+    return fold(g)
+
+
+def fold(g):
+    """A geometry with longitudes beyond 180 degrees, cut and brought within [-180, 180]."""
     box = g.boundingBox()
-    if box.xMinimum() < -180 or box.xMaximum() > 180:
-        parts = []
-        for k in range(math.floor((box.xMinimum() + 180) / 360), math.floor((box.xMaximum() + 180) / 360) + 1):
-            p = g.intersection(QgsGeometry.fromRect(QgsRectangle(-180 + 360 * k, -90, 180 + 360 * k, 90)))
-            if not p.isEmpty():
-                p.translate(-360 * k, 0)
-                parts.append(p)
-        g = QgsGeometry.unaryUnion(parts)
-    return g
+    if box.xMinimum() >= -180 and box.xMaximum() <= 180:
+        return g
+    parts = []
+    for k in range(math.floor((box.xMinimum() + 180) / 360), math.floor((box.xMaximum() + 180) / 360) + 1):
+        p = g.intersection(QgsGeometry.fromRect(QgsRectangle(-180 + 360 * k, -90, 180 + 360 * k, 90)))
+        if not p.isEmpty():
+            p.translate(-360 * k, 0)
+            parts.append(p)
+    return QgsGeometry.unaryUnion(parts)
 
 
 def _only_areas(g):
@@ -185,7 +203,10 @@ def cover(geom, grid, level, rule='touch', limit=LIMIT, cancelled=None):
     kind = QgsWkbTypes.geometryType(geom.wkbType())
     if kind == C.POINT:
         pts = geom.asMultiPoint() if geom.isMultipart() else [geom.asPoint()]
-        return sorted({G.cell_at(p.y(), p.x(), grid, level) for p in pts})
+        cells = sorted({G.cell_at(p.y(), p.x(), grid, level) for p in pts})
+        if len(cells) > limit:
+            raise G.TooManyCells(limit)
+        return cells
     area = kind == C.POLYGON
     if not area:
         rule = 'touch'

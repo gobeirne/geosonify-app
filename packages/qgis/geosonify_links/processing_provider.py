@@ -137,7 +137,7 @@ class FeaturesToLinks(_Alg):
 
     def shortHelpString(self):
         return ('Makes Geosonify links from a layer, in any coordinate system: a link per feature, written to a '
-                '"geosonify" field of a copy of the layer, or one link holding every feature (with each feature\'s '
+                '"geosonify" field of a copy of the layer (in place of one already there), or one link holding every feature (with each feature\'s '
                 'label, from the label field, on its first vertex), copied to the clipboard and given as the LINK output. '
                 'A link is the place or shape itself, in the address: no server, account or file. Open one on any '
                 'phone, or in QGIS with Links to features or the Geosonify Links toolbar.')
@@ -184,14 +184,19 @@ class FeaturesToLinks(_Alg):
             feats = [core._relabel(f, label) for f in src.getFeatures()]
             notes = []
             link, summary = core.selection_to_link([(lay, feats)], levels=levels, sides=sides, styling='fields',
-                                                   private=private, display=False, notes=notes)
+                                                   private=private, display=False, notes=notes, privacy='none')
             for n in notes:
                 feedback.pushWarning(n)
             feedback.pushInfo('%d features, %d characters:\n%s' % (summary['features'], len(link), link))
             result[self.LINK] = link
             self._copy = link if copy else None
             return result
-        fields = QgsFields(src.fields())
+        fields, kept = QgsFields(), []                         # a 'geosonify' field already there is written afresh
+        for i, fld in enumerate(src.fields()):
+            if fld.name().lower() != 'geosonify':
+                fields.append(fld); kept.append(i)
+        if len(kept) < src.fields().count():
+            feedback.pushInfo('The layer already has a "geosonify" field: the output\'s holds the new links')
         fields.append(QgsField('geosonify', C.STRING))
         sink, dest = self.parameterAsSink(parameters, self.OUTPUT, context, fields, src.wkbType(), crs)
         total = src.featureCount() or 1
@@ -204,12 +209,13 @@ class FeaturesToLinks(_Alg):
             if f.hasGeometry():
                 try:
                     link, _ = core.selection_to_link([(lay, [core._relabel(f, label)])], levels=levels, sides=sides,
-                                                     styling='fields', private=private, display=False)
+                                                     styling='fields', private=private, display=False,
+                                                     privacy='none')       # the toolbar's choice is the toolbar's
                 except Exception as e:
                     feedback.pushWarning('feature %d: %s' % (f.id(), e))
             if link and len(made) < 2:
                 made.append(link)
-            out = QgsFeature(fields); out.setGeometry(f.geometry()); out.setAttributes(list(f.attributes()) + [link])
+            out = QgsFeature(fields); out.setGeometry(f.geometry()); out.setAttributes([f.attributes()[i] for i in kept] + [link])
             if sink is not None:
                 sink.addFeature(out, C.FAST_INSERT)
         if dest:
@@ -425,7 +431,7 @@ class CodesToCells(_Alg):
             if text is None or (hasattr(text, 'isNull') and text.isNull()) or str(text).strip() == '':
                 continue
             try:
-                cell = grids.G.parse(text, grid)
+                cell = grids.parse(text, grid)
                 g = grids.cell_geometry(cell); g.convertToMultiType()
             except ValueError as e:
                 skipped += 1

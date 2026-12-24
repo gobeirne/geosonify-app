@@ -75,7 +75,7 @@ def ellipse_ring(centre, e):
         p = da.computeSpheroidProject(c, rho, math.radians(e['pa']) + t)
         out.append((p.y(), p.x()))
     out = K._unwrap(out, centre[1])
-    return out + [out[0]]
+    return K.close_pole(out + [out[0]])
 
 
 # ── corridor ────────────────────────────────────────────────────────────
@@ -106,10 +106,7 @@ def _buffer(piece, w, slack):
         for r in poly:
             ll = [(q.y(), q.x()) for q in (back.transform(p) for p in r)]
             pts = grids._follow(r, ll, back, slack)
-            turn = pts[-1][1] - pts[0][1]
-            if abs(turn) > 180:                             # round a pole: closed along it
-                pole = 90.0 if pts[0][0] > 0 else -90.0
-                pts += [(pole, pts[-1][1]), (pole, pts[0][1]), pts[0]]
+            pts = K.close_pole(pts)
             mid = (min(p[1] for p in pts) + max(p[1] for p in pts)) / 2
             k = round((lo - mid) / 360)
             rings.append(K._xy([(a, b + 360 * k) for a, b in pts]))
@@ -135,7 +132,9 @@ def corridor(lines, areas, w):
         if len(run) > 1 or not parts or len(pts) == 1:
             parts += _buffer(run, w, slack)
     parts = [p if p.isGeosValid() else grids._only_areas(p.makeValid()) for p in parts]
-    return QgsGeometry.unaryUnion(parts)
+    out = QgsGeometry.unaryUnion(parts)
+    # Round a pole each part starts at its own longitude: brought within one turn.
+    return grids.fold(out) if out.boundingBox().width() > 360 - 1e-9 else out
 
 
 def of_link(info):
@@ -155,7 +154,7 @@ def of_link(info):
     elif 'point' in d:
         lines.append(([tuple(d['point'])], []))
     elif 'shape' in d:
-        ring(K._unwrap([(c[1], c[0]) for c in K.gs.to_geojson(info['q'])['features'][0]['geometry']['coordinates'][0]]))
+        ring(K.shape_ring(info['q']))
     else:
         outer = None
         for g in d['groups']:
