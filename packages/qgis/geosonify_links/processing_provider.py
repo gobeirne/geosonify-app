@@ -126,6 +126,8 @@ class LinksToFeatures(_Alg):
 
 class FeaturesToLinks(_Alg):
     INPUT, MODE, PRECISION, SIDES_, LABEL, PRIVATE, OUTPUT, LINK = 'INPUT', 'MODE', 'PRECISION', 'SIDES', 'LABEL', 'PRIVATE', 'OUTPUT', 'LINK'
+    COPY = 'COPY'
+    _copy = None                                 # the link to put on the clipboard when the run is over
 
     def name(self):
         return 'featurestolinks'
@@ -136,7 +138,7 @@ class FeaturesToLinks(_Alg):
     def shortHelpString(self):
         return ('Makes Geosonify links from a layer, in any coordinate system: a link per feature, written to a '
                 '"geosonify" field of a copy of the layer, or one link holding every feature (with each feature\'s '
-                'label, from the label field, on its first vertex), given as the LINK output and in the log. '
+                'label, from the label field, on its first vertex), copied to the clipboard and given as the LINK output. '
                 'A link is the place or shape itself, in the address: no server, account or file. Open one on any '
                 'phone, or in QGIS with Links to features or the Geosonify Links toolbar.')
 
@@ -151,6 +153,7 @@ class FeaturesToLinks(_Alg):
         self.addParameter(QgsProcessingParameterBoolean(self.PRIVATE, 'Private links (#?: the place never reaches a server)', False))
         self.addParameter(QgsProcessingParameterFeatureSink(self.OUTPUT, 'Features with links', optional=True,
                                                             createByDefault=True))
+        self.addParameter(QgsProcessingParameterBoolean(self.COPY, 'Copy the link to the clipboard (when there is just one)', True))
         self.addOutput(QgsProcessingOutputString(self.LINK, 'One link for all features'))
 
     def processAlgorithm(self, parameters, context, feedback):
@@ -162,6 +165,8 @@ class FeaturesToLinks(_Alg):
         sides = SIDES[self.parameterAsEnum(parameters, self.SIDES_, context)][0]
         label = self.parameterAsString(parameters, self.LABEL, context) or None
         private = self.parameterAsBool(parameters, self.PRIVATE, context)
+        copy = self.parameterAsBool(parameters, self.COPY, context)
+        self._copy = None
         crs = src.sourceCrs()
 
         class _Src:                                         # what core.collect needs of a layer
@@ -184,11 +189,13 @@ class FeaturesToLinks(_Alg):
                 feedback.pushWarning(n)
             feedback.pushInfo('%d features, %d characters:\n%s' % (summary['features'], len(link), link))
             result[self.LINK] = link
+            self._copy = link if copy else None
             return result
         fields = QgsFields(src.fields())
         fields.append(QgsField('geosonify', C.STRING))
         sink, dest = self.parameterAsSink(parameters, self.OUTPUT, context, fields, src.wkbType(), crs)
         total = src.featureCount() or 1
+        made = []
         for n, f in enumerate(src.getFeatures()):
             if feedback.isCanceled():
                 break
@@ -200,12 +207,38 @@ class FeaturesToLinks(_Alg):
                                                      styling='fields', private=private, display=False)
                 except Exception as e:
                     feedback.pushWarning('feature %d: %s' % (f.id(), e))
+            if link and len(made) < 2:
+                made.append(link)
             out = QgsFeature(fields); out.setGeometry(f.geometry()); out.setAttributes(list(f.attributes()) + [link])
             if sink is not None:
                 sink.addFeature(out, C.FAST_INSERT)
         if dest:
             result[self.OUTPUT] = dest
+        if copy and len(made) == 1:
+            self._copy = made[0]
         return result
+
+    def postProcessAlgorithm(self, context, feedback):
+        """In QGIS's main thread, once the run is over: the clipboard, and a
+        message with a button to open the link. Nothing without a QGIS window."""
+        link, self._copy = self._copy, None
+        try:
+            from qgis.utils import iface
+        except ImportError:
+            iface = None
+        if link and iface is not None:
+            from qgis.PyQt.QtCore import QUrl
+            from qgis.PyQt.QtGui import QDesktopServices, QGuiApplication
+            from qgis.PyQt.QtWidgets import QPushButton
+            QGuiApplication.clipboard().setText(link)
+            feedback.pushInfo('Link copied to the clipboard')
+            bar = iface.messageBar()
+            w = bar.createMessage('Geosonify', 'Link copied (%d characters).' % len(link))
+            b = QPushButton('Open in browser')
+            b.clicked.connect(lambda *_: QDesktopServices.openUrl(QUrl(link)))
+            w.layout().addWidget(b)
+            bar.pushWidget(w, C.SUCCESS, 12)
+        return {}
 
 
 class CoverWithCells(_Alg):

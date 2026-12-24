@@ -42,7 +42,7 @@ from qgis.core import (QgsCoordinateReferenceSystem, QgsCoordinateTransform, Qgs
                        QgsSettings, QgsRasterLayer, QgsGeometryCollection)
 from . import compat as C                                  # noqa: E402
 
-VERSION = '0.6.2'
+VERSION = '0.6.3'
 WGS84 = QgsCoordinateReferenceSystem('EPSG:4326')
 SHAPE_COLOUR = '#800080'          # the app's shape colour (CSS purple)
 SIDE_WIDTH_PX = 4                 # the app's width for a coloured side with no w
