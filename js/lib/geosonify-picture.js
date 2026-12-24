@@ -47,6 +47,13 @@
 
   ⇆ on the bar (v1.6) compares the picture with the map under a divider.
 
+  KMZ (v1.8, 24 Dec): the bar's ⤓ menu also saves a KMZ with the picture
+  inside (js/lib/geosonify-kmz.js), and a picture can come from a KMZ on this
+  device ('local:<file name>', shown from a blob: address). A local picture
+  can be lined up, compared and saved like any other, but a link cannot
+  carry it, so queryParams() leaves it out: to share it in a link, the
+  picture must be on the web (Wikimedia Commons, or any https address).
+
   Handles work in metres (v1.7, 23 Dec). Moving, resizing and turning the
   picture used to be done in screen pixels, which are Web Mercator. A picture
   squared up there is not square in the local plane in metres that KML's
@@ -78,7 +85,9 @@
   show, this can. Its server does see who opens the link.
 
   API (window.GeosonifyPicture):
-    set(pic, corners, opts)   show it (map found when ready); corners {tl,tr,bl} as [lat,lon]
+    set(pic, corners, opts)   show it (map found when ready); corners {tl,tr,bl} as [lat,lon];
+                              pic 'local:<name>' with opts.url (a blob: address) for a picture on this device
+    fileName()                the picture's own file name
     clear()                   take it off
     get()                     { pic, corners, url, page, name, opacity } or null
     queryParams()             '' or '&pic=…&picfit=…' for links
@@ -94,7 +103,7 @@
 (function (global) {
   'use strict';
 
-  var VERSION = 'v1.7';
+  var VERSION = 'v1.8';
   var MAX_STRIPS = 48;
   var A64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
   var LEVELS = 9;
@@ -365,6 +374,7 @@
     barMenu.setAttribute('style', 'position:absolute; right:40px; top:42px; display:none; flex-direction:column; gap:4px; padding:6px; ' +
       'border-radius:10px; background:#fff; box-shadow:0 2px 8px rgba(0,0,0,.3); z-index:1001;');
     [['KML for Google Earth', function () { saveText(toKml(), fileBase() + '.kml', 'application/vnd.google-earth.kml+xml'); }],
+     ['KMZ, with the picture inside', function () { saveKmz(); }],
      ['World file for GIS', function () { downloadWorldFile(); }]].forEach(function (it) {
       var b = document.createElement('button');
       b.type = 'button'; b.textContent = it[0];
@@ -550,6 +560,10 @@
   function set(pic, corners, opts) {
     opts = opts || {};
     var r = resolve(pic);
+    // A picture on this device (from a KMZ): shown from its blob: address.
+    if (!r && /^local:./i.test(String(pic || '')) && /^blob:/i.test(String(opts.url || ''))) {
+      r = { url: opts.url, page: null, name: String(pic).slice(6).replace(/\.[a-z0-9]+$/i, '').replace(/_/g, ' ') };
+    }
     if (!r || !corners || !corners.tl || !corners.tr || !corners.bl) return false;
     clear(true);
     state = { pic: String(pic).trim(), corners: corners, url: r.url, page: opts.page || r.page,
@@ -575,10 +589,11 @@
   function get() {
     if (!state) return null;
     return { pic: state.pic, corners: state.corners, url: state.url, page: state.page, name: state.name,
-             opacity: state.opacity, failed: state.failed, swipe: swipeString(state.swipe) };
+             opacity: state.opacity, failed: state.failed, swipe: swipeString(state.swipe), local: isLocal() };
   }
+  function isLocal() { return !!(state && /^local:/i.test(state.pic)); }
   function queryParams() {
-    if (!state || state.failed) return '';
+    if (!state || state.failed || isLocal()) return '';
     var p = state.pic;
     var enc = /^commons:/i.test(p) ? 'commons:' + encodeURIComponent(p.slice(8)) : encodeURIComponent(p);
     var op = Math.round(state.opacity * 100);
@@ -607,7 +622,7 @@
   // address), for naming the files saved beside it.
   function fileName() {
     if (!state) return 'picture.jpg';
-    var m = /^commons:(.+)$/i.exec(state.pic);
+    var m = /^(?:commons|local):(.+)$/i.exec(state.pic);
     var n = m ? m[1] : decodeURIComponent((state.url.split('?')[0].split('#')[0].split('/').pop()) || 'picture.jpg');
     return n.replace(/ /g, '_').replace(/[^\w.\-]+/g, '_').slice(-80) || 'picture.jpg';
   }
@@ -623,7 +638,7 @@
     var m = /^commons:(.+)$/i.exec(p);
     var loaded = function () {
       return new Promise(function (ok, fail) {
-        var r = resolve(p);
+        var r = resolve(p) || (state && state.pic === p ? { url: state.url } : null);
         if (!r) { fail(new Error('No picture')); return; }
         var im = new Image();
         im.onload = function () { ok([im.naturalWidth, im.naturalHeight]); };
@@ -672,7 +687,7 @@
     if (!state) return '';
     var t = indent || '';
     var b = cornersToBox(state.corners);
-    var href = /^commons:/i.test(state.pic) ? state.url.replace(/\?width=\d+$/, '') : state.url;
+    var href = /^commons:/i.test(state.pic) ? state.url.replace(/\?width=\d+$/, '') : isLocal() ? fileName() : state.url;
     function esc(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
     return t + '<GroundOverlay>\n' +
       t + '\t<name>' + esc(state.name || 'Picture') + '</name>\n' +
@@ -697,6 +712,21 @@
         t + '\t\t<coordinates>' + [k.bl, br, k.tr, k.tl].map(c).join(' ') + '</coordinates>\n' +
         t + '\t</gx:LatLonQuad>\n';
     }
+  }
+  // The picture's GroundOverlay as a KMZ with the picture inside (v1.8).
+  function saveKmz() {
+    var K = global.GeosonifyKMZ;
+    if (!state || !K) return Promise.resolve(false);
+    return K.bundlePicture(toKml()).then(function (b) {
+      return K.write(b.kml, b.files).then(function (blob) {
+        var a = document.createElement('a');
+        a.href = URL.createObjectURL(blob); a.download = fileBase() + '.kmz';
+        document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(function () { URL.revokeObjectURL(a.href); }, 5000);
+        toast(b.bundled ? 'KMZ saved with the picture inside' : b.note, b.bundled ? undefined : 'error');
+        return true;
+      });
+    }).catch(function (e) { toast('Could not make the KMZ: ' + (e && e.message || e), 'error'); return false; });
   }
   function toKml() {
     if (!state) return '';
@@ -1233,7 +1263,7 @@
   var API = {
     VERSION: VERSION, set: set, clear: clear, get: get, queryParams: queryParams, fromUrlParams: fromUrlParams,
     parseGroundOverlay: parseGroundOverlay, toKml: toKml, resolve: resolve, picFromUrl: picFromUrl,
-    originalSize: originalSize, downloadWorldFile: downloadWorldFile, groundOverlay: groundOverlay,
+    originalSize: originalSize, downloadWorldFile: downloadWorldFile, groundOverlay: groundOverlay, fileName: fileName, saveKmz: saveKmz,
     b64Encode: b64Encode, b64Decode: b64Decode, boxToCorners: boxToCorners, cornersToBox: cornersToBox, skewDeg: skewDeg,
     picfitValue: picfitValue, parsePicfit: parsePicfit,
     add: add, normalise: normaliseAddress, startAdjust: startAdjust, stopAdjust: stopAdjust, isAdjusting: function () { return adjusting; },

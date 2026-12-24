@@ -632,8 +632,8 @@ window.GeosonifyGeoHack = (function () {
           
           <!-- File upload panel (hidden by default) -->
           <div id="importPanel_file" style="display:none;">
-            <input type="file" id="gpxFile" accept=".gpx,.geojson,.json,.kml" style="margin-bottom:8px;" />
-            <div style="font-size:12px; color:#888; margin-bottom:4px;">Accepts GPX, GeoJSON, KML files</div>
+            <input type="file" id="gpxFile" accept=".gpx,.geojson,.json,.kml,.kmz" style="margin-bottom:8px;" />
+            <div style="font-size:12px; color:#888; margin-bottom:4px;">Accepts GPX, GeoJSON, KML and KMZ files</div>
           </div>
           
           <!-- Paste panel (WP2.4): GeoJSON or WKT text -->
@@ -687,7 +687,7 @@ window.GeosonifyGeoHack = (function () {
           <!-- URL panel (hidden by default) -->
           <div id="importPanel_url" style="display:none;">
             <div style="display:flex; gap:6px; align-items:center; margin-bottom:8px;">
-              <input type="text" id="gpxUrl" placeholder="Paste GPX, GeoJSON, or KML URL..." style="flex:1; padding:6px 8px; border:1px solid #ccc; border-radius:4px; font-size:13px;" />
+              <input type="text" id="gpxUrl" placeholder="Paste GPX, GeoJSON, KML or KMZ URL..." style="flex:1; padding:6px 8px; border:1px solid #ccc; border-radius:4px; font-size:13px;" />
               <button id="gpxUrlLoad" class="btn btn-secondary" style="padding:6px 12px; font-size:13px; white-space:nowrap;">Load URL</button>
             </div>
           </div>
@@ -918,6 +918,7 @@ window.GeosonifyGeoHack = (function () {
           <div class="btn-grid">
             <button class="btn btn-secondary" id="exportGpxBtn">📍 Export GPX</button>
             <button class="btn btn-secondary" id="exportKmlBtn">🌍 Export KML</button>
+            <button class="btn btn-secondary" id="exportKmzBtn" title="The KML zipped, with a picture on the map inside it (Google Earth, QGIS, ArcGIS)">📦 Export KMZ</button>
             <button class="btn btn-secondary" id="exportGeoJsonBtn" title="RFC 7946 GeoJSON: geodesic and rhumb edges densified to within 1 m, split at 180°">🗺️ Export GeoJSON</button>
             <button class="btn btn-secondary" id="exportWktBtn" title="Well-Known Text: the same geometry as the GeoJSON export">🧾 Export WKT</button>
           </div>
@@ -1525,7 +1526,8 @@ window.GeosonifyGeoHack = (function () {
 <script src="js/lib/geosonify-annotations.js?v=20261219"></script>
 <!-- pic= / picfit=: a picture lined up on the Earth map, carried in the link (WP3.10). -->
 <script src="js/lib/geosonify-worldfile.js?v=20261219"></script>
-<script src="js/lib/geosonify-picture.js?v=20261223"></script>
+<script src="js/lib/geosonify-picture.js?v=20261224"></script>
+<script src="js/lib/geosonify-kmz.js?v=20261224"></script>
 <script src="js/lib/geosonify-corridor.js?v=20261223b"></script>
 <script src="js/lib/geosonify-ellipse.js?v=20261223b"></script>
 <!-- pic= on a sky link: a picture lined up on the sky (TAN corners, WCS headers, star matching; WP3.9 step 3). -->
@@ -1548,7 +1550,7 @@ window.GeosonifyGeoHack = (function () {
 <script src="js/lib/geosonify-bip39-entry.js?v=20261115a"></script>
 <script src="js/lib/geosonify-hpwords-entry.js?v=20261212"></script>
 <!-- The FAQ and Examples text (70 KB) loads when its tab first opens (WP1.3). -->
-<script>window.GEOSONIFY_FAQ_SRC = 'js/lib/faq-data.js?v=20261224';</script>
+<script>window.GEOSONIFY_FAQ_SRC = 'js/lib/faq-data.js?v=20261224k';</script>
 <script src="js/ui/faq-ui.js?v=20261220"></script>
 <script src="js/ui/tour.js?v=20261220"></script>
   <script>
@@ -12932,6 +12934,10 @@ function encodeRaw(sol) {
       if (!file) return;
       
       const ext = file.name.split('.').pop().toLowerCase();
+      if (ext === 'kmz') {
+        file.arrayBuffer().then(b => importKMZ(b, file.name)).catch(err => showToast('Could not read that KMZ: ' + err.message, 'error'));
+        return;
+      }
       const reader = new FileReader();
       reader.onload = function(event) {
         const text = event.target.result;
@@ -14338,10 +14344,15 @@ function encodeRaw(sol) {
       let format = 'gpx'; // default
       if (urlLower.endsWith('.geojson') || urlLower.endsWith('.json')) format = 'geojson';
       else if (urlLower.endsWith('.kml')) format = 'kml';
+      else if (urlLower.endsWith('.kmz')) format = 'kmz';
       else if (urlLower.endsWith('.gpx')) format = 'gpx';
       
       try {
-        if (format === 'geojson') {
+        if (format === 'kmz') {
+          const response = await fetch(url, { mode: 'cors' });
+          if (!response.ok) throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+          await importKMZ(await response.arrayBuffer(), urlLower.split('/').pop() || 'KMZ');
+        } else if (format === 'geojson') {
           const result = await ShapeImport.fetchGeoJSON(url);
           processLoadedShape(result.coords, result.name || 'GeoJSON', result.groups, result.annotations);
         } else if (format === 'kml') {
@@ -15434,6 +15445,61 @@ ${(() => { const c = exportAnnotations(); if (!c) return ''; const k = Geosonify
       const filename = data.name.toLowerCase().replace(/\s+/g, '_') + '.kml';
       downloadFile(kml, filename, 'application/vnd.google-earth.kml+xml');
     });
+
+    /*
+      KMZ (24 Dec 2026): the same KML, zipped as doc.kml, with a picture on the
+      map inside it (files/<name>) instead of linked by its web address, so the
+      deliverable is one file that keeps working (js/lib/geosonify-kmz.js).
+      With no shape, a picture alone still makes a KMZ.
+    */
+    document.getElementById('exportKmzBtn').addEventListener('click', async function() {
+      if (typeof GeosonifyKMZ === 'undefined') return;
+      const data = getExportablePoints();
+      const hasPic = typeof GeosonifyPicture !== 'undefined' && GeosonifyPicture.get() && !isSkyFrameNow();
+      if ((!data || data.points.length === 0) && !hasPic) { alert('No shape to export. Create a shape first.'); return; }
+      if (!data || data.points.length === 0) { GeosonifyPicture.saveKmz(); return; }
+      const btn = this; btn.disabled = true;
+      try {
+        const kml = generateKML(data.points, data.name, data.isLoop);
+        const b = await GeosonifyKMZ.bundlePicture(kml);
+        const blob = await GeosonifyKMZ.write(b.kml, b.files);
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = data.name.toLowerCase().replace(/\s+/g, '_') + '.kmz';
+        document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+        if (b.note) showToast(b.note, 'error');
+        else if (b.bundled) showToast('KMZ saved with the picture inside');
+      } catch (err) {
+        showToast('Could not make the KMZ: ' + err.message, 'error');
+      } finally { btn.disabled = false; }
+    });
+
+    /*
+      A KMZ in: its KML (doc.kml, or the first .kml) imports as a KML does, and
+      a GroundOverlay whose picture is inside the KMZ goes on the map from this
+      device ('local:'). A link cannot carry such a picture, so the toast says
+      how to share it; a GroundOverlay that points at the web imports as from
+      a KML, picture and all.
+    */
+    async function importKMZ(buffer, name) {
+      const k = await GeosonifyKMZ.read(buffer);
+      let pictured = false;
+      const go = (typeof GeosonifyPicture !== 'undefined') ? GeosonifyPicture.parseGroundOverlay(k.kml) : null;
+      if (go) {
+        const inside = k.urlFor(go.href);
+        if (inside) {
+          pictured = GeosonifyPicture.set('local:' + inside.name, go.corners, { url: inside.url, name: go.name || undefined, fit: true });
+          if (pictured) showToast('Picture placed from the KMZ. It is on this device only: to put it in a link, upload it to Wikimedia Commons and add it by that address.');
+        } else pictured = importGroundOverlay(k.kml);
+      }
+      try {
+        const result = ShapeImport.parseKMLText(k.kml);
+        processLoadedShape(result.coords, name);
+      } catch (err) {
+        if (!pictured) showToast('Nothing to import in that KMZ: ' + err.message, 'error');
+      }
+    }
     
     document.getElementById('reversePathBtn').addEventListener('click', function() {
       if (!lastSolution || (lastSolution.type !== 'path' && lastSolution.type !== 'polygon')) {
