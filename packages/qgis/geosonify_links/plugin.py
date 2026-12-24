@@ -151,7 +151,7 @@ class OptionsDialog(QDialog):
         self.tolerance.setRange(0.01, 100.0); self.tolerance.setDecimals(2); self.tolerance.setSuffix(' m')
         self.tolerance.setValue(float(o['tolerance']))
         form.addRow('Largest departure of a side', self.tolerance)
-        self.imagery = QCheckBox('Carry the map imagery (the lowest visible XYZ tile layer)')
+        self.imagery = QCheckBox('Carry the map imagery (a link\'s own map, or the lowest visible XYZ tile layer)')
         self.imagery.setChecked(o['imagery'])
         form.addRow(self.imagery)
         self.privacy = QComboBox()
@@ -186,11 +186,19 @@ class OptionsDialog(QDialog):
         self.open_imagery = QCheckBox('When opening a link, add its map imagery')
         self.open_imagery.setChecked(o['open_imagery'])
         form.addRow(self.open_imagery)
+        self.linz = QLineEdit(core.tile_key('basemaps.linz.govt.nz'))
+        self.linz.setPlaceholderText('only if LINZ asks for one')
+        self.linz.setToolTip(core.KEYED['basemaps.linz.govt.nz']['where'])
+        form.addRow('LINZ Basemaps key', self.linz)
         bb = QDialogButtonBox(C.OK_CANCEL)
         bb.accepted.connect(self.accept); bb.rejected.connect(self.reject)
         form.addRow(bb)
 
     def save(self):
+        try:
+            core.set_tile_key('basemaps.linz.govt.nz', self.linz.text())
+        except ValueError:
+            pass                                               # not a key: the one before stays
         core.set_options(levels=self.levels.currentData(), sides=self.sides.currentData(),
                          styling=self.styling.currentData(), geometry=self.geometry.currentData(),
                          tolerance=self.tolerance.value(), imagery=self.imagery.isChecked(),
@@ -303,6 +311,7 @@ class GeosonifyLinks:
                 self._say('Could not open that link: %s.' % e, C.WARNING, link if 'browser' in str(e) else None)
                 return None
         opened['link'] = link
+        self._keyed_imagery(opened)
         self.add_to_project(opened)
         self.last = link
         msg = 'Opened %s.' % core.describe(opened)
@@ -310,6 +319,44 @@ class GeosonifyLinks:
             msg += ' ' + '; '.join(n[0].upper() + n[1:] for n in opened['notes']) + '.'
         self._say(msg, C.WARNING if opened['notes'] else C.SUCCESS)
         return opened
+
+    def _keyed_imagery(self, opened):
+        """Map imagery from a service that may want a key (LINZ, MapTiler): the
+        person's own is asked for only if the service refuses."""
+        value, img = opened['info']['params'].get('basemap'), opened['imagery']
+        host = core._host(value or '').lower() if img is not None else ''
+        if host not in core.KEYED or not core.key_refused(core.xyz_url(img)):
+            return
+        why = 'needs a key of your own.'
+        if core.tile_key(host):                                # the kept key has run out: without one, then
+            core.set_tile_key(host, '')
+            img, _ = core.imagery_layer(value)
+            if not core.key_refused(core.xyz_url(img)):
+                opened['imagery'] = img
+                return
+            why = 'no longer accepts the key kept here.'
+        k = core.KEYED[host]
+        while True:
+            text, ok = QInputDialog.getText(self.iface.mainWindow(), 'A key for the map in this link',
+                                            'This link shows its shape on a %s map, which %s\n\n%s\n\nThe key is kept in QGIS on this '
+                                            'computer. It never goes in a link, but a project you save holds it. Cancel opens the link without its map.'
+                                            % (k['name'], why, k['where']))
+            if not ok or not text.strip():
+                opened['imagery'] = None
+                opened['notes'].append('its map is not shown: %s needs a key (open the link again to give one)' % k['name'])
+                return
+            try:
+                core.set_tile_key(host, text)
+                img, _ = core.imagery_layer(value)
+            except ValueError as e:
+                why = 'needs a key: %s.' % e
+                continue
+            if core.key_refused(core.xyz_url(img)):
+                core.set_tile_key(host, '')
+                why = 'did not accept that key.'
+                continue
+            opened['imagery'] = img
+            return
 
     def add_to_project(self, opened, project=None, canvas=None):
         project = project or QgsProject.instance()
@@ -324,13 +371,22 @@ class GeosonifyLinks:
             group.addLayer(lyr)
         img = opened['imagery']
         if img is not None:
-            url = core.xyz_url(img)
-            have = [l for l in project.mapLayers().values() if core.xyz_url(l) == url]
-            if have:
-                opened['imagery'] = None
+            # Just above the imagery already there (else at the bottom), so the
+            # link's map is the one seen. One from an earlier link is replaced.
+            url = core.without_key(core.xyz_url(img))
+            old = [l for l in project.mapLayers().values() if core.xyz_url(l) and core.without_key(core.xyz_url(l)) == url]
+            if any(l.customProperty(core.ROLE) != 'imagery' for l in old):
+                opened['imagery'] = None                       # the person's own layer of it is here already
+                img = None
             else:
-                project.addMapLayer(img, False)
-                root.insertChildNode(len(root.children()), QgsLayerTreeLayer(img))
+                for i in [l.id() for l in old]:
+                    project.removeMapLayer(i)
+        if img is not None:
+            kids = root.children()
+            at = next((i for i, n in enumerate(kids) if any(core.xyz_url(t.layer()) for t in
+                       (n.findLayers() if hasattr(n, 'findLayers') else [n]) if t.layer() is not None)), len(kids))
+            project.addMapLayer(img, False)
+            root.insertChildNode(at, QgsLayerTreeLayer(img))
         canvas = canvas if canvas is not None else (self.iface.mapCanvas() if self.iface else None)
         if canvas is not None and layers:
             ext = None
@@ -424,6 +480,8 @@ class GeosonifyLinks:
         if s.get('vertices') and s.get('precision') is not None:
             bits.append('%d vertices, largest shift %s' % (s['vertices'], ('%.2f m' % s['precision']) if s['precision'] < 1
                                                             else ('%.1f m' % s['precision'])))
+        if s.get('within'):
+            bits.append('within ' + s['within'])
         if s.get('picture'):
             bits.append('the picture')
         if s.get('imagery'):

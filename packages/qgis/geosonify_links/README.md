@@ -11,11 +11,13 @@ Share places, paths and areas from QGIS as Geosonify links, and open such links 
 - **points**, and **marks** (labels and coloured vertices of lines and areas), labelled on the map.
 - **edges:** only for an area whose outline has more than one style.
 - **the picture** (`pic=`, `picfit=`, `picop=`): fetched once (Wikimedia Commons files come whole; SVG, PDF and TIFF as a 4,000-pixel rendering), then placed as a georeferenced raster at the link's opacity. The picture is affine in latitude and longitude between its corners, as in the app, so it can be turned and skewed.
-- **the map imagery** (`basemap=`): an XYZ tile layer at the bottom of the layer list. Imagery already in the project is not added twice.
+- **the map imagery** (`basemap=`): an XYZ tile layer, placed just above any imagery already in the project so that it is the one you see. If LINZ or MapTiler refuses to serve a map without a key, the plugin asks for one of your own, says where to get it (both are free), and keeps it in QGIS on your computer. It never goes in a link, but a QGIS project you save holds it, so take care who you give one to. *Options…* shows the LINZ one.
 
 **Geometry** (*Options…*, *Geometry when opening*; the tolerance is *Largest departure of a side*): *GIS-ready* (the default) adds points along geodesic and rhumb sides until no straight segment strays more than the tolerance (0.5 m) from the true side, so lengths, areas, buffers and other software all get it right. The link's own vertices are always kept. *Editable* keeps only the link's own vertices and draws the sides through `geosonify_display()`, for editing vertex by vertex. A shape that crosses 180° is drawn across it.
 
 Every feature carries `gs_*` fields saying which link and which vertices it came from, and the colour, width and dash are plain fields (`stroke`, `stroke_w`, `dash`). The names are short enough for Shapefiles and ArcGIS. Saved to a GeoPackage with their styles, the layers still give back the same link after QGIS is closed and reopened, with no plugin memory needed.
+
+A link with a **distance** (`within=100`, set with *Within* in the app) also gets a **within** layer: a polygon of every place within that distance of the shape, measured on the ground. It is an ordinary area layer, so it can be measured, overlaid, or covered with grid cells. A link with an **ellipse** (`ell=`) opens as the ellipse. Copying puts either back in the link (see below).
 
 A link that shares a **whole cell** (`&cell`, as *Share less precisely* makes) opens as that cell's outline, with any label at its centre. HEALPix, rHEALPix and Base64 cells are read. An unchanged cell copies back as the same link.
 
@@ -29,9 +31,10 @@ Sky links, and links only the app can read (word, music and emoji cards), are re
 - **Sides of other layers:** straight in latitude and longitude (`lin=*`) when the layer is in degrees, as QGIS draws it there. Geodesic when it is projected, with points added first wherever the projected straight line would stray from the geodesic by more than the tolerance (the message says so). *Options…* can make them all one kind.
 - **Labels:** a `label`, `name` or `title` field labels each feature's first vertex. The labels and colours of a link's marks and edges come along with its features when those layers are visible, even if they aren't selected.
 - **Colours** (*Options…*, *Colours, widths and dashes*): *the map* (the default) shares what you see: each feature's colour, width and dash as QGIS draws it, including categorised and rule-based styles. *Fields* uses only `stroke`, `stroke_w`, `dash` and `marker`. *None* shares geometry and labels only. A feature of the app's GeoJSON export reads back to the link it came from.
+- **A distance:** while a shape's *within* layer is visible, copying the shape puts its `within=` back in the link. Hide the layer to leave it out. Selected by itself, the corridor copies as an ordinary area. A link has one distance for everything in it, so a selection that mixes links leaves it out and says so.
 - **Precision:** the message gives the number of vertices and the largest distance any vertex moved at the chosen precision, and notes vertices that merged and areas that became invalid.
 - **A picture:** with a placed raster layer active (from a link, a world file, or georeferenced in QGIS), the link carries the picture and any selected features drawn over it. A link gives the picture's web address, not the picture, so QGIS asks for that address once. Any copy will do: a Commons file page, or any `https://` address. If the raster is in a projected system and large enough that spreading it evenly in latitude and longitude moves its middle by more than a metre, the message gives the distance.
-- **Map imagery:** the lowest visible XYZ layer goes in as `basemap=` (Esri imagery and topographic maps by name). OpenStreetMap adds nothing, and an address holding a key or token never goes into a link.
+- **Map imagery:** the visible map that came with a link, or else the lowest visible XYZ layer, goes in as `basemap=` (Esri imagery and topographic maps by name). OpenStreetMap adds nothing, and an address holding a key or token never goes into a link.
 - **Options…** also sets the precision (about 10 m, 1.3 m (the default), 16 cm or 2 cm), display links (read-only) and private links (`#?`, so the place never reaches a server).
 
 **Click for a point link** gives a link for a point you click on the map. **Open last link in browser** shows the last link opened or made, on geosonify.org.
@@ -78,7 +81,7 @@ Each cell carries `gs_code`, `gs_grid`, `gs_level`, `gs_width` (metres, of the s
 
 ## Processing (Toolbox → Geosonify)
 
-- **Links to features:** a table or layer with a column of links (a CSV works) becomes points, lines and areas. Each feature keeps its row's fields. *Add points* (on by default) puts points along geodesic and rhumb sides to the tolerance given, so buffers and lengths follow them.
+- **Links to features:** a table or layer with a column of links (a CSV works) becomes points, lines and areas. Each feature keeps its row's fields. *Add points* (on by default) puts points along geodesic and rhumb sides to the tolerance given, so buffers and lengths follow them. For links with a distance, tick the *within=* box to get the area instead of the shape.
 - **Features to links:** a layer becomes a copy with a `geosonify` link field, or one link holding every feature (the `LINK` output). You choose the precision, the side type, a label field, and whether the links are private. Colours come from the fields, not the map.
 - **Cover with grid cells** and **Codes to grid cells**: see *Grid cells* above.
 
@@ -92,6 +95,6 @@ Each cell carries `gs_code`, `gs_grid`, `gs_level`, `gs_width` (metres, of the s
 
 ## Files
 
-`SCHEMA.md` (the layers and fields), `core.py` (links ⇄ layers, no buttons), `gis.py` (the schema: layers, added points, restoring unchanged features), `compat.py` (QGIS 3 and 4 names), `picture.py` (pictures), `grids.py` (grid cells), `expressions.py`, `processing_provider.py`, `plugin.py` (the buttons, options and drop handler), `icons/`. The links are read and written by the bundled copy of the `geosonify` Python package (`vendor/geosonify`, the same files as `packages/python/geosonify/src/geosonify`).
+`SCHEMA.md` (the layers and fields), `core.py` (links ⇄ layers, no buttons), `gis.py` (the schema: layers, added points, restoring unchanged features), `compat.py` (QGIS 3 and 4 names), `picture.py` (pictures), `grids.py` (grid cells), `corridor.py` (distances and ellipses), `expressions.py`, `processing_provider.py`, `plugin.py` (the buttons, options and drop handler), `icons/`. The links are read and written by the bundled copy of the `geosonify` Python package (`vendor/geosonify`, the same files as `packages/python/geosonify/src/geosonify`).
 
 Install from the repository: zip this folder (the zip must contain the `geosonify_links` folder itself, without `__pycache__` folders). Then, in QGIS, choose Plugins → Manage and Install Plugins… → Install from ZIP. Under Settings in that window, tick *Show also experimental plugins*.

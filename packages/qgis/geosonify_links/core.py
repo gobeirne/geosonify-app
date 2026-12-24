@@ -15,6 +15,7 @@ features restored from their link, changed ones as they stand, styles as drawn,
 from fields, or none); this module checks the result at the chosen precision,
 adds the picture and imagery, and writes the link, private if asked.
 """
+import importlib
 import math
 import os
 import re
@@ -22,7 +23,15 @@ import sys
 from functools import lru_cache
 from urllib.parse import quote, unquote
 
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), 'vendor'))
+# The bundled package, and only that. QGIS keeps modules from outside the plugin
+# folder's own package in memory when a plugin is upgraded, so without this a new
+# version would run on the old version's copy until QGIS restarts.
+_VENDOR = os.path.join(os.path.dirname(__file__), 'vendor')
+sys.path[:] = [p for p in sys.path if os.path.normcase(os.path.normpath(p or '.')) != os.path.normcase(os.path.normpath(_VENDOR))]
+sys.path.insert(0, _VENDOR)
+for _m in [m for m in sys.modules if m == 'geosonify' or m.startswith('geosonify.')]:
+    del sys.modules[_m]
+importlib.invalidate_caches()
 
 import geosonify as gs                                     # noqa: E402  bundled copy
 from geosonify.decode import PALETTE                       # noqa: E402
@@ -33,7 +42,7 @@ from qgis.core import (QgsCoordinateReferenceSystem, QgsCoordinateTransform, Qgs
                        QgsSettings, QgsRasterLayer, QgsGeometryCollection)
 from . import compat as C                                  # noqa: E402
 
-VERSION = '0.5.1'
+VERSION = '0.6.2'
 WGS84 = QgsCoordinateReferenceSystem('EPSG:4326')
 SHAPE_COLOUR = '#800080'          # the app's shape colour (CSS purple)
 SIDE_WIDTH_PX = 4                 # the app's width for a coloured side with no w
@@ -320,7 +329,12 @@ def parse_link(link, passphrase=None):
     cell = gs.cells.cell_of_link(q) if d is not None and 'point' in d else None      # &cell: the whole cell is shared
     if cell is not None and cell[1] > gs.cells.DRAW_LEVEL[cell[0]]:
         cell = None                                         # too small to outline: its centre
-    return {'cell': cell, 'q': q, 'decoded': d, 'labels': {int(k): v for k, v in ann['labels'].items()},
+    from . import corridor                              # within= and ell= (Dec 2026)
+    within = corridor.parse_within(params.get('within')) if d is not None else None
+    ell = corridor.parse_ellipse(params.get('ell')) if d is not None and 'point' in d and cell is None else None
+    unread = [k for k, v in (('within', within), ('ell', ell)) if d is not None and params.get(k) and v is None
+              and (k == 'within' or ('point' in d and cell is None))]
+    return {'within': within, 'ellipse': ell, 'unread': unread, 'cell': cell, 'q': q, 'decoded': d, 'labels': {int(k): v for k, v in ann['labels'].items()},
             'styles': ann['styles'], 'params': params, 'privacy': privacy}
 
 
@@ -350,7 +364,7 @@ def link_to_layers(link, name=None):
     """A link to its vector layers (those with features), for callers that want only the vector part."""
     from . import gis
     lay = gis.build_layers(parse_link(link), name or 'Geosonify', options()['geometry'], options()['tolerance'])
-    return [lay[k] for k in ('areas', 'lines', 'points', 'edges', 'marks') if lay[k] is not None]
+    return [lay[k] for k in ('areas', 'lines', 'points', 'edges', 'marks', 'within') if lay[k] is not None]
 
 
 def title_for(info):
@@ -362,6 +376,8 @@ def title_for(info):
         return 'Geosonify picture'
     if info.get('cell'):
         return 'Geosonify cell ' + gs.cells.code(info['cell'])
+    if info.get('ellipse'):
+        return 'Geosonify ellipse'
     if 'point' in d:
         return 'Geosonify place'
     if 'shape' in d:
@@ -376,6 +392,62 @@ def title_for(info):
 
 
 # ── map imagery (basemap=) ──────────────────────────────────────────────
+# Tile services that may ask for a key: the parameter it goes in, and where a
+# person gets one. LINZ serves QGIS without one (seen 24 Dec 2026), so a key is
+# asked for only if the service refuses. A link never holds a key; a person's
+# own is kept in QGIS's settings on their computer.
+KEYED = {
+    'basemaps.linz.govt.nz': {'param': 'api', 'name': 'LINZ Basemaps', 'where':
+                              'Open basemaps.linz.govt.nz, open its menu, and copy the XYZ address it shows. Paste the whole '
+                              'address here (or just the key: the part after api=). It is free, with no sign-up, and lasts 90 days.'},
+    'api.maptiler.com': {'param': 'key', 'name': 'MapTiler', 'where':
+                         'MapTiler gives a free key with an account, at cloud.maptiler.com under API keys.'},
+}
+
+
+def tile_key(host):
+    return str(QgsSettings().value('geosonify_links/key/' + host, '') or '')
+
+
+def set_tile_key(host, text):
+    """Keep a person's own key for a tile service; text may be a whole address
+    holding it. Returns the key ('' clears it)."""
+    t = str(text or '').strip()
+    m = re.search(r'[?&]%s=([^&\s]+)' % KEYED[host]['param'], t)
+    key = unquote(m.group(1)) if m else t
+    if key and not re.fullmatch(r'[A-Za-z0-9_-]{8,100}', key):
+        raise ValueError('that does not look like a %s key' % KEYED[host]['name'])
+    QgsSettings().setValue('geosonify_links/key/' + host, key)
+    return key
+
+
+def _with_key(url):
+    h = (_host(url) or '').lower()
+    k = tile_key(h) if h in KEYED else ''
+    return url + ('&' if '?' in url else '?') + KEYED[h]['param'] + '=' + quote(k, safe='') if k else url
+
+
+def without_key(url):
+    """A tile address as a link may carry it: a known service's key taken out."""
+    h = (_host(url or '') or '').lower()
+    if h not in KEYED:
+        return url
+    base, _, q = url.partition('?')
+    q = '&'.join(p for p in q.split('&') if p and not p.lower().startswith(KEYED[h]['param'] + '='))
+    return base + ('?' + q if q else '')
+
+
+def key_refused(url):
+    """True if the tile service turns this address's key away (one small tile is asked for)."""
+    from qgis.core import QgsBlockingNetworkRequest
+    from qgis.PyQt.QtCore import QUrl
+    from qgis.PyQt.QtNetwork import QNetworkRequest
+    r = QgsBlockingNetworkRequest()
+    r.get(QNetworkRequest(QUrl(url.replace('{z}', '6').replace('{x}', '62').replace('{y}', '40'))))
+    code = r.reply().attribute(C.HTTP_STATUS)
+    return code in (400, 401, 403)
+
+
 def imagery_layer(value):
     """The link's basemap= value to an XYZ tile layer, or (None, note)."""
     v = (value or '').strip()
@@ -397,6 +469,7 @@ def imagery_layer(value):
             return None, 'the link\'s map imagery (%s) is a service QGIS adds differently; open the link in the browser to see it' % _host(url)
         url = url.replace('{s}', 'a').replace('{r}', '')
         name, attrib, zmax = 'Imagery from ' + _host(url), '', 22
+    url = _with_key(url)
     src = 'type=xyz&url=%s&zmax=%d&zmin=0' % (quote(url, safe=''), zmax)
     lyr = QgsRasterLayer(src, name, 'wms')
     lyr.setCustomProperty(ROLE, 'imagery')
@@ -434,13 +507,16 @@ def xyz_url(layer):
 
 
 def imagery_param(project=None, canvas_layers=None):
-    """basemap= for the lowest visible XYZ layer: ('&basemap=…' or '', note)."""
+    """basemap= for the map under the shapes: the topmost visible one that came
+    with a link, else the lowest visible XYZ layer: ('&basemap=…' or '', note)."""
     layers = canvas_layers
     if layers is None:
         project = project or QgsProject.instance()
         root = project.layerTreeRoot()
         layers = [n.layer() for n in root.findLayers() if n.isVisible() and n.layer() is not None]
-    urls = [u for u in (xyz_url(l) for l in layers) if u]
+    layers = [l for l in layers if xyz_url(l)]
+    own = [l for l in layers if l.customProperty(ROLE) == 'imagery']
+    urls = [without_key(xyz_url(l)) for l in (own[:1] or layers)]
     if not urls:
         return '', None
     url = urls[-1]                                       # the bottom one: the base map
@@ -625,6 +701,9 @@ def selection_to_link(selection, levels=None, sides=None, colours=None, private=
             else:
                 q = encode_groups(c['groups'], levels, c['labels'], c['styles'], notes)
                 summary['precision'] = _check(q, c['groups'], levels, None, notes)
+        if q and c.get('within'):
+            q += '&within=' + c['within']
+            summary['within'] = c['within']
         summary.update(features=c.get('features', 1), layers=c.get('layers', 1), labels=len(c['labels']),
                        styles=len(c['styles']), restored=c.get('restored', 0), changed=c.get('changed', 0),
                        vertices=sum(len(g['pts']) for g in c['groups']))
@@ -767,6 +846,9 @@ def link_geometry(link, densify=False, passphrase=None, tolerance=0.5):
     if info.get('cell'):
         from . import grids
         return grids.cell_geometry(info['cell'])
+    if info.get('ellipse'):
+        from . import corridor
+        return QgsGeometry.fromPolygonXY([_xy(corridor.ellipse_ring(d['point'], info['ellipse']))])
     if 'point' in d:
         return QgsGeometry.fromPointXY(QgsPointXY(d['point'][1], d['point'][0]))
     if 'shape' in d:
@@ -836,7 +918,7 @@ def open_link(link, title=None, picture=True, imagery=True, getter=None, passphr
     info = parse_link(link, passphrase)
     title = title or title_for(info)
     lay = gis.build_layers(info, title, geometry, tolerance)
-    notes = []
+    notes = ['the link\'s %s= could not be read, so it is not shown' % k for k in info['unread']]
     pic_layer = page = None
     prm = info['params']
     if picture and prm.get('pic') and prm.get('picfit'):
@@ -856,7 +938,7 @@ def open_link(link, title=None, picture=True, imagery=True, getter=None, passphr
         img, note = imagery_layer(prm['basemap'])
         if note:
             notes.append(note)
-    vectors = [lay[k] for k in ('marks', 'edges', 'points', 'lines', 'areas') if lay[k] is not None]
+    vectors = [lay[k] for k in ('marks', 'edges', 'points', 'lines', 'areas', 'within') if lay[k] is not None]
     counts = {k: (lay[k].featureCount() if lay[k] is not None else 0) for k in ('areas', 'lines', 'points', 'marks', 'edges')}
     counts['labels'] = len([i for i in info['labels'] if i < len(lay['vertices'])])
     counts['paths'] = len({f['gs_part'] for f in lay['lines'].getFeatures()}) if lay['lines'] is not None else 0
@@ -870,6 +952,9 @@ def describe(opened):
     if opened['info'].get('cell'):
         from . import grids
         bits.append(grids.describe_cell(opened['info']['cell']))
+    elif opened['info'].get('ellipse'):
+        from . import corridor
+        bits.append(corridor.describe_ellipse(opened['info']['ellipse']))
     elif c['areas']:
         bits.append('%d area%s' % (c['areas'], '' if c['areas'] == 1 else 's'))
     if c['paths']:
@@ -881,6 +966,9 @@ def describe(opened):
         bits.append('%d label%s' % (c['labels'], '' if c['labels'] == 1 else 's'))
     if c['edges']:
         bits.append('coloured edges')
+    if opened['info'].get('within'):
+        from . import corridor
+        bits.append('the area ' + corridor.describe_within(opened['info']['within']))
     if opened['picture'] is not None:
         bits.append('a picture')
     if opened['imagery'] is not None:

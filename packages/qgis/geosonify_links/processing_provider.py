@@ -19,7 +19,7 @@ from qgis.core import (QgsProcessingAlgorithm, QgsProcessingProvider, QgsProcess
 from . import compat as C
 from qgis.PyQt.QtGui import QIcon
 
-from . import core, grids
+from . import core, corridor, grids
 
 ICON = os.path.join(os.path.dirname(__file__), 'icon.svg')
 PRECISIONS = [(7, 'about 10 m (7 levels)'), (8, 'about 1.3 m (8 levels, the app\'s default)'),
@@ -43,7 +43,7 @@ class _Alg(QgsProcessingAlgorithm):
 
 
 class LinksToFeatures(_Alg):
-    INPUT, FIELD, DENSIFY, TOLERANCE = 'INPUT', 'FIELD', 'DENSIFY', 'TOLERANCE'
+    INPUT, FIELD, DENSIFY, TOLERANCE, WITHIN = 'INPUT', 'FIELD', 'DENSIFY', 'TOLERANCE', 'WITHIN'
     POINTS, LINES, AREAS = 'POINTS', 'LINES', 'AREAS'
 
     def name(self):
@@ -68,6 +68,7 @@ class LinksToFeatures(_Alg):
         self.addParameter(QgsProcessingParameterBoolean(self.DENSIFY, 'Add points along geodesic and rhumb sides (GIS-ready)', True))
         self.addParameter(QgsProcessingParameterNumber(self.TOLERANCE, 'Largest departure of a side from its true path (m)',
                                                        C.NUMBER_DOUBLE, 0.5, minValue=0.01))
+        self.addParameter(QgsProcessingParameterBoolean(self.WITHIN, 'For links with a distance (within=), give the area within it instead of the shape', False))
         for key, label in ((self.POINTS, 'Points'), (self.LINES, 'Lines'), (self.AREAS, 'Areas')):
             self.addParameter(QgsProcessingParameterFeatureSink(key, label, optional=True, createByDefault=True))
 
@@ -85,7 +86,8 @@ class LinksToFeatures(_Alg):
             sink, dest = self.parameterAsSink(parameters, key, context, fields, wkb, core.WGS84)
             sinks[key] = sink; ids[key] = dest
         total = src.featureCount() or 1
-        done = skipped = 0
+        widen = self.parameterAsBool(parameters, self.WITHIN, context)
+        done = skipped = narrow = 0
         for n, f in enumerate(src.getFeatures()):
             if feedback.isCanceled():
                 break
@@ -94,7 +96,9 @@ class LinksToFeatures(_Alg):
             if link is None or str(link).strip() == '':
                 continue
             try:
-                g = core.link_geometry(str(link), densify=densify, tolerance=tol)
+                info = core.parse_link(str(link))
+                g = corridor.of_link(info) if widen and info['within'] else core.link_geometry(str(link), densify=densify, tolerance=tol)
+                narrow += bool(info['within'] and not widen)
             except Exception as e:
                 skipped += 1
                 feedback.pushWarning('row %d skipped: %s' % (f.id(), e))
@@ -114,6 +118,8 @@ class LinksToFeatures(_Alg):
                 out = QgsFeature(fields); out.setGeometry(geom); out.setAttributes(f.attributes())
                 sinks[key].addFeature(out, C.FAST_INSERT)
             done += 1
+        if narrow:
+            feedback.pushInfo('%d of them carry a distance (within=): the shape alone was written. Tick the within= box for the area' % narrow)
         feedback.pushInfo('%d link%s read, %d skipped' % (done, '' if done == 1 else 's', skipped))
         return {k: v for k, v in ids.items() if v}
 

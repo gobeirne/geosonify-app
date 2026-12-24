@@ -44,7 +44,8 @@ MARK_FIELDS = [('gs_id', C.STRING), ('gs_index', C.INT), ('label', C.STRING), ('
                ('marker_sz', C.DOUBLE), ('dash', C.BOOL), ('gs_ver', C.INT)]
 EDGE_FIELDS = [('gs_id', C.STRING), ('gs_from', C.INT), ('gs_to', C.INT), ('stroke', C.STRING),
                ('stroke_w', C.DOUBLE), ('dash', C.BOOL), ('gs_sides', C.STRING), ('gs_ver', C.INT)]
-ALIASES = {'gs_id': 'Link identity', 'gs_part': 'Part of link', 'gs_seq': 'Section', 'gs_first': 'First vertex in link',
+WITHIN_FIELDS = [('gs_id', C.STRING), ('gs_within', C.STRING), ('within_m', C.DOUBLE), ('gs_ver', C.INT)]
+ALIASES = {'gs_within': 'Distance, as in the link', 'within_m': 'Distance (m)', 'gs_id': 'Link identity', 'gs_part': 'Part of link', 'gs_seq': 'Section', 'gs_first': 'First vertex in link',
            'gs_sides': 'Side types (G geodesic, R rhumb, L straight)', 'gs_shape': 'Original form',
            'gs_link': 'Link (query)', 'gs_ver': 'Schema version', 'stroke': 'Colour', 'stroke_w': 'Width (px)',
            'dash': 'Dashed', 'label': 'Label', 'marker': 'Marker colour', 'marker_sz': 'Marker size (px)',
@@ -153,7 +154,7 @@ def build_layers(info, title='Geosonify', geometry='gis', tol=DEFAULT_TOLERANCE_
     needed) or 'editable' (the link's own vertices only)."""
     d, q = info['decoded'], info['q']
     gid = link_id(q)
-    out = {'areas': None, 'lines': None, 'points': None, 'marks': None, 'edges': None, 'vertices': [], 'gs_id': gid}
+    out = {'areas': None, 'lines': None, 'points': None, 'marks': None, 'edges': None, 'within': None, 'vertices': [], 'gs_id': gid}
     if d is None:
         return out
     L = {'areas': _layer('Polygon', '%s areas' % title, GEOM_FIELDS + STYLE_FIELDS, 'areas'),
@@ -186,6 +187,13 @@ def build_layers(info, title='Geosonify', geometry='gis', tol=DEFAULT_TOLERANCE_
         g = grids.cell_ring_geometry(info['cell'])
         _add(L['areas'], g, dict(common(0, 0, 0, 'L' * (len(g.asPolygon()[0]) - 1), K.gs.cells.query(info['cell'])),
                                  **_style_of(None)))
+        vertices = [tuple(d['point'])]
+    elif info.get('ellipse'):                    # an ellipse round the link's point
+        from . import corridor
+        ring = corridor.ellipse_ring(d['point'], info['ellipse'])
+        core = next(p for p in q.split('&') if re.match(r'^(b64|hphex|hp64|rhealpix)', p))
+        _add(L['areas'], QgsGeometry.fromPolygonXY([K._xy(ring)]),
+             dict(common(0, 0, 0, 'L' * (len(ring) - 1), core + '&ell=' + info['ellipse']['text']), **_style_of(None)))
         vertices = [tuple(d['point'])]
     elif 'point' in d:
         vertices = [tuple(d['point'])]
@@ -281,9 +289,17 @@ def build_layers(info, title='Geosonify', geometry='gis', tol=DEFAULT_TOLERANCE_
                       **_style_of(r['st'], SIDE_PX)))
         out['edges'] = e
 
+    if info.get('within'):                       # every place within a distance of the shape
+        from . import corridor
+        w = _layer('MultiPolygon', '%s %s' % (title, corridor.describe_within(info['within'])), WITHIN_FIELDS, 'within')
+        g = corridor.of_link(info)
+        g.convertToMultiType()
+        _add(w, g, dict(gs_id=gid, gs_within=info['within']['text'], within_m=info['within']['m'], gs_ver=SCHEMA_VERSION))
+        out['within'] = w
+
     for key in ('areas', 'lines', 'points'):
         out[key] = L[key] if L[key].featureCount() else None
-    for key in ('areas', 'lines', 'points', 'marks', 'edges'):
+    for key in ('areas', 'lines', 'points', 'marks', 'edges', 'within'):
         if out[key] is not None:
             out[key].updateExtents()
             style_layer(out[key], key, editable=(geometry == 'editable'), tol=tol)
@@ -304,7 +320,9 @@ def style_layer(lyr, role, editable=False, tol=DEFAULT_TOLERANCE_M):
     width = 'if("stroke" is null, %d, coalesce("stroke_w", %d)) * %.6f'
     dash = 'if("dash", \'dash\', \'solid\')'
     generator = editable and role in ('areas', 'lines', 'edges') and _any_drawing(lyr, tol)
-    if role in ('lines', 'edges'):
+    if role == 'within':
+        lyr.setRenderer(QgsSingleSymbolRenderer(QgsFillSymbol.createSimple({'color': '128,0,128,70', 'outline_style': 'no'})))
+    elif role in ('lines', 'edges'):
         sub = QgsLineSymbol.createSimple({'line_color': '128,0,128,255', 'line_width': str(LINE_PX * mm),
                                           'line_width_unit': 'MM', 'capstyle': 'round', 'joinstyle': 'round'})
         sl = sub.symbolLayer(0)
@@ -381,12 +399,14 @@ def _has(layer, name):
 
 
 def role_of(layer):
-    """'marks', 'edges', 'gs' (a geometry layer of this schema), 'cells' (grid
+    """'marks', 'edges', 'within' (a link's corridor), 'gs' (a geometry layer of this schema), 'cells' (grid
     cells, from the Processing tools), 'app' (the app's GeoJSON export, old field names), or 'plain'."""
     if _has(layer, 'gs_index'):
         return 'marks'
     if _has(layer, 'gs_from'):
         return 'edges'
+    if _has(layer, 'gs_within'):
+        return 'within'
     if _has(layer, 'gs_id'):
         return 'gs'
     if _has(layer, 'gs_code') and _has(layer, 'gs_grid'):
@@ -683,8 +703,14 @@ def collect(selection, context_layers=(), styling='map', sides='auto', tol=DEFAU
     styler = Styler(styling)
     items, ann = [], []
     gids_selected = []
+    # A corridor selected with the shape it belongs to travels as within=; on its
+    # own it is an area like any other.
+    shapes = {_val(f, 'gs_id') for l, fs in selection if role_of(l) == 'gs' for f in fs}
     for layer, feats in selection:
         role = role_of(layer)
+        if role == 'within':
+            feats = [f for f in feats if _val(f, 'gs_id') not in shapes]
+            role = 'plain'
         styler.start(layer)
         xf = QgsCoordinateTransform(layer.crs(), K.WGS84, QgsProject.instance().transformContext())
         for f in feats:
@@ -744,6 +770,8 @@ def collect(selection, context_layers=(), styling='map', sides='auto', tol=DEFAU
                 if id(f) not in seen:
                     ann.append((layer, f))
 
+    within = _within(layers_all, gids_selected, items, notes)
+
     # order: features of one link in link order, others as selected
     order = []
     for it in items:
@@ -755,7 +783,7 @@ def collect(selection, context_layers=(), styling='map', sides='auto', tol=DEFAU
                if it['gid'] else (rank[None], 0, 0))
 
     # one unchanged circle, rectangle or graticule: its own form
-    cell = len(items) == 1 and str(items[0].get('core') or '').endswith('&cell')
+    cell = len(items) == 1 and bool(re.search(r'&(cell$|ell=)', str(items[0].get('core') or '')))
     if len(items) == 1 and items[0].get('core') and (not ann or cell):
         labels = {}
         if cell:                                            # a cell's label is on its centre, vertex 0 of its link
@@ -764,7 +792,7 @@ def collect(selection, context_layers=(), styling='map', sides='auto', tol=DEFAU
             if own and not labels:
                 labels = {0: own[:60]}
             styler.stop()
-        return {'core': items[0]['core'], 'groups': items[0]['groups'], 'labels': labels, 'styles': [], 'features': 1,
+        return {'core': items[0]['core'], 'groups': items[0]['groups'], 'labels': labels, 'styles': [], 'within': within, 'features': 1,
                 'layers': 1, 'restored': 1, 'changed': 0}
 
     # join consecutive sections of one line
@@ -828,7 +856,7 @@ def collect(selection, context_layers=(), styling='map', sides='auto', tol=DEFAU
     for r in K._merge_ranges(sst, sides_ok):
         styles.append({'on': 'sides', 'from': r['from'], 'to': r['to'], 'colour': K._short(r['st']['colour']),
                        'width': r['st'].get('width'), 'dash': r['st'].get('dash')})
-    return {'groups': groups, 'labels': labels, 'styles': styles, 'annotations': bound,
+    return {'groups': groups, 'labels': labels, 'styles': styles, 'annotations': bound, 'within': within,
             'features': len(items), 'layers': len({id(it['layer']) for it in items}),
             'restored': sum(1 for it in items if it['orig'] is not None), 'changed': sum(1 for it in items if it.get('changed'))}
 
@@ -863,6 +891,8 @@ def _restore(f, kind, rings, link, tol):
             if K._approx_m(p, (d['point'][0], K._near(d['point'][1], p[1]))) <= SAME_M:
                 return [{'pts': [tuple(d['point'])], 'modes': [], 'hole': False}], [[0]], None
         shape = _val(f, 'gs_shape')
+        if kind == 'area' and shape and '&ell=' in str(shape):
+            return _restore_ellipse(str(shape), d, rings)
         if kind == 'area' and shape and str(shape).endswith('&cell'):
             return _restore_cell(str(shape), '', rings)
         if kind == 'area' and shape and 'shape' in d:
@@ -908,6 +938,37 @@ def _restore(f, kind, rings, link, tol):
         origs.append(list(range(start, start + n)))
         start += n
     return out, origs, None
+
+
+def _within(layers, gids, items, notes):
+    """The within= of the link whose shape is being copied, from its corridor
+    layer (a visible one: context layers are the visible ones), or None."""
+    found = {}
+    for l in layers:
+        if role_of(l) == 'within':
+            for f in l.getFeatures():
+                if _val(f, 'gs_id') in gids and _val(f, 'gs_within'):
+                    found[_val(f, 'gs_id')] = str(_val(f, 'gs_within'))
+    if not found:
+        return None
+    from . import corridor
+    one = set(found.values())
+    if len(one) == 1 and {it['gid'] for it in items} == set(found) and corridor.parse_within(next(iter(one))):
+        return next(iter(one))
+    notes.append('a link has one within= distance for everything in it, so the corridor was left out of this mixed selection')
+    return None
+
+
+def _restore_ellipse(shape, d, rings):
+    from . import corridor
+    core, _, v = shape.partition('&ell=')
+    e = corridor.parse_ellipse(v)
+    if not e or 'point' not in d or len(rings) != 1 or len(rings[0]) != 1:
+        return None
+    want, now = corridor.ellipse_ring(d['point'], e), rings[0][0]
+    if len(want) != len(now) or any(K._approx_m(a, (b[0], K._near(b[1], a[1]))) > SAME_M for a, b in zip(want, now)):
+        return None
+    return [{'pts': K._unwrap(now), 'modes': ['L'] * (len(now) - 1), 'hole': False}], [list(range(len(now)))], shape
 
 
 def _restore_cell(code, grid, rings):

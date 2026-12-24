@@ -9,6 +9,7 @@ that exists, newest first, so the plugin runs on both.
 from qgis.core import (Qgis, QgsSymbolLayer, QgsProcessing, QgsProcessingParameterField, QgsFeatureSink,
                        QgsBlockingNetworkRequest, QgsProcessingParameterNumber, QgsProcessingParameterDefinition)
 from qgis.PyQt.QtCore import Qt
+from qgis.PyQt.QtNetwork import QNetworkRequest
 
 try:                                            # Qt 6 moved QAction to QtGui
     from qgis.PyQt.QtGui import QAction         # noqa: F401
@@ -75,6 +76,8 @@ NUMBER_INTEGER = first((Qgis, 'ProcessingNumberParameterType.Integer'), (QgsProc
 PARAM_ADVANCED = first((Qgis, 'ProcessingParameterFlag.Advanced'), (QgsProcessingParameterDefinition, 'Flag.FlagAdvanced'),
                        (QgsProcessingParameterDefinition, 'FlagAdvanced'))
 NET_OK = first((QgsBlockingNetworkRequest, 'ErrorCode.NoError'), (QgsBlockingNetworkRequest, 'NoError'))
+
+HTTP_STATUS = QNetworkRequest.Attribute.HttpStatusCodeAttribute
 
 # Qt
 SOLID = Qt.PenStyle.SolidLine
