@@ -4,14 +4,16 @@ virtual fields, geometry generators and Processing:
 
   geosonify_link(geometry[, precision])   a link for a geometry in the layer's CRS
   geosonify_geometry(link)                a link's shapes as one geometry (EPSG:4326)
+  geosonify_cell(code[, grid])            a grid cell's outline (EPSG:4326)
+  geosonify_code(point, grid, level)      the code of the cell a point is in
   geosonify_display(geometry, sides)      a geometry in EPSG:4326 with its geodesic (G)
                                           and rhumb (R) sides followed, for drawing
 """
 from qgis.core import QgsExpression, QgsExpressionFunction, QgsCoordinateReferenceSystem, QgsGeometry
 
-from . import core
+from . import core, grids
 
-NAMES = ('geosonify_link', 'geosonify_geometry', 'geosonify_display')
+NAMES = ('geosonify_link', 'geosonify_geometry', 'geosonify_cell', 'geosonify_code', 'geosonify_display')
 
 
 class _Function(QgsExpressionFunction):
@@ -101,6 +103,57 @@ def _geometry(values, context, parent):
         return None
 
 
+def _cell(values, context, parent):
+    """
+    The outline of a grid cell, in EPSG:4326, from its code or a link to it.
+    A cell that crosses 180 degrees comes in two parts.
+    <h4>Syntax</h4>
+    <p><b>geosonify_cell</b>(<i>code</i>[, <i>grid</i>])</p>
+    <h4>Arguments</h4>
+    <p><i>code</i>: an rHEALPix code (<code>S36610</code>), a HEALPix code with its order (<code>95625281C9B@20</code>),
+    a Base64 code, or a link or query holding one (<code>rhealpix=S36610&amp;cell</code>).<br>
+    <i>grid</i>: 'healpix', 'hp64', 'rhealpix' or 'b64'. Needed only for a bare code that doesn't show which grid it is
+    in (any Base64 code, or a HEALPix code without @).</p>
+    <h4>Examples</h4>
+    <p><b>geosonify_cell('S36610')</b><br><b>geosonify_cell("my_code", 'b64')</b><br>
+    <b>geosonify_cell(left('S3661086880', 6))</b>: the larger rHEALPix cell round a smaller one</p>
+    """
+    code = values[0] if values else None
+    if code is None or str(code).strip() == '':
+        return None
+    try:
+        return grids.cell_geometry(grids.G.parse(code, grids.grid_name(values[1] if len(values) > 1 else None)))
+    except Exception as e:
+        parent.setEvalErrorString(str(e))
+        return None
+
+
+def _code(values, context, parent):
+    """
+    The code of the grid cell a point is in. The point is read in the layer's
+    coordinate system.
+    <h4>Syntax</h4>
+    <p><b>geosonify_code</b>(<i>point</i>, <i>grid</i>, <i>level</i>)</p>
+    <h4>Arguments</h4>
+    <p><i>point</i>: usually <code>$geometry</code> of a point layer, or <code>centroid($geometry)</code>.<br>
+    <i>grid</i>: 'healpix', 'rhealpix' or 'b64'.<br>
+    <i>level</i>: the HEALPix order (1 to 999), rHEALPix resolution (1 to 631) or Base64 level (1 to 19).</p>
+    <h4>Example</h4>
+    <p><b>geosonify_code($geometry, 'rhealpix', 8)</b> → 'S36610868', a cell of about 2 km². Points with the same code
+    are in the same cell, so grouping by it counts points in equal areas.</p>
+    """
+    if not isinstance(values[0], QgsGeometry) or values[0].isEmpty():
+        return None
+    try:
+        grid = grids.grid_name(values[1])
+        if grid is None or grid == 'hp64':
+            raise ValueError("the grid is 'healpix', 'rhealpix' or 'b64'")
+        return grids.point_code(values[0], _layer_crs(context), grid, int(values[2]))
+    except Exception as e:
+        parent.setEvalErrorString(str(e))
+        return None
+
+
 def _display(values, context, parent):
     """
     A line or area in EPSG:4326 with points added along its geodesic and rhumb
@@ -124,6 +177,8 @@ def _help(fn):
 FUNCTIONS = (
     _Function('geosonify_link', -1, _help(_link), _link, handles_null=True),
     _Function('geosonify_geometry', 1, _help(_geometry), _geometry),
+    _Function('geosonify_cell', -1, _help(_cell), _cell),
+    _Function('geosonify_code', 3, _help(_code), _code),
     _Function('geosonify_display', 2, _help(_display), _display, handles_null=True),
 )
 

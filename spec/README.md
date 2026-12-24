@@ -47,7 +47,7 @@ The specification as a whole is versioned (this is v1.0); each document also car
 ## Implementations
 
 - `spec/core-profile-v1-reference.js`: the reference decoder for the core profile; `packages/js/geosonify-decode/index.js` is the same file, byte for byte (npm package `geosonify-decode`, version 1.5.0).
-- `packages/python/geosonify`: a dependency-free Python package (PyPI package `geosonify`, version 1.5.0): a port of the reference decoder, passing the same vectors, with encoders that write what the app writes, GeoJSON and Shapely conversion, and Astropy helpers for sky links.
+- `packages/python/geosonify`: a dependency-free Python package (PyPI package `geosonify`, version 1.6.0): a port of the reference decoder, passing the same vectors, with encoders that write what the app writes, rHEALPix codes and links at every resolution, grid cells as polygons, GeoJSON and Shapely conversion, and Astropy helpers for sky links.
 - `tests/packages.test.js` fails if the npm copy, any copy of the vectors, or the vectors file itself drifts from the reference; `node tools/make-core-vectors.js` regenerates the vectors file.
 
 ## Running every check

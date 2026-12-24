@@ -625,7 +625,7 @@ const GISGrids = (function () {
   // the HEALPix projection, the polar-triangle rearrangement, then base-3
   // digits of the offset within the face. Verified against that library.
   //
-  // Depth (24 Dec 2026). That library stops at resolution 15 (70 cm cells, its
+  // Depth (24 Dec 2026). That library stops at resolution 15 (64 cm cells, its
   // default of a 1 m² finest cell), and this double path stays bit-identical to
   // it up to there (RHP_LIB_MAXRES). The grid itself has no last level, so codes
   // now go to resolution 631 (RHP_MAXRES), as deep as HEALPix's order 999:
@@ -992,7 +992,11 @@ const GISGrids = (function () {
       encode: (lat, lon, it) => rhpEncode(lat, lon, Math.max(1, Math.min(RHP_MAXRES, it))),
       decode: rhpDecode,
       // Every cell at a resolution has the same area: a square of this side.
-      cellMetres: it => { const w = RHP_W0 / Math.pow(3, Math.max(0, Math.min(RHP_MAXRES, it))); return { w, h: w }; },
+      // The projection's plane is not at true scale (areas on it are 3π/8 (1.18) times
+      // those on the ground), so the side is √(8/3π) of the cell's width there,
+      // as rhealpixdggs' cell_area(plane=False) gives it (B35, Dec 2026: the
+      // plane width was shown before, 8.5% too large; no code depends on it).
+      cellMetres: it => { const w = RHP_W0 * Math.sqrt(8 / (3 * PI)) / Math.pow(3, Math.max(0, Math.min(RHP_MAXRES, it))); return { w, h: w }; },
       cellRing: (lat, lon, it) => rhpRing(lat, lon, Math.max(1, Math.min(RHP_MAXRES, it))),
       levelOf: str => { const sq = rhpSquare(str); return sq && sq.res >= 1 ? sq.res : null; },
       exactArea: true,

@@ -2,7 +2,7 @@
 
 How the Geosonify Links plugin turns a link into ordinary GIS layers, and how it turns those layers back into a link. The aim: the layers look and behave like any other GIS data in QGIS, ArcGIS Pro or anything that reads a GeoPackage. Saved and reopened, they still give back the link they came from. Every feature carries `gs_ver = 1`.
 
-This describes what is implemented in plugin 0.4.0 (`gis.py`). The link format itself is the Geosonify core profile and is not changed by any of this.
+This describes what is implemented since plugin 0.4.0 (`gis.py`), with grid cells added in 0.5.0. The link format itself is the Geosonify core profile and is not changed by any of this.
 
 ## Layers
 
@@ -27,9 +27,15 @@ So an area stays one polygon, whatever colours its outline has: its area, holes 
 | `gs_seq` | integer | the section's position within its line, from 0. Always 0 for areas and points. |
 | `gs_first` | integer | the link vertex index of the feature's first vertex. |
 | `gs_sides` | text | how each side runs between the link's vertices: `G` geodesic, `R` rhumb, `L` straight in latitude and longitude. An area's rings are separated by `\|`. Empty for points. |
-| `gs_shape` | text | for a circle, rectangle or graticule, its own parameter (e.g. `b64c=…`), so an unchanged one is shared again in that form. Otherwise empty. |
+| `gs_shape` | text | for a circle, rectangle, graticule or whole grid cell, its own parameter (e.g. `b64c=…`, `rhealpix=S36610&cell`), so an unchanged one is shared again in that form. Otherwise empty. |
 | `gs_link` | text | the link's query, on the **first feature of the link only**. It is the reference for telling whether features have changed. |
 | `gs_ver` | integer | schema version, 1. |
+
+### Grid cells
+
+A link with `&cell` opens as one feature in **areas**: the cell's outline, with `gs_shape` holding the cell's own query. A label goes in **marks** at the cell's centre (`gs_index` 0).
+
+The Processing tools *Cover with grid cells* and *Codes to grid cells* write their own MultiPolygon layer, not one of the five above. Cells that cross 180° are cut there, into two parts. Its fields: `gs_code` (text), `gs_grid` (`HEALPix`, `rHEALPix` or `Base64`), `gs_level` (integer), `gs_width` (real, metres: the side of the square with the cell's area), `gs_ipix` (64-bit integer, the HEALPix NESTED pixel number, to order 29) and `geosonify` (the link). One such feature, unchanged, copies as its cell link. Several copy as areas.
 
 ### Style fields
 

@@ -20,15 +20,17 @@ import re
 from urllib.parse import quote
 
 from . import healpix as _hp
+from . import rhealpix as _rhp
 from .decode import A, decode_path, decode_code, decode_healpix
 
 __all__ = ['encode_code', 'encode_point', 'encode_path', 'encode_polygon', 'encode_points',
            'encode_circle', 'encode_rectangle', 'encode_graticule', 'annotations_query', 'link',
-           'DEFAULT_LEVELS', 'DEFAULT_ORDER', 'SITE']
+           'DEFAULT_LEVELS', 'DEFAULT_ORDER', 'SITE', 'LONG_LINK']
 
 DEFAULT_LEVELS = 8          # the app's Base64 card default
 DEFAULT_ORDER = 22          # the app's HEALPix card default (about 1.5 m)
 SITE = 'https://geosonify.org/'
+LONG_LINK = 3000            # longer links go in '#?' form, as the app writes them: the server refuses long queries
 FRAMES = ('icrs', 'galactic', 'ecliptic', 'date')
 
 
@@ -55,12 +57,22 @@ def encode_code(lat, lon, levels=DEFAULT_LEVELS):
 
 def _coder(grid, levels, order):
     """One function (lat, lon) -> code for the chosen grid, and the parameter stem."""
+    order = _order_for(grid, order)
     if grid == 'b64':
         return (lambda la, lo: encode_code(la, lo, levels)), 'b64', None
     if grid in ('hphex', 'hp64'):
         per = 2 if grid == 'hphex' else 3
         return (lambda la, lo: _hp.code(la, lo, order, grid, suffix=False)), grid, per
-    raise ValueError("grid must be 'b64', 'hphex' or 'hp64'")
+    if grid == 'rhealpix':
+        return (lambda la, lo: _rhp.code(la, lo, order)), grid, None
+    raise ValueError("grid must be 'b64', 'hphex', 'hp64' or 'rhealpix'")
+
+
+def _order_for(grid, order):
+    """The order asked for, or the grid's default (HEALPix order 22, rHEALPix resolution 14)."""
+    if order is not None:
+        return int(order)
+    return _rhp.DEFAULT_RESOLUTION if grid == 'rhealpix' else DEFAULT_ORDER
 
 
 # ── paths: the app's payload forms (index.html encodeDeltaPath) ──────────
@@ -247,13 +259,21 @@ def _group(points, coder, decode_one, modes=None):
 def _decoder(grid, order):
     if grid == 'b64':
         return decode_code
+    if grid == 'rhealpix':
+        return _rhp.centre
+    order = _order_for(grid, order)
     return lambda c: decode_healpix(c, grid, order)
 
 
 def _check_order(grid, order, per):
-    if grid != 'b64' and int(order) % per:
+    if per and _order_for(grid, order) % per:
         raise ValueError('a %s path needs an order that is a multiple of %d (each character holds %d levels)'
                          % (grid, per, per))
+
+
+def _earth_only(grid, ann):
+    if grid == 'rhealpix' and ann.get('frame') not in (None, 'earth'):
+        raise ValueError('rHEALPix is a grid on the Earth: use b64, hphex or hp64 on the sky')
 
 
 def _segment_flags(modes, nseg):
@@ -288,18 +308,23 @@ def _ranges(idx):
 
 
 # ── public encoders ──────────────────────────────────────────────────────
-def encode_point(lat, lon, levels=DEFAULT_LEVELS, grid='b64', order=DEFAULT_ORDER, **ann):
-    """A point. grid='hphex' or 'hp64' writes a HEALPix code at `order` (with @k)."""
+def encode_point(lat, lon, levels=DEFAULT_LEVELS, grid='b64', order=None, **ann):
+    """A point. grid='hphex' or 'hp64' writes a HEALPix code at `order` (with @k;
+    22 if not given); grid='rhealpix' an rHEALPix code at resolution `order` (14)."""
+    order = _order_for(grid, order)
+    _earth_only(grid, ann)
     if grid == 'b64':
         q = 'b64=' + encode_code(lat, lon, levels)
     elif grid in ('hphex', 'hp64'):
         q = grid + '=' + _hp.code(lat, lon, order, grid)
+    elif grid == 'rhealpix':
+        q = grid + '=' + _rhp.code(lat, lon, order)
     else:
-        raise ValueError("grid must be 'b64', 'hphex' or 'hp64'")
+        raise ValueError("grid must be 'b64', 'hphex', 'hp64' or 'rhealpix'")
     return q + annotations_query(**ann)
 
 
-def encode_path(points, modes=None, levels=DEFAULT_LEVELS, grid='b64', order=DEFAULT_ORDER, **ann):
+def encode_path(points, modes=None, levels=DEFAULT_LEVELS, grid='b64', order=None, **ann):
     """A line through `points` [(lat, lon), ...]. modes: None (all geodesic),
     one letter for every segment ('G' geodesic, 'R' rhumb, 'L' linear), or one
     letter per segment. Repeat the first point at the end to close it."""
@@ -308,12 +333,13 @@ def encode_path(points, modes=None, levels=DEFAULT_LEVELS, grid='b64', order=DEF
         raise ValueError('a path needs at least two points')
     coder, stem, per = _coder(grid, levels, order)
     _check_order(grid, order, per)
+    _earth_only(grid, ann)
     flag, linq, payload_modes = _segment_flags(modes, len(pts) - 1)
     value = _group(pts, coder, _decoder(grid, order), payload_modes)
     return stem + 'd' + flag + '=' + value + annotations_query(lin=linq, **ann)
 
 
-def encode_polygon(rings, levels=DEFAULT_LEVELS, grid='b64', order=DEFAULT_ORDER, linear=False, **ann):
+def encode_polygon(rings, levels=DEFAULT_LEVELS, grid='b64', order=None, linear=False, **ann):
     """An area. `rings` is one ring [(lat, lon), ...], or [outer, hole, hole, ...],
     or a list of such polygons (a multipolygon). Rings are closed for you.
     linear=True writes lin=* (edges straight in latitude and longitude, as
@@ -321,6 +347,7 @@ def encode_polygon(rings, levels=DEFAULT_LEVELS, grid='b64', order=DEFAULT_ORDER
     polys = _as_polygons(rings)
     coder, stem, per = _coder(grid, levels, order)
     _check_order(grid, order, per)
+    _earth_only(grid, ann)
     dec = _decoder(grid, order)
     parts = []
     for poly in polys:
@@ -351,10 +378,11 @@ def _as_polygons(rings):
     raise ValueError('rings: a ring of (lat, lon), a list of rings, or a list of polygons')
 
 
-def encode_points(points, levels=DEFAULT_LEVELS, grid='b64', order=DEFAULT_ORDER, **ann):
+def encode_points(points, levels=DEFAULT_LEVELS, grid='b64', order=None, **ann):
     """Separate points in one link (each a one-vertex group, section 3.2)."""
     coder, stem, per = _coder(grid, levels, order)
     _check_order(grid, order, per)
+    _earth_only(grid, ann)
     return stem + 'd=' + '~~~'.join(coder(la, lo) for la, lo in points) + annotations_query(**ann)
 
 
@@ -458,6 +486,10 @@ def annotations_query(labels=None, styles=None, frame=None, epoch=None, lin=None
     return out
 
 
-def link(query, site=SITE, private=False):
-    """A full link: site + '?' + query, or the private '#?' form (never sent to a server)."""
+def link(query, site=SITE, private=None):
+    """A full link: site + '?' + query, or the private '#?' form (never sent to
+    a server). By default, '#?' only when the link would be longer than
+    LONG_LINK, which the server can refuse; True or False chooses."""
+    if private is None:
+        private = len(site) + 1 + len(query) > LONG_LINK
     return site + ('#?' if private else '?') + query

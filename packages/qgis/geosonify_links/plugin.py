@@ -13,8 +13,8 @@ The plugin's buttons. Under Plugins → Geosonify Links, and on its toolbar:
                              and privacy (encrypted, grid passphrase, obfuscated)
 
 Also: drag a link from a browser onto the map to open it; the Processing
-algorithms (Geosonify in the toolbox); and the expression functions
-geosonify_link(), geosonify_geometry() and geosonify_display().
+algorithms (Geosonify in the toolbox), which also cover areas with grid cells;
+and the expression functions (geosonify_link(), geosonify_cell() and others).
 """
 import os
 import re
@@ -32,7 +32,7 @@ from . import compat as C
 from .compat import QAction
 
 MENU = '&Geosonify Links'
-LINKISH = re.compile(r'(geosonify\.org|^\??(b64[odrc]*|hphex[odrcj]*|hp64[odrcj]*|pic)=)', re.I)
+LINKISH = re.compile(r'(geosonify\.org|^\??(b64[odrc]*|hphex[odrcj]*|hp64[odrcj]*|rhealpix[dr]*|pic)=)', re.I)
 
 
 def looks_like_link(text):

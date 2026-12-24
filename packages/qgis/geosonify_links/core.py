@@ -33,7 +33,7 @@ from qgis.core import (QgsCoordinateReferenceSystem, QgsCoordinateTransform, Qgs
                        QgsSettings, QgsRasterLayer, QgsGeometryCollection)
 from . import compat as C                                  # noqa: E402
 
-VERSION = '0.2.0'
+VERSION = '0.5.1'
 WGS84 = QgsCoordinateReferenceSystem('EPSG:4326')
 SHAPE_COLOUR = '#800080'          # the app's shape colour (CSS purple)
 SIDE_WIDTH_PX = 4                 # the app's width for a coloured side with no w
@@ -58,7 +58,7 @@ DEFAULTS = {'levels': 8, 'sides': 'auto', 'styling': 'map', 'imagery': True, 'di
 STYLING = ('map', 'fields', 'none')
 PRIVACY = ('none', 'passphrase', 'obfuscated', 'passphrase+obfuscated', 'encrypted')
 LONG_WARN = 2000                  # some chat and mail apps cut links longer than this
-FRAGMENT_AUTO_CHARS = 8000        # as the app: longer links go in #? form (servers refuse long queries)
+FRAGMENT_AUTO_CHARS = gs.LONG_LINK   # as the app: longer links go in #? form (the server refuses long queries)
 
 
 def options():
@@ -277,7 +277,7 @@ def parse_link(link, passphrase=None):
     core_name = ''
     for part in q.split('&'):
         k = part.partition('=')[0]
-        if re.match(r'^(b64|hphex|hp64)[odrcj]*$', k):
+        if re.match(r'^(b64|hphex|hp64|rhealpix)[odrcj]*$', k):
             core_name = k; break
     obf = bool(re.match(r'^b64[drc]*o', core_name)) or (core_name.startswith('b64') and 'o' in core_name[3:])
     privacy = []
@@ -298,6 +298,11 @@ def parse_link(link, passphrase=None):
                                  'cards (words, music, emoji) instead. Open it in the browser')
         elif 'wrong passphrase' in msg:
             raise ValueError('wrong passphrase (or the link is damaged)')
+        elif 'rHEALPix' in msg:
+            raise ValueError('this link\'s codes are rHEALPix ones this plugin cannot read (%s). Open it in the browser' % msg)
+        elif core_name.startswith('rhealpix') and 'obfuscated' in msg:
+            raise ValueError('this link\'s rHEALPix codes are obfuscated, in a draft format that only the app reads. '
+                             'Open it in the browser')
         elif 'only Base64' in msg or 'obfuscated' in msg:
             raise ValueError('this link\'s codes are HEALPix ones hidden with a passphrase or obfuscation, which only '
                              'the app reads. Open it in the browser')
@@ -312,7 +317,10 @@ def parse_link(link, passphrase=None):
     if d is None and params.get('frame') not in (None, 'earth'):
         raise ValueError('this is a sky picture: open it in the browser')
     ann = gs.parse_annotations(q)
-    return {'q': q, 'decoded': d, 'labels': {int(k): v for k, v in ann['labels'].items()},
+    cell = gs.cells.cell_of_link(q) if d is not None and 'point' in d else None      # &cell: the whole cell is shared
+    if cell is not None and cell[1] > gs.cells.DRAW_LEVEL[cell[0]]:
+        cell = None                                         # too small to outline: its centre
+    return {'cell': cell, 'q': q, 'decoded': d, 'labels': {int(k): v for k, v in ann['labels'].items()},
             'styles': ann['styles'], 'params': params, 'privacy': privacy}
 
 
@@ -352,6 +360,8 @@ def title_for(info):
         return 'Geosonify: ' + first
     if d is None:
         return 'Geosonify picture'
+    if info.get('cell'):
+        return 'Geosonify cell ' + gs.cells.code(info['cell'])
     if 'point' in d:
         return 'Geosonify place'
     if 'shape' in d:
@@ -606,7 +616,7 @@ def selection_to_link(selection, levels=None, sides=None, colours=None, private=
         ctx = list(context_layers) + [l for l, _ in extra_annotations]
         c = gis.collect(selection, ctx, styling, sides, tolerance, notes)
         if c.get('core') and not (keyed or obf):
-            q = c['core']
+            q = c['core'] + gs.annotations_query(labels=c['labels'] or None)
         elif c['groups']:
             if keyed or obf:
                 q = gs.private.encode_groups([dict(g) for g in c['groups']], levels, passphrase if keyed else None, obf,
@@ -639,8 +649,8 @@ def selection_to_link(selection, levels=None, sides=None, colours=None, private=
     link = gs.link(q, private=private)
     if not private and len(link) > FRAGMENT_AUTO_CHARS:
         link = gs.link(q, private=True)
-        notes.append('the link is %s characters, so it is in #? form, as the app writes long links '
-                     '(servers refuse queries that long)' % format(len(link), ','))
+        notes.append('the link is %s characters, so it is in #? form, which opens at any length '
+                     '(the server can refuse a plain ? link that long)' % format(len(link), ','))
     if len(link) > LONG_WARN:
         notes.append('at %s characters, some chat and mail apps may cut it short; a lower precision in Options, '
                      'or fewer vertices, makes it shorter' % format(len(link), ','))
@@ -754,6 +764,9 @@ def link_geometry(link, densify=False, passphrase=None, tolerance=0.5):
     d = info['decoded']
     if d is None:
         raise ValueError('this link holds only a picture')
+    if info.get('cell'):
+        from . import grids
+        return grids.cell_geometry(info['cell'])
     if 'point' in d:
         return QgsGeometry.fromPointXY(QgsPointXY(d['point'][1], d['point'][0]))
     if 'shape' in d:
@@ -806,7 +819,7 @@ def geometry_link(geom, crs=None, levels=None, sides=None, private=False):
     lin = sides == 'linear' or (sides == 'auto' and crs.isGeographic())
     groups = _groups_of_geometry(g, lambda k, n: ['L' if lin else 'G'] * n)
     q = encode_groups(groups, levels)
-    return gs.link(q, private=private)
+    return gs.link(q, private=private or None)              # None: #? if it is long
 
 
 # ── opening a whole link ────────────────────────────────────────────────
@@ -854,7 +867,10 @@ def open_link(link, title=None, picture=True, imagery=True, getter=None, passphr
 def describe(opened):
     c = opened['counts']
     bits = []
-    if c['areas']:
+    if opened['info'].get('cell'):
+        from . import grids
+        bits.append(grids.describe_cell(opened['info']['cell']))
+    elif c['areas']:
         bits.append('%d area%s' % (c['areas'], '' if c['areas'] == 1 else 's'))
     if c['paths']:
         bits.append('%d path%s' % (c['paths'], '' if c['paths'] == 1 else 's') +

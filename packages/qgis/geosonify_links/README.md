@@ -17,6 +17,8 @@ Share places, paths and areas from QGIS as Geosonify links, and open such links 
 
 Every feature carries `gs_*` fields saying which link and which vertices it came from, and the colour, width and dash are plain fields (`stroke`, `stroke_w`, `dash`). The names are short enough for Shapefiles and ArcGIS. Saved to a GeoPackage with their styles, the layers still give back the same link after QGIS is closed and reopened, with no plugin memory needed.
 
+A link that shares a **whole cell** (`&cell`, as *Share less precisely* makes) opens as that cell's outline, with any label at its centre. HEALPix, rHEALPix and Base64 cells are read. An unchanged cell copies back as the same link.
+
 Sky links, and links only the app can read (word, music and emoji cards), are refused with a button that opens them in the browser.
 
 ## Making a link
@@ -42,23 +44,54 @@ These are the app's three private forms, read and written the same way. All thre
 - **Grid passphrase:** the grid is shuffled by the passphrase, so the link still opens without it, but somewhere else, and nothing can tell. With *Ask the recipient* on, the link carries `&pass`, so the app (and this plugin) asks for the passphrase first. The picture's and imagery's addresses stay readable.
 - **Obfuscated** (`b64o=`, `b64od=`): a public jumble, so nearby places don't look alike. It needs no passphrase, and anyone can undo it.
 
+rHEALPix links made with a passphrase open too. Obfuscated rHEALPix links (`rhealpixj=`, still a draft format) and private HEALPix links open only in the app.
+
 **Opening:** the Open box has a passphrase field. It asks again for an encrypted or `&pass` link, and after a wrong passphrase for an encrypted one. **Making:** choose the privacy under *Options…*. The passphrase is asked for once and kept until QGIS closes. It is never saved, and never put in a link, so send it another way. The Processing algorithms and expression functions don't take passphrases, because Processing keeps its parameters in its history. They do read obfuscated links.
 
-**Long links:** links of more than 8,000 characters go in `#?` form, as the app writes them, because servers refuse queries that long. Above 2,000 characters, the message warns that some apps cut links short.
+**Long links:** links of more than 3,000 characters go in `#?` form, as the app writes them, because the server can refuse a query that long. Above 2,000 characters, the message warns that some apps cut links short.
+
+## Grid cells
+
+A global grid gives every place on Earth a cell, and every cell a code. Cells are useful for counting things in equal areas, for saying "somewhere in here" without giving the exact place, and for joining tables that share the same codes. Three grids:
+
+| Grid | A cell splits into | Areas | Looks like |
+|---|---|---|---|
+| **rHEALPix** (an OGC-registered grid) | 9 | exactly equal on the ground | `S36610` |
+| **HEALPix** (used throughout astronomy) | 4 | equal on a sphere; on the ground, within 1% of the mean | `95625281C9B@20` |
+| **Geosonify Base64** (the grid of ordinary links) | 64 | boxes in latitude and longitude, smaller towards the poles | `v-dzcFN-` |
+
+In all three, a cell's children fill it exactly.
+
+**Cover with grid cells** (Processing Toolbox → Geosonify) takes any layer and writes the cells that cover it. To try it:
+
+1. Load a polygon layer, such as a council boundary.
+2. Open *Cover with grid cells* and choose the layer. Leave the grid on rHEALPix.
+3. Type a *cell width wanted*, such as 1000 (metres). The nearest level is used, and the log says which.
+4. Choose *Which cells*. *Reach into* covers the features completely. *Centre inside* never gives one cell to two neighbouring areas, so it suits statistics. *Wholly inside* leaves the edges uncovered.
+5. Run it.
+
+Each cell carries `gs_code`, `gs_grid`, `gs_level`, `gs_width` (metres, of the square with its area), `gs_ipix` (HEALPix only: the NESTED pixel number other HEALPix software uses) and `geosonify`, a link that opens the cell in a browser. *Cover each feature separately* keeps each feature's own fields. *Merge full groups* replaces every complete set of cells by the larger cell they make, so a big area takes far fewer. Straight sides of projected layers are followed as drawn, and areas across 180° or round a pole work. More than 200,000 cells stops with a message (*Advanced parameters* raises it).
+
+**To count points in equal areas:** cover the area, then run QGIS's *Count points in polygon* with the cells and your points. Or add a field to the points with `geosonify_code($geometry, 'rhealpix', 8)`: points with the same code are in the same cell.
+
+**Codes to grid cells** goes the other way: a column of codes or links (a CSV works) becomes polygons, keeping each row's fields.
 
 ## Processing (Toolbox → Geosonify)
 
 - **Links to features:** a table or layer with a column of links (a CSV works) becomes points, lines and areas. Each feature keeps its row's fields. *Add points* (on by default) puts points along geodesic and rhumb sides to the tolerance given, so buffers and lengths follow them.
 - **Features to links:** a layer becomes a copy with a `geosonify` link field, or one link holding every feature (the `LINK` output). You choose the precision, the side type, a label field, and whether the links are private. Colours come from the fields, not the map.
+- **Cover with grid cells** and **Codes to grid cells**: see *Grid cells* above.
 
 ## Expression functions (group Geosonify)
 
 - `geosonify_link($geometry[, precision])`: a link for a geometry, read in the layer's coordinate system.
 - `geosonify_geometry(link)`: the link's shapes as one geometry in EPSG:4326.
+- `geosonify_cell(code[, grid])`: a grid cell's outline in EPSG:4326, from its code or a link. Name the grid (`'healpix'`, `'hp64'`, `'rhealpix'`, `'b64'`) when a bare code doesn't show it.
+- `geosonify_code(point, grid, level)`: the code of the cell a point is in, read in the layer's coordinate system.
 - `geosonify_display(geometry, sides)`: the geometry with its geodesic and rhumb sides followed, for geometry generators.
 
 ## Files
 
-`SCHEMA.md` (the layers and fields), `core.py` (links ⇄ layers, no buttons), `gis.py` (the schema: layers, added points, restoring unchanged features), `compat.py` (QGIS 3 and 4 names), `picture.py` (pictures), `expressions.py`, `processing_provider.py`, `plugin.py` (the buttons, options and drop handler), `icons/`. The links are read and written by the bundled copy of the `geosonify` Python package (`vendor/geosonify`, the same files as `packages/python/geosonify/src/geosonify`).
+`SCHEMA.md` (the layers and fields), `core.py` (links ⇄ layers, no buttons), `gis.py` (the schema: layers, added points, restoring unchanged features), `compat.py` (QGIS 3 and 4 names), `picture.py` (pictures), `grids.py` (grid cells), `expressions.py`, `processing_provider.py`, `plugin.py` (the buttons, options and drop handler), `icons/`. The links are read and written by the bundled copy of the `geosonify` Python package (`vendor/geosonify`, the same files as `packages/python/geosonify/src/geosonify`).
 
 Install from the repository: zip this folder (the zip must contain the `geosonify_links` folder itself, without `__pycache__` folders). Then, in QGIS, choose Plugins → Manage and Install Plugins… → Install from ZIP. Under Settings in that window, tick *Show also experimental plugins*.

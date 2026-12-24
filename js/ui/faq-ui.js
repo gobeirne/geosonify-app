@@ -199,6 +199,12 @@
 
   // ── Helpers ────────────────────────────────────────────────────────────────
 
+  // An example too long for the server to take after "?" opens as "#?".
+  function longHref(h) {
+    h = String(h || '');
+    return h.charAt(0) === '?' && h.length > (global.GS_FRAGMENT_AUTO_CHARS || 3000) ? global.location.pathname + '#' + h : h;
+  }
+
   function esc(str) {
     return String(str)
       .replace(/&/g, '&amp;')
@@ -799,7 +805,7 @@
   <div class="card-body">${cat.intro ? `\n    <p class="ex-intro">${cat.intro}</p>` : ''}
     <div class="examples-grid">`);
           for (const ex of cat.items) {
-            parts.push(`      <a class="example-link" href="${esc(ex.href)}">${esc(ex.label)}<code>${esc(ex.code)}</code></a>`);
+            parts.push(`      <a class="example-link" href="${esc(longHref(ex.href))}">${esc(ex.label)}<code>${esc(ex.code)}</code></a>`);
           }
           parts.push(`    </div>
   </div>

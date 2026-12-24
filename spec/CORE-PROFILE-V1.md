@@ -26,7 +26,7 @@ The query may follow `?` or `#?`:
     https://geosonify.org/?b64=v-dzcFN-
     https://geosonify.org/#?b64=v-dzcFN-
 
-Both mean the same; what follows `#?` is the same query, byte for byte. Browsers never send a fragment to a server, so the second form keeps the place from the site's host and any network in between, and has no server limit on its length (Geosonify writes it on request, and by itself for links over 8,000 characters). The query of a link is:
+Both mean the same; what follows `#?` is the same query, byte for byte. Browsers never send a fragment to a server, so the second form keeps the place from the site's host and any network in between, and has no server limit on its length (Geosonify writes it on request, and by itself for links over 3,000 characters). The query of a link is:
 
 1. what follows the first `#?`, if the link contains `#?` (the fragment wins over any `?` query);
 2. otherwise what follows the first `?`;

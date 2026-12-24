@@ -14,8 +14,11 @@ core profile, each a frozen format of the app (spec/ in the repository):
                     AES-256-GCM over the whole query: the place, labels, colours,
                     picture and imagery. Real confidentiality.
 
-Only the Base64 grid of the core profile is handled here (the app's own
-vocabulary grids, HEALPix keyed codes and the GIS grids are not).
+The Base64 grid of the core profile is handled in all three. rHEALPix codes
+made with a passphrase are too (rhealpix-pass-v1, FROZEN-GIS-PASS-V1.md:
+rhealpix_key and rhealpix_unkey, and decode_link). The app's own vocabulary
+grids, HEALPix keyed codes, H3, and obfuscated rHEALPix codes (rhealpix-obf-v1,
+still a draft) are not.
 
     >>> from geosonify import private
     >>> q = private.encode_point(-43.5225, 172.5811, passphrase='correct horse')
@@ -36,9 +39,10 @@ from urllib.parse import quote, unquote
 
 from . import decode as D
 from . import encode as E
+from . import rhealpix as R
 
 __all__ = ['decode_link', 'needs_passphrase', 'encode_point', 'encode_groups', 'encrypt_query',
-           'decrypt_query', 'keyed_code', 'keyed_decode', 'obfuscate', 'keyed_flat']
+           'decrypt_query', 'keyed_code', 'keyed_decode', 'obfuscate', 'keyed_flat', 'rhealpix_key', 'rhealpix_unkey']
 
 A = D.A                                       # the Base64 grid, 8 x 8, row-major
 ROWS = COLS = 8
@@ -107,6 +111,41 @@ def keyed_decode(code, passphrase):
         lo0 = lo0 + dn * c; lo1 = lo0 + dn
         chain += (',' if chain else '') + str(idx)
     return [(la0 + la1) / 2, (lo0 + lo1) / 2]
+
+
+# ── rhealpix-pass-v1 (FROZEN-GIS-PASS-V1.md §1, §2) ─────────────────────
+def _usable(passphrase):
+    if any(unicodedata.category(ch) in ('Cs', 'Cn') for ch in passphrase):
+        raise ValueError('this passphrase has characters Unicode does not define, so it cannot key an rHEALPix code')
+    return passphrase
+
+
+def _rhp_walk(code, passphrase, back):
+    if str(code) != str(code).strip():                      # the frozen format takes the code alone (§2)
+        raise ValueError('not an rHEALPix code: %r' % (str(code)[:40],))
+    f, row, col, res = R.parse(code)
+    if not passphrase:
+        return R.write(f, row, col, res)
+    _usable(passphrase)
+    tokens = [R.FACES.index(f)] + [int(ch) for ch in str(code)[1:]]
+    true, out = [], []
+    for i, t in enumerate(tokens):
+        order = _order(passphrase, 'rhealpix-pass-v1:' + ','.join(map(str, true)), 9 if i else 6)
+        v = order[t] if back else order.index(t)
+        out.append(v)
+        true.append(v if back else t)
+    return R.FACES[out[0]] + ''.join(map(str, out[1:]))
+
+
+def rhealpix_key(code, passphrase):
+    """An rHEALPix code keyed with a passphrase: still a valid code of the same
+    resolution, somewhere else. Dropping digits still gives the larger cell's."""
+    return _rhp_walk(code, passphrase, False)
+
+
+def rhealpix_unkey(code, passphrase):
+    """The true rHEALPix code of a keyed one."""
+    return _rhp_walk(code, passphrase, True)
 
 
 # ── obfuscation (FROZEN-GEOCODEC-OBFUSCATION.md §1) ─────────────────────
@@ -342,9 +381,18 @@ def decode_link(query, passphrase=None, grid_passphrase=None):
     name, value = D._core_param(q)
     m = re.match(r'^b64([odrc]*)$', name)
     if not m:
-        if re.search(r'[oj]', name[4:] if name.startswith('hp') else '') or passphrase_grid:
-            raise ValueError('only Base64 links (b64…) can be read here with obfuscation or a passphrase')
-        out = D.decode_link(q)
+        rh = re.match(r'^rhealpix([odrj]*)$', name)
+        if rh and re.search(r'[oj]', rh.group(1)):
+            raise ValueError('obfuscated rHEALPix links (rhealpixj=) are still a draft format, which only the app reads')
+        if rh and passphrase_grid:
+            privacy.append('passphrase')
+            out = D._decode_grid(q, rh.group(1), value, lambda c: R.centre(rhealpix_unkey(c, passphrase_grid)))
+            out.update(D.parse_frame(q))
+        elif re.search(r'[oj]', name[4:] if name.startswith('hp') else '') or passphrase_grid:
+            raise ValueError('only Base64 and rHEALPix links can be read here with a passphrase, and only Base64 ones '
+                             'with obfuscation')
+        else:
+            out = D.decode_link(q)
     else:
         flags = m.group(1)
         obf = 'o' in flags

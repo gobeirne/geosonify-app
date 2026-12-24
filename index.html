@@ -231,6 +231,10 @@
   link is open, the app's own address-bar writes go after "#?" too (the guard
   near "The address bar after decryption").
 */
+// Links longer than this go in "#?" form by themselves. GitHub Pages refused a
+// plain "?" link of 4,479 characters (measured 24 Dec 2026; the limit here was
+// 8,000 until then, a guess), and one of 3,520 is known to work.
+window.GS_FRAGMENT_AUTO_CHARS = 3000;
 (function () {
   try {
     var h = location.hash || '';
@@ -1373,7 +1377,7 @@ window.GeosonifyGeoHack = (function () {
 </script>
 <script src="js/ui/piano-roll.js?v=202603173"></script>
 <script src="js/ui/scanner-ui.js?v=20261115h"></script>
-<script src="js/lib/gis-grids.js?v=20261224"></script>
+<script src="js/lib/gis-grids.js?v=20261224b"></script>
 <script src="js/lib/geosonify-gis-pass.js?v=20261204"></script>
 <script src="js/lib/geosonify-gis-obf.js?v=20261223"></script>
 <script src="js/lib/geosonify-healpix.js?v=20261212"></script>
@@ -1399,7 +1403,7 @@ window.GeosonifyGeoHack = (function () {
 -->
 <script>
 (function () {
-  var PACK = ["js/lib/geosonify-sky-panel.js?v=20261212", "js/lib/geosonify-sky-renderer.js?v=20260731", "js/lib/geosonify-sky-shapes.js?v=20260731", "js/lib/geosonify-sky-aladin.js?v=20261206b", "js/lib/geosonify-sky-zoom.js?v=20260801", "js/lib/geosonify-sky-view.js?v=20261223", "js/lib/geosonify-sky-lookup.js?v=20261115a", "js/lib/geosonify-sky-track.js?v=20260801"];
+  var PACK = ["js/lib/geosonify-sky-panel.js?v=20261212", "js/lib/geosonify-sky-renderer.js?v=20260731", "js/lib/geosonify-sky-shapes.js?v=20260731", "js/lib/geosonify-sky-aladin.js?v=20261206b", "js/lib/geosonify-sky-zoom.js?v=20260801", "js/lib/geosonify-sky-view.js?v=20261224s", "js/lib/geosonify-sky-lookup.js?v=20261115a", "js/lib/geosonify-sky-track.js?v=20260801"];
   var real = null, loading = null, queue = [];
   function load() {
     if (loading) return loading;
@@ -1550,8 +1554,8 @@ window.GeosonifyGeoHack = (function () {
 <script src="js/lib/geosonify-bip39-entry.js?v=20261115a"></script>
 <script src="js/lib/geosonify-hpwords-entry.js?v=20261212"></script>
 <!-- The FAQ and Examples text (70 KB) loads when its tab first opens (WP1.3). -->
-<script>window.GEOSONIFY_FAQ_SRC = 'js/lib/faq-data.js?v=20261224k';</script>
-<script src="js/ui/faq-ui.js?v=20261220"></script>
+<script>window.GEOSONIFY_FAQ_SRC = 'js/lib/faq-data.js?v=20261224m';</script>
+<script src="js/ui/faq-ui.js?v=20261224"></script>
 <script src="js/ui/tour.js?v=20261220"></script>
   <script>
     // ============== GeoMath Module Compatibility ==============
@@ -3280,8 +3284,8 @@ window.GeosonifyGeoHack = (function () {
       With the rHEALPix card in use (on Earth), the area is an rHEALPix cell
       instead: also equal-area everywhere, a square each side a third of its
       parent's. The resolution is the one whose side is nearest the chosen
-      size on a log scale (100 m: res 10, 170 m; 1 km: res 8, 1.5 km; 10 km:
-      res 6, 14 km; 100 km: res 4, 124 km). The link is ?rhealpix=<code>&cell.
+      size on a log scale (100 m: res 10, 156 m; 1 km: res 8, 1.4 km; 10 km:
+      res 6, 13 km; 100 km: res 4, 114 km). The link is ?rhealpix=<code>&cell.
     */
     function generalisedRhealpixLink(side) {
       if (typeof GISGrids === 'undefined' || !currentCardCoord || isSkyFrameNow()) return null;
@@ -4398,6 +4402,20 @@ var randominitiallocation = randominitiallocations[Math.floor((randominitialloca
           }
           // WP3.3: while a "#?" link is open, the query goes after "#?", so a
           // reload never sends the place to the server.
+          // A query too long for the server goes after "#?" too, so that a
+          // reload works (24 Dec 2026). That one is marked auto: it goes back to
+          // "?" once the query is short again.
+          if (url != null) {
+            const u = String(url), long = u.indexOf('#') < 0 && u.length > window.GS_FRAGMENT_AUTO_CHARS;
+            const f = window.__gsFragment, h = u.indexOf('#?');
+            if (h >= 0) {
+              if (f) f.query = u.slice(h + 1); else window.__gsFragment = { query: u.slice(h + 1), auto: true };
+            } else if (f && f.auto && !long) {
+              window.__gsFragment = null;
+            } else if (!f && long) {
+              window.__gsFragment = { query: '', auto: true };
+            }
+          }
           if (window.__gsFragment && url != null) {
             const u = String(url);
             if (u.indexOf('#') < 0) {
@@ -6345,12 +6363,12 @@ var randominitiallocation = randominitiallocations[Math.floor((randominitialloca
       a "#?" link, or when the link is longer than FRAGMENT_AUTO_CHARS (servers
       refuse longer queries; a fragment has no such limit).
     */
-    const FRAGMENT_AUTO_CHARS = 8000;
+    const FRAGMENT_AUTO_CHARS = window.GS_FRAGMENT_AUTO_CHARS;
     // "#?" for links made here only when this page was opened from a "#?"
     // link (the switch that chose it on every link was removed 5 Dec 2026).
     // Links over FRAGMENT_AUTO_CHARS use it regardless.
     function wantFragmentLinks() {
-      return !!window.__gsFragment;
+      return !!(window.__gsFragment && !window.__gsFragment.auto);
     }
     function toFragmentForm(u) {
       if (!u) return u;

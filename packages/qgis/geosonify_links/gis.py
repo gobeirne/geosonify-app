@@ -181,7 +181,13 @@ def build_layers(info, title='Geosonify', geometry='gis', tol=DEFAULT_TOLERANCE_
             tgt[i] = st
     vertices, area_sides = [], []                # area_sides: (side index, a, b, mode, area gs_part)
 
-    if 'point' in d:
+    if info.get('cell'):                         # a link that shares its code's whole cell
+        from . import grids
+        g = grids.cell_ring_geometry(info['cell'])
+        _add(L['areas'], g, dict(common(0, 0, 0, 'L' * (len(g.asPolygon()[0]) - 1), K.gs.cells.query(info['cell'])),
+                                 **_style_of(None)))
+        vertices = [tuple(d['point'])]
+    elif 'point' in d:
         vertices = [tuple(d['point'])]
         st = pstyle.get(0)
         _add(L['points'], QgsGeometry.fromPointXY(K._xy(vertices)[0]),
@@ -375,14 +381,16 @@ def _has(layer, name):
 
 
 def role_of(layer):
-    """'marks', 'edges', 'gs' (a geometry layer of this schema), 'app' (the
-    app's GeoJSON export, old field names), or 'plain'."""
+    """'marks', 'edges', 'gs' (a geometry layer of this schema), 'cells' (grid
+    cells, from the Processing tools), 'app' (the app's GeoJSON export, old field names), or 'plain'."""
     if _has(layer, 'gs_index'):
         return 'marks'
     if _has(layer, 'gs_from'):
         return 'edges'
     if _has(layer, 'gs_id'):
         return 'gs'
+    if _has(layer, 'gs_code') and _has(layer, 'gs_grid'):
+        return 'cells'
     if _has(layer, 'geosonify_link') or _has(layer, 'geosonify_sides') or _has(layer, 'geosonify_index'):
         return 'app'
     return 'plain'
@@ -699,6 +707,10 @@ def collect(selection, context_layers=(), styling='map', sides='auto', tol=DEFAU
                 restored = _restore(f, kind, rings, links.get(item['gid']) if item['gid'] else None, tol)
                 if restored:
                     item['groups'], item['orig'], item['core'] = restored
+            elif role == 'cells' and kind == 'area':
+                restored = _restore_cell(str(_val(f, 'gs_code') or ''), str(_val(f, 'gs_grid') or ''), rings)
+                if restored:
+                    item['groups'], item['orig'], item['core'] = restored
             elif role == 'app' and _val(f, 'geosonify_link'):
                 restored = K._link_groups_if_unchanged(str(_val(f, 'geosonify_link')),
                                                        [{'pts': r, 'modes': [], 'hole': False} for r in
@@ -743,8 +755,16 @@ def collect(selection, context_layers=(), styling='map', sides='auto', tol=DEFAU
                if it['gid'] else (rank[None], 0, 0))
 
     # one unchanged circle, rectangle or graticule: its own form
-    if len(items) == 1 and items[0].get('core') and not ann:
-        return {'core': items[0]['core'], 'groups': items[0]['groups'], 'labels': {}, 'styles': [], 'features': 1,
+    cell = len(items) == 1 and str(items[0].get('core') or '').endswith('&cell')
+    if len(items) == 1 and items[0].get('core') and (not ann or cell):
+        labels = {}
+        if cell:                                            # a cell's label is on its centre, vertex 0 of its link
+            own = str(items[0]['label'] or '')
+            labels = {0: str(_val(f, 'label')) for l, f in ann if _val(f, 'gs_index') == 0 and _val(f, 'label') is not None}
+            if own and not labels:
+                labels = {0: own[:60]}
+            styler.stop()
+        return {'core': items[0]['core'], 'groups': items[0]['groups'], 'labels': labels, 'styles': [], 'features': 1,
                 'layers': 1, 'restored': 1, 'changed': 0}
 
     # join consecutive sections of one line
@@ -843,6 +863,8 @@ def _restore(f, kind, rings, link, tol):
             if K._approx_m(p, (d['point'][0], K._near(d['point'][1], p[1]))) <= SAME_M:
                 return [{'pts': [tuple(d['point'])], 'modes': [], 'hole': False}], [[0]], None
         shape = _val(f, 'gs_shape')
+        if kind == 'area' and shape and str(shape).endswith('&cell'):
+            return _restore_cell(str(shape), '', rings)
         if kind == 'area' and shape and 'shape' in d:
             try:
                 ref = [(c[1], c[0]) for c in K.gs.to_geojson(shape)['features'][0]['geometry']['coordinates'][0]]
@@ -886,6 +908,26 @@ def _restore(f, kind, rings, link, tol):
         origs.append(list(range(start, start + n)))
         start += n
     return out, origs, None
+
+
+def _restore_cell(code, grid, rings):
+    """A grid cell's own form (its link, with &cell) if the polygon is still that
+    cell; rings as _feature_rings gives an area's."""
+    from . import grids
+    cells = K.gs.cells
+    try:
+        cell = cells.parse(code, grids.grid_name(grid))
+        now = [poly[0] for poly in rings if len(poly) == 1]
+        if len(now) != len(rings):
+            return None
+        for want in (cells.polygons(cell), [cells.ring(cell)]):
+            if [len(r) for r in want] == [len(r) for r in now] and \
+                    all(K._approx_m(a, (b[0], K._near(b[1], a[1]))) <= SAME_M for w, n in zip(want, now) for a, b in zip(w, n)):
+                groups = [{'pts': K._unwrap(r), 'modes': ['L'] * (len(r) - 1), 'hole': False} for r in now]
+                return groups, [list(range(len(r))) for r in now], cells.query(cell)
+    except ValueError:
+        pass
+    return None
 
 
 def _bind_annotations(ann, groups, idx_map, labels, pst, sst, styler):

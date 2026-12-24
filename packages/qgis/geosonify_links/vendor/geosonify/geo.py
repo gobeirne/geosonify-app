@@ -14,9 +14,10 @@ as the GeoJSON did.
 """
 import math
 
+from . import cells as _cells
 from .decode import decode_link, parse_annotations, query_of
 from .encode import (encode_point, encode_path, encode_polygon, encode_points, annotations_query,
-                     _coder, _decoder, _check_order, _group, _closed, DEFAULT_LEVELS, DEFAULT_ORDER)
+                     _coder, _decoder, _check_order, _earth_only, _group, _closed, DEFAULT_LEVELS)
 
 __all__ = ['to_geojson', 'from_geojson', 'to_shapely', 'from_shapely']
 
@@ -148,6 +149,8 @@ def to_geojson(link, densify_m=None):
     {vertex index: text} for its own vertices; the collection's 'geosonify'
     member holds the link, its styles and, for a sky link, its frame (then the
     coordinates are that frame's longitude and latitude, not WGS84).
+    A link that shares a whole cell (&cell) gives the cell's outline, cut at 180
+    degrees if it crosses there, with 'cell', 'grid', 'level' and 'centre'.
     densify_m: add points along geodesic and rhumb sides at about this spacing."""
     q = query_of(link)
     d = decode_link(q)
@@ -157,7 +160,13 @@ def to_geojson(link, densify_m=None):
 
     def props(start, n, modes):
         return {'segments': ''.join(modes), 'labels': {str(i - start): labels[i] for i in range(start, start + n) if i in labels}}
-    if 'point' in d:
+    cell = _cells.cell_of_link(q) if 'point' in d else None
+    if cell is not None and cell[1] <= _cells.DRAW_LEVEL[cell[0]]:
+        rings = [[_ll(r)] for r in _cells.polygons(cell)]
+        p = props(0, 1, []); p.update(cell=_cells.code(cell), grid=cell[0], level=cell[1], centre=_ll([d['point']])[0])
+        feats.append({'type': 'Feature', 'geometry': {'type': 'Polygon', 'coordinates': rings[0]} if len(rings) == 1 else
+                      {'type': 'MultiPolygon', 'coordinates': rings}, 'properties': p})
+    elif 'point' in d:
         feats.append({'type': 'Feature', 'geometry': {'type': 'Point', 'coordinates': _ll([d['point']])[0]},
                       'properties': props(0, 1, [])})
     elif 'shape' in d:
@@ -203,7 +212,7 @@ def _geometry(obj):
     return obj
 
 
-def from_geojson(obj, levels=DEFAULT_LEVELS, grid='b64', order=DEFAULT_ORDER, linear=True, **ann):
+def from_geojson(obj, levels=DEFAULT_LEVELS, grid='b64', order=None, linear=True, **ann):
     """A GeoJSON geometry, Feature or FeatureCollection to a link's query.
     Point, MultiPoint, LineString, MultiLineString, Polygon (with holes),
     MultiPolygon, and collections of them all become one link. Edges are
@@ -247,6 +256,7 @@ def from_geojson(obj, levels=DEFAULT_LEVELS, grid='b64', order=DEFAULT_ORDER, li
         add(g)
         coder, stem, per = _coder(grid, levels, order)
         _check_order(grid, order, per)
+        _earth_only(grid, ann)
         dec = _decoder(grid, order)
         parts = [(':' if hole else '') + _group(pts, coder, dec) for pts, hole in groups]
         segs = sum(max(0, len(p) - 1) for p, h in groups)

@@ -14,11 +14,11 @@ check('npm index.js is the reference decoder', R('packages/js/geosonify-decode/i
 check('npm vectors.json is the spec vectors', R('packages/js/geosonify-decode/vectors.json') === R('spec/core-profile-v1-vectors.json'));
 check('PyPI vectors.json is the spec vectors', R('packages/python/geosonify/src/geosonify/vectors.json') === R('spec/core-profile-v1-vectors.json'));
 // The QGIS plugin bundles the Python package; the two copies must not drift.
-for (const f of ['__init__.py', '__main__.py', 'decode.py', 'encode.py', 'geo.py', 'healpix.py', 'private.py', 'sky.py', 'vectors.json'])
+for (const f of ['__init__.py', '__main__.py', 'decode.py', 'encode.py', 'geo.py', 'healpix.py', 'rhealpix.py', 'cells.py', 'private.py', 'sky.py', 'vectors.json'])
   check('QGIS plugin bundles the current ' + f, R('packages/qgis/geosonify_links/vendor/geosonify/' + f) === R('packages/python/geosonify/src/geosonify/' + f));
 const g = spawnSync(process.execPath, [path.join(__dirname, '..', 'tools', 'make-core-vectors.js'), '--check'], { encoding: 'utf8' });
 check('spec vectors up to date with the reference decoder', g.status === 0);
 const t = spawnSync(process.execPath, ['test.js'], { cwd: path.join(__dirname, '..', 'packages/js/geosonify-decode'), encoding: 'utf8' });
 check('npm package passes its vectors', t.status === 0);
-console.log(fail ? `${14 - fail} passed, ${fail} failed` : 'ALL PASS  (14 passed)');
+console.log(fail ? `${16 - fail} passed, ${fail} failed` : 'ALL PASS  (16 passed)');
 process.exit(fail ? 1 : 0);

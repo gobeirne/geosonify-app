@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "geosonify"
-version = "1.5.1"
+version = "1.6.0"
 description = "Read and write Geosonify links: places, paths and shapes on the Earth and the sky, in one URL"
 readme = "README.md"
 requires-python = ">=3.8"

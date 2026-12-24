@@ -6,6 +6,8 @@ A faithful port of spec/core-profile-v1-reference.js
 Base64-grid and HEALPix (hphex, hp64) points and paths in every payload form,
 groups, holes, linear segments (lin=), circle/rectangle/graticule suffixes,
 lbl=/sty= annotations, and frame=/epoch= (v1.5).
+It also reads rHEALPix links (rhealpix=, rhealpixd=, rhealpixdr=), which use
+the profile's path and shape forms on another grid (geosonify.rhealpix).
 Obfuscated, passphrase and encrypted links are outside the core profile and
 raise ValueError. Coordinates are [latitude, longitude] in degrees: WGS84 on
 the Earth; in a sky frame, that frame's latitude and longitude (ICRS:
@@ -18,6 +20,8 @@ declination, and right ascension folded into [-180, 180)).
 import math
 import re
 from urllib.parse import unquote
+
+from . import rhealpix as _rhealpix
 
 __all__ = ['decode_link', 'query_of', 'decode_code', 'decode_path', 'decode_shape', 'decode_healpix',
            'healpix_centre', 'parse_annotations', 'parse_linear', 'parse_frame']
@@ -397,7 +401,7 @@ def _apply_linear(groups, spec):
     return groups
 
 
-CORE_NAME = re.compile(r'^(?:b64[odrc]*|hphex[odrcj]*|hp64[odrcj]*)$')
+CORE_NAME = re.compile(r'^(?:b64[odrc]*|hphex[odrcj]*|hp64[odrcj]*|rhealpix[odrj]*)$')   # rHEALPix: beside the profile
 FRAMES = ('earth', 'icrs', 'galactic', 'ecliptic', 'date')
 
 
@@ -456,13 +460,24 @@ def _decode_core(q):
         if 'd' in hp.group(2):
             return {'groups': _apply_linear(_groups_of(value, lambda g: decode_path(g, 'r' in hp.group(2), one)), parse_linear(q))}
         return {'point': one(value)}
+    rh = re.match(r'^rhealpix([odrj]*)$', name)
+    if rh:
+        if re.search(r'[oj]', rh.group(1)):
+            raise ValueError('obfuscated: outside the core profile')
+        return _decode_grid(q, rh.group(1), value, _rhealpix.centre)
     m = re.match(r'^b64([odrc]*)$', name)
     if 'o' in m.group(1):
         raise ValueError('obfuscated: outside the core profile')
-    if 'd' in m.group(1):
-        return {'groups': _apply_linear(_groups_of(value, lambda g: decode_path(g, 'r' in m.group(1))), parse_linear(q))}
+    return _decode_grid(q, m.group(1), value, decode_code)
+
+
+def _decode_grid(q, flags, value, one):
+    """A point, paths (flag d; r: every side rhumb) or a shape on the grid whose
+    codes one() reads."""
+    if 'd' in flags:
+        return {'groups': _apply_linear(_groups_of(value, lambda g: decode_path(g, 'r' in flags, one)), parse_linear(q))}
     t = value.find('~')
     if t < 0:
-        return {'point': decode_code(value)}
+        return {'point': one(value)}
     rest = value[t + 1:]; grat = rest.startswith('~')
-    return {'centre': decode_code(value[:t]), 'shape': decode_shape(rest[1:] if grat else rest, grat)}
+    return {'centre': one(value[:t]), 'shape': decode_shape(rest[1:] if grat else rest, grat)}

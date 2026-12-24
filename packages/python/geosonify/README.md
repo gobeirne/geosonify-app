@@ -23,7 +23,7 @@ gs.parse_annotations('b64d=...&lbl=0:Start&sty=s0:y,w3')
 # {'labels': {'0': 'Start'}, 'styles': [{'on': 'sides', 'from': 0, 'to': 0, 'colour': 'facc15', 'width': 3, 'dash': False}]}
 ```
 
-A point is the centre of its cell. `modes[i]` is how the side from vertex `i` to `i + 1` runs: G geodesic, R rhumb line, L linear (straight in latitude and longitude). A sky link adds `'frame'` (and `'epoch'`): its coordinates are then that frame's, such as declination and right ascension in ICRS. Obfuscated, passphrase-protected and encrypted links are outside the core profile and raise `ValueError`, as does a link with no Base64 or HEALPix code in it.
+A point is the centre of its cell. `modes[i]` is how the side from vertex `i` to `i + 1` runs: G geodesic, R rhumb line, L linear (straight in latitude and longitude). A sky link adds `'frame'` (and `'epoch'`): its coordinates are then that frame's, such as declination and right ascension in ICRS. Obfuscated, passphrase-protected and encrypted links are outside the core profile and raise `ValueError`, as does a link with no Base64, HEALPix or rHEALPix code in it.
 
 ## Writing links
 
@@ -34,13 +34,33 @@ gs.encode_path([(-43.5, 172.6), (-43.4, 172.8), (-43.3, 172.6)], modes='R')   # 
 gs.encode_polygon([outer, hole], labels={0: 'Gate'}, styles=[{'on': 'sides', 'from': 0, 'to': 3, 'colour': 'y'}])
 gs.encode_points(places)                                       # separate points in one link
 gs.encode_circle(-43.5225, 172.5811, 500)                      # 'b64=v-dzcFN-~.0DW'
-gs.link(query)               # 'https://geosonify.org/?...'
+gs.link(query)               # 'https://geosonify.org/?...', or '#?...' if it is over 3,000 characters
 gs.link(query, private=True) # 'https://geosonify.org/#?...' : browsers never send it to a server
 ```
 
 The encoders write what the app writes: the Base64 grid at 8 levels (about 1.2 × 1.5 m at mid-latitudes) unless you choose otherwise, and paths in the shortest of the app's three payload forms that reads back exactly. Checked against the app itself: 150 random paths came out byte for byte the same, and 400 HEALPix codes. HEALPix codes can go to order 999; deep digits are computed in decimal arithmetic, never padded (pass coordinates as strings for more than a float holds).
 
 A path that mixes geodesic and rhumb sides occasionally has no exact form in the format (core profile §6); the encoder then raises `ValueError` and says which side to change.
+
+## Grid cells
+
+```python
+from geosonify import cells, rhealpix
+
+rhealpix.code(-43.5225, 172.5811, 10)              # 'S3661086880': the OGC rHEALPix grid, resolutions 0 to 631
+rhealpix.centre('S3661086880')                     # [latitude, longitude] of the cell's centre
+gs.encode_path(points, grid='rhealpix', order=14)  # rhealpixd=…; decode_link reads these too
+
+c = cells.parse('rhealpix=S36610&cell')            # or '95625281C9B@20', or parse('v-dzcFN-', 'b64')
+cells.ring(c)                                      # its outline, [(latitude, longitude), …]
+cells.children(c), cells.parent(c), cells.query(c)
+cells.cover_shapely(area, 'rhealpix', 8, rule='centre')   # cells covering a Shapely area
+cells.compact(found)                               # full sets of siblings merged into larger cells
+```
+
+The grids are `'healpix'` (NESTED; `cells.ipix(c)` is healpy's pixel number), `'rhealpix'` and `'b64'`. rHEALPix codes are the app's own at every depth: to resolution 15 by the arithmetic of the reference library rhealpixdggs, and beyond by exact decimal arithmetic. A link with `&cell` becomes the cell's polygon in `to_geojson`.
+
+rHEALPix is outside the core profile, though its links use the profile's path and shape forms.
 
 ## GeoJSON and Shapely
 
@@ -65,10 +85,11 @@ to_skycoord('https://geosonify.org/?hphexd=01DA08C76E9C~...&frame=icrs')   # Sky
 
 ## Private links (outside the core profile)
 
-`geosonify.private` reads and writes the app's three private forms for Base64 links, each a frozen format in the repository's `spec/`:
+`geosonify.private` reads and writes the app's private forms for Base64 links, each a frozen format in the repository's `spec/`:
 
 - **Grid passphrase:** the grid is shuffled by the passphrase at every level, so the code is still a real place, but the right place only with the passphrase. `&pass` asks the recipient for it, and the passphrase never travels. A wrong passphrase gives a wrong place, which cannot be detected.
 - **Obfuscation** (`b64o=`, `b64od=`): a public jumble, so neighbouring places don't look alike. It needs no key.
+- **rHEALPix passphrases** (rhealpix-pass-v1): `private.rhealpix_key(code, passphrase)` and `rhealpix_unkey`; `private.decode_link` reads such links.
 - **Encryption** (`?enc=`): PBKDF2-HMAC-SHA256 and AES-256-GCM over the whole query (labels, colours and imagery included). This one gives real confidentiality. It uses the `cryptography` package if it is installed, and plain Python otherwise.
 
 ```python

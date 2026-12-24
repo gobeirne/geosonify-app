@@ -1185,7 +1185,7 @@
     return /\.[a-z0-9]{2,4}$/i.test(n) ? n : n + '.jpg';
   }
   function _picBase() { return _picFileName().replace(/\.[a-z0-9]+$/i, '') || 'picture'; }
-  function _shareLink() { try { return String(global.location.href).split('#')[0]; } catch (e) { return ''; } }
+  function _shareLink() { try { return String(global.location.href).replace(/#(?!\?).*$/, ''); } catch (e) { return ''; } }
   // The WCS for the picture's own file: [wcs, note].
   function _wcsForFile() {
     var mine = picWanted, PF = global.GeosonifySkyPicfit, w = mine.loaded.wcs;

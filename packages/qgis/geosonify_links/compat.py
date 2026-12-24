@@ -7,7 +7,7 @@ QgsWkbTypes.LineGeometry) and drops what QGIS 3 marked deprecated, while QGIS
 that exists, newest first, so the plugin runs on both.
 """
 from qgis.core import (Qgis, QgsSymbolLayer, QgsProcessing, QgsProcessingParameterField, QgsFeatureSink,
-                       QgsBlockingNetworkRequest, QgsProcessingParameterNumber)
+                       QgsBlockingNetworkRequest, QgsProcessingParameterNumber, QgsProcessingParameterDefinition)
 from qgis.PyQt.QtCore import Qt
 
 try:                                            # Qt 6 moved QAction to QtGui
@@ -70,6 +70,10 @@ FIELD_STRING = first((Qgis, 'ProcessingFieldParameterDataType.String'),
 FAST_INSERT = first((QgsFeatureSink, 'Flag.FastInsert'), (QgsFeatureSink, 'FastInsert'))
 NUMBER_DOUBLE = first((Qgis, 'ProcessingNumberParameterType.Double'), (QgsProcessingParameterNumber, 'Type.Double'),
                       (QgsProcessingParameterNumber, 'Double'))
+NUMBER_INTEGER = first((Qgis, 'ProcessingNumberParameterType.Integer'), (QgsProcessingParameterNumber, 'Type.Integer'),
+                       (QgsProcessingParameterNumber, 'Integer'))
+PARAM_ADVANCED = first((Qgis, 'ProcessingParameterFlag.Advanced'), (QgsProcessingParameterDefinition, 'Flag.FlagAdvanced'),
+                       (QgsProcessingParameterDefinition, 'FlagAdvanced'))
 NET_OK = first((QgsBlockingNetworkRequest, 'ErrorCode.NoError'), (QgsBlockingNetworkRequest, 'NoError'))
 
 # Qt
@@ -86,12 +90,12 @@ def _types():
     if Qgis.QGIS_VERSION_INT >= 33800:
         from qgis.PyQt.QtCore import QMetaType
         T = QMetaType.Type
-        return T.QString, T.Int, T.Double, T.Bool
+        return T.QString, T.Int, T.Double, T.Bool, T.LongLong
     from qgis.PyQt.QtCore import QVariant
-    return QVariant.String, QVariant.Int, QVariant.Double, QVariant.Bool
+    return QVariant.String, QVariant.Int, QVariant.Double, QVariant.Bool, QVariant.LongLong
 
 
-STRING, INT, DOUBLE, BOOL = _types()
+STRING, INT, DOUBLE, BOOL, LONGLONG = _types()
 
 
 def exec_dialog(d):
