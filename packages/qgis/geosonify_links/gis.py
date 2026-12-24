@@ -660,7 +660,7 @@ def _source_groups(rings_src, kind, crs, sides, tol, notes):
         if mode == 'L':
             out = [to_ll(src[0])]
             for i in range(len(src) - 1):
-                out += _split_wide(src[i], src[i + 1], to_ll)
+                out += _split_wide(src[i], src[i + 1], to_ll, geographic)
             return K._unwrap(out), [mode] * (len(out) - 1)
         if geographic or reinterpret:
             out = [to_ll(p) for p in src]
@@ -695,17 +695,19 @@ def _source_groups(rings_src, kind, crs, sides, tol, notes):
     return groups
 
 
-def _split_wide(p, q, to_ll, depth=0):
+def _split_wide(p, q, to_ll, degrees, depth=0):
     """[points after p up to q] in lat/lon, with midpoints added to a side that
     runs the long way round the world: a link's side goes the short way, so one
-    of 180 degrees or more needs points between to say which way it went."""
+    of 180 degrees or more needs points between to say which way it went.
+    degrees: p and q are themselves latitude and longitude, so their longitudes
+    say how wide the side is, at any latitude."""
     a, b = to_ll(p), to_ll(q)
     if depth < 6:
         mid = ((p[0] + q[0]) / 2, (p[1] + q[1]) / 2)
         m, bl = to_ll(mid), K._near(b[1], a[1])
-        if abs(bl - a[1]) > 150 or (abs(q[1] - p[1]) > 1e-9 and abs(a[0]) < 89.9 and abs(b[0]) < 89.9
+        if abs(q[1] - p[1]) > 150 if degrees else abs(bl - a[1]) > 150 or (abs(q[1] - p[1]) > 1e-9 and abs(a[0]) < 89.9 and abs(b[0]) < 89.9
                                     and abs(K._near(m[1], (a[1] + bl) / 2) - (a[1] + bl) / 2) > 90):
-            return _split_wide(p, mid, to_ll, depth + 1) + _split_wide(mid, q, to_ll, depth + 1)
+            return _split_wide(p, mid, to_ll, degrees, depth + 1) + _split_wide(mid, q, to_ll, degrees, depth + 1)
     return [b]
 
 
@@ -902,16 +904,15 @@ def _changed_groups(f, kind, rings, sides):
     holes = [False] * len(flat) if kind != 'area' else [k > 0 for poly in rings for k in range(len(poly))]
     out = []
     for k, r in enumerate(flat):
-        if kind != 'point' and not (k < len(stored) and len(stored[k]) == len(r) - 1) and sides != 'geodesic':
-            wide = [r[0]]
-            for a, b in zip(r, r[1:]):
-                wide += _split_wide(a, b, lambda p: p)
-            r = wide
-        r = K._unwrap(r)
         if kind == 'point':
-            out.append({'pts': r, 'modes': [], 'hole': False}); continue
-        ms = list(stored[k]) if k < len(stored) and len(stored[k]) == len(r) - 1 and sides == 'auto' else \
+            out.append({'pts': K._unwrap(r), 'modes': [], 'hole': False}); continue
+        kept = list(stored[k]) if k < len(stored) and len(stored[k]) == len(r) - 1 and sides == 'auto' else \
             ['G' if sides == 'geodesic' else 'L'] * (len(r) - 1)
+        pts, ms = [r[0]], []
+        for a, b, m in zip(r, r[1:], kept):
+            seg = _split_wide(a, b, lambda p: p, True) if m == 'L' else [b]
+            pts += seg; ms += [m] * len(seg)
+        r = K._unwrap(pts)
         out.append({'pts': r, 'modes': ms, 'hole': holes[k]})
     return out
 
