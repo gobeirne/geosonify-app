@@ -45,7 +45,7 @@ class Vectors(unittest.TestCase):
                   'hp64=9ViUm2XE@1000', 'hphex=9562528335G@20', 'hp64=9ViUm2X!@18',
                   'hphex=95625281C9B@', 'hp64=9ViUm2XE@-5', 'hphex=9562528335F@٢٠',
                   # sections 1 and 1.2 (v1.5): no core parameter; an unknown frame or epoch
-                  'zoom=15&a=9c7e88a7b', 'b64=v-dzcFN-&frame=moon', 'b64=v-dzcFN-&frame=icrs&epoch=J20']:
+                  'zoom=15&fen=8/8/8/8/8/8/8/8', 'b64=v-dzcFN-&frame=moon', 'b64=v-dzcFN-&frame=icrs&epoch=J20']:
             with self.assertRaises(ValueError):
                 G.decode_link(q)
 

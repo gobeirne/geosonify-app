@@ -7,7 +7,10 @@ Base64-grid and HEALPix (hphex, hp64) points and paths in every payload form,
 groups, holes, linear segments (lin=), circle/rectangle/graticule suffixes,
 lbl=/sty= annotations, and frame=/epoch= (v1.5).
 It also reads rHEALPix links (rhealpix=, rhealpixd=, rhealpixdr=), which use
-the profile's path and shape forms on another grid (geosonify.rhealpix).
+the profile's path and shape forms on another grid (geosonify.rhealpix), and
+links from the app's Alphanumeric card (a=, ad=, adr=), the same on a 6 x 6
+grid; sets of points in any of these (code~~~code~~~code); and the app's words,
+NATO, emoji, music, HexByte, coordinates and grid references (geosonify.cards).
 Obfuscated, passphrase and encrypted links are outside the core profile and
 raise ValueError. Coordinates are [latitude, longitude] in degrees: WGS84 on
 the Earth; in a sky frame, that frame's latitude and longitude (ICRS:
@@ -28,6 +31,7 @@ __all__ = ['decode_link', 'query_of', 'decode_code', 'decode_path', 'decode_shap
 
 A = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_'
 HEX = '0123456789abcdefABCDEF'
+ALNUM = '0123456789abcdefghijklmnopqrstuvwxyz'      # the Alphanumeric card, 6 x 6, row-major
 
 
 def _hex_digit(ch):
@@ -47,10 +51,32 @@ def decode_code(code):
     return [(la0 + la1) / 2, (lo0 + lo1) / 2]
 
 
+def decode_alnum(code):
+    """An Alphanumeric-card code to the centre of its cell. The app shows these
+    in groups (thp-9da-hrg) and reads them in either case, so this does too."""
+    code = plain_alnum(code)
+    if not code:
+        raise ValueError('empty code')
+    la0, la1, lo0, lo1 = -90.0, 90.0, -180.0, 180.0
+    for ch in code[:20]:                       # as deep as the app reads
+        i = ALNUM.find(ch)
+        if i < 0:
+            raise ValueError('not an Alphanumeric code: ' + ch)
+        dl, dn = (la1 - la0) / 6, (lo1 - lo0) / 6
+        la1 = la1 - dl * (i // 6); la0 = la1 - dl
+        lo0 = lo0 + dn * (i % 6); lo1 = lo0 + dn
+    return [(la0 + la1) / 2, (lo0 + lo1) / 2]
+
+
+def plain_alnum(code):
+    return re.sub('[\\s\\-\u2010-\u2015\u00B7]+', '', code).lower()
+
+
 def decode_path(value, r_flag=False, decode_one=None):
     """A path value: first code, then a payload in any of the four forms (section 3)."""
     parts = value.split('~')
-    first = parts[0]; L = len(first)
+    first, mark = _unmarked(parts[0])                # section 7: a HEALPix path states its order once
+    L = len(first)
     codes = [first]; R = []
     glob = bool(r_flag)
     p = parts[1] if len(parts) > 1 else ''
@@ -104,7 +130,7 @@ def decode_path(value, r_flag=False, decode_one=None):
             if s[:1] == 'R' and len(s) > 1:
                 r = True; s = s[1:]
             codes.append(first[:L - len(s)] + s); R.append(r)
-    pts = [(decode_one or decode_code)(c) for c in codes]
+    pts = [(decode_one or decode_code)(c + mark) for c in codes]
     modes = ['R' if glob else 'G' for _ in pts]
     for i, r in enumerate(R):                    # R on the delta for vertex i+1 = segment i -> i+1
         if r:
@@ -240,6 +266,8 @@ def healpix_centre(face, digits):
 def decode_healpix(code, scheme, order=None):
     """An hphex or hp64 code (optionally with @k) to its pixel centre."""
     s = code.strip(); k = order
+    if not s:
+        raise ValueError('empty code')
     at = s.rfind('@')
     if at > 0 and re.fullmatch(r'@[0-9]{1,3}', s[at:]):   # v1.4: up to 3 digits
         k = int(s[at + 1:]); s = s[:at]
@@ -401,15 +429,17 @@ def _apply_linear(groups, spec):
     return groups
 
 
-CORE_NAME = re.compile(r'^(?:b64[odrc]*|hphex[odrcj]*|hp64[odrcj]*|rhealpix[odrj]*)$')   # rHEALPix: beside the profile
+CORE_NAME = re.compile(r'^(?:b64[odrc]*|hphex[odrcj]*|hp64[odrcj]*|rhealpix[odrj]*|a[odrc]*)$')   # rHEALPix, Alphanumeric: beside the profile
 FRAMES = ('earth', 'icrs', 'galactic', 'ecliptic', 'date')
 
 
 def _core_param(q):
-    """Section 1 (v1.5): the first parameter, anywhere in the query, with a core name."""
+    """Section 1 (v1.5): the first parameter, anywhere in the query, with a core
+    name, or the name of another card this package reads."""
+    from . import cards
     for part in q.split('&'):
         eq = part.find('=')
-        if eq > 0 and CORE_NAME.match(part[:eq]):
+        if eq > 0 and (CORE_NAME.match(part[:eq]) or cards.parse_name(part[:eq])):
             return part[:eq], _uri_decode(part[eq + 1:])
     raise ValueError('not a core parameter')
 
@@ -452,23 +482,60 @@ def decode_link(query):
 
 def _decode_core(q):
     name, value = _core_param(q)
+    if not CORE_NAME.match(name):
+        from . import cards
+        return cards.read(q, name, value)[0]
     hp = re.match(r'^(hphex|hp64)([odrcj]*)$', name)
     if hp:
         if re.search(r'[oj]', hp.group(2)):
             raise ValueError('obfuscated: outside the core profile')
         one = lambda c: decode_healpix(c, hp.group(1))
-        if 'd' in hp.group(2):
-            return {'groups': _apply_linear(_groups_of(value, lambda g: decode_path(g, 'r' in hp.group(2), one)), parse_linear(q))}
-        return {'point': one(value)}
+        return _decode_grid(q, hp.group(2), value, one)
     rh = re.match(r'^rhealpix([odrj]*)$', name)
     if rh:
         if re.search(r'[oj]', rh.group(1)):
             raise ValueError('obfuscated: outside the core profile')
         return _decode_grid(q, rh.group(1), value, _rhealpix.centre)
-    m = re.match(r'^b64([odrc]*)$', name)
-    if 'o' in m.group(1):
+    m = re.match(r'^(b64|a)([odrc]*)$', name)
+    if 'o' in m.group(2):
         raise ValueError('obfuscated: outside the core profile')
-    return _decode_grid(q, m.group(1), value, decode_code)
+    return _decode_grid(q, m.group(2), value, decode_code if m.group(1) == 'b64' else decode_alnum)
+
+
+def _unmarked(code):
+    """A code without its HEALPix order, and the order as written ('@22' or '')."""
+    at = re.match(r'^([^@]+)(@[0-9]{1,3})\Z', code)
+    return at.groups() if at else (code, '')
+
+
+def _is_point_set(value):
+    """code~~~code~~~...: a set of points, every code written whole. Two
+    tildes and a "~" are also how a graticule's payload can begin, so a lone
+    second part counts as a point only if it is as long as the first and could
+    not be a long graticule circle (~ and four capitals or digits). A second
+    part with an "@k" is always a point: no payload has one."""
+    parts = value.split('~~~')
+    if len(parts) < 2 or any(not p or '~' in p for p in parts):
+        return False
+    if len(parts) > 2 or '@' in parts[1]:
+        return True
+    return len(_unmarked(parts[0])[0]) == len(parts[1]) and not re.match(r'^[0-9A-Z]{4}$', parts[1])
+
+
+def _is_full_path(value):
+    """code~code~code...: a path written without deltas (the app's delta option
+    off). Three codes or more, each as long as the first; R before a rhumb one."""
+    p = value.split('~'); p[0] = _unmarked(p[0])[0]
+    return len(p) > 2 and '' not in p and all(len(c) == len(p[0]) or (c[0] == 'R' and len(c) == len(p[0]) + 1) for c in p)
+
+
+def _full_path(value, one):
+    p = value.split('~'); p[0], mark = _unmarked(p[0]); n = len(p[0])     # the first code's order holds for the path
+    return {'pts': [one(c[-n:] + mark) for c in p], 'modes': ['R' if len(c) > n else 'G' for c in p[1:]] + ['G']}
+
+
+def _point_set(value, one):
+    return {'groups': [{'pts': [one(c)], 'modes': ['G'], 'hole': False} for c in value.split('~~~')]}
 
 
 def _decode_grid(q, flags, value, one):
@@ -476,8 +543,14 @@ def _decode_grid(q, flags, value, one):
     codes one() reads."""
     if 'd' in flags:
         return {'groups': _apply_linear(_groups_of(value, lambda g: decode_path(g, 'r' in flags, one)), parse_linear(q))}
+    if _is_point_set(value):
+        return _point_set(value, one)
     t = value.find('~')
     if t < 0:
         return {'point': one(value)}
+    if _is_full_path(value):
+        g = _full_path(value, one)
+        g['modes'] = ['R' if 'r' in flags else x for x in g['modes']]
+        return {'groups': _apply_linear([dict(g, hole=False)], parse_linear(q))}
     rest = value[t + 1:]; grat = rest.startswith('~')
     return {'centre': one(value[:t]), 'shape': decode_shape(rest[1:] if grat else rest, grat)}

@@ -19,9 +19,11 @@ Every feature carries `gs_*` fields saying which link and which vertices it came
 
 A link with a **distance** (`within=100`, set with *Within* in the app) also gets a **within** layer: a polygon of every place within that distance of the shape, measured on the ground. It is an ordinary area layer, so it can be measured, overlaid, or covered with grid cells. A link with an **ellipse** (`ell=`) opens as the ellipse. Copying puts either back in the link (see below).
 
-A link that shares a **whole cell** (`&cell`, as *Share less precisely* makes) opens as that cell's outline, with any label at its centre. HEALPix, rHEALPix and Base64 cells are read. An unchanged cell copies back as the same link.
+A link that shares a **whole cell** (`&cell`, as *Share less precisely* makes) opens as that cell's outline, with any label at its centre. Cells on every card the plugin reads open this way, except the half cells that HEALPix words of an odd number name, which open as their centre. An unchanged cell copies back as the same link.
 
-Sky links, and links only the app can read (word, music and emoji cards), are refused with a button that opens them in the browser.
+**Which links:** every card in the app that writes a place: Base64, Alphanumeric, HEALPix, rHEALPix, HexByte, NATO, emoji, music and the scales, the word cards in each language, plain coordinates (`r=`), Plus Codes, MGRS, geohash, UTM, NZTM2000, OS grid references and MGA2020. A mistyped word is caught by the code's checksum. Paths and areas open from Base64, Alphanumeric, HexByte, HEALPix, rHEALPix, emoji, NATO and music links, and from coordinates; the app shares them in Base64 from the word and scale cards.
+
+Sky links, and ChromaCoord, chess, H3 and custom-grid links, are refused with a button that opens them in the browser.
 
 ## Making a link
 
@@ -89,7 +91,7 @@ Each cell carries `gs_code`, `gs_grid`, `gs_level`, `gs_width` (metres, of the s
 
 - `geosonify_link($geometry[, precision])`: a link for a geometry, read in the layer's coordinate system.
 - `geosonify_geometry(link)`: the link's shapes as one geometry in EPSG:4326.
-- `geosonify_cell(code[, grid])`: a grid cell's outline in EPSG:4326, from its code or a link. Name the grid (`'healpix'`, `'hp64'`, `'rhealpix'`, `'b64'`) when a bare code doesn't show it.
+- `geosonify_cell(code[, grid])`: a grid cell's outline in EPSG:4326, from its code or a link. Name the grid (`'healpix'`, `'hp64'`, `'rhealpix'`, `'b64'`, `'alphanumeric'`) when a bare code doesn't show it.
 - `geosonify_code(point, grid, level)`: the code of the cell a point is in, read in the layer's coordinate system.
 - `geosonify_display(geometry, sides)`: the geometry with its geodesic and rhumb sides followed, for geometry generators.
 

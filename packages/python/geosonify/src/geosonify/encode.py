@@ -265,10 +265,16 @@ def _decoder(grid, order):
     return lambda c: decode_healpix(c, grid, order)
 
 
-def _check_order(grid, order, per):
-    if per and _order_for(grid, order) % per:
-        raise ValueError('a %s path needs an order that is a multiple of %d (each character holds %d levels)'
-                         % (grid, per, per))
+def _state_order(value, grid, order):
+    """A code or path with its HEALPix order stated on the first code ('@22'), where
+    the code's length alone would be read as a deeper one (core profile section 7)."""
+    if grid not in ('hphex', 'hp64'):
+        return value
+    k = _order_for(grid, order)
+    first, sep, rest = value.partition('~')
+    if (len(first) - 1) * (2 if grid == 'hphex' else 3) == k:
+        return value
+    return '%s@%d%s%s' % (first, k, sep, rest)
 
 
 def _earth_only(grid, ann):
@@ -331,11 +337,10 @@ def encode_path(points, modes=None, levels=DEFAULT_LEVELS, grid='b64', order=Non
     pts = [tuple(p) for p in points]
     if len(pts) < 2:
         raise ValueError('a path needs at least two points')
-    coder, stem, per = _coder(grid, levels, order)
-    _check_order(grid, order, per)
+    coder, stem, _ = _coder(grid, levels, order)
     _earth_only(grid, ann)
     flag, linq, payload_modes = _segment_flags(modes, len(pts) - 1)
-    value = _group(pts, coder, _decoder(grid, order), payload_modes)
+    value = _state_order(_group(pts, coder, _decoder(grid, order), payload_modes), grid, order)
     return stem + 'd' + flag + '=' + value + annotations_query(lin=linq, **ann)
 
 
@@ -345,8 +350,7 @@ def encode_polygon(rings, levels=DEFAULT_LEVELS, grid='b64', order=None, linear=
     linear=True writes lin=* (edges straight in latitude and longitude, as
     GeoJSON, WKT and shapefiles read them); otherwise edges are geodesics."""
     polys = _as_polygons(rings)
-    coder, stem, per = _coder(grid, levels, order)
-    _check_order(grid, order, per)
+    coder, stem, _ = _coder(grid, levels, order)
     _earth_only(grid, ann)
     dec = _decoder(grid, order)
     parts = []
@@ -357,7 +361,7 @@ def encode_polygon(rings, levels=DEFAULT_LEVELS, grid='b64', order=None, linear=
                 r.append(r[0])
             if len(r) < 4:
                 raise ValueError('a ring needs at least three distinct points')
-            parts.append((':' if k else '') + _group(r, coder, dec))
+            parts.append((':' if k else '') + _state_order(_group(r, coder, dec), grid, order))
     return stem + 'd=' + '~~~'.join(parts) + annotations_query(lin='*' if linear else None, **ann)
 
 
@@ -380,10 +384,9 @@ def _as_polygons(rings):
 
 def encode_points(points, levels=DEFAULT_LEVELS, grid='b64', order=None, **ann):
     """Separate points in one link (each a one-vertex group, section 3.2)."""
-    coder, stem, per = _coder(grid, levels, order)
-    _check_order(grid, order, per)
+    coder, stem, _ = _coder(grid, levels, order)
     _earth_only(grid, ann)
-    return stem + 'd=' + '~~~'.join(coder(la, lo) for la, lo in points) + annotations_query(**ann)
+    return stem + 'd=' + '~~~'.join(_state_order(coder(la, lo), grid, order) for la, lo in points) + annotations_query(**ann)
 
 
 def _b36(n, width):

@@ -14,10 +14,12 @@ core profile, each a frozen format of the app (spec/ in the repository):
                     AES-256-GCM over the whole query: the place, labels, colours,
                     picture and imagery. Real confidentiality.
 
-The Base64 grid of the core profile is handled in all three. rHEALPix codes
+The Base64 grid of the core profile is handled in all three, and links from the
+app's Alphanumeric, word, NATO, emoji, music and HexByte cards, and HEALPix words,
+are read in all three (geosonify.cards). rHEALPix codes
 made with a passphrase are too (rhealpix-pass-v1, FROZEN-GIS-PASS-V1.md:
-rhealpix_key and rhealpix_unkey, and decode_link). The app's own vocabulary
-grids, HEALPix keyed codes, H3, and obfuscated rHEALPix codes (rhealpix-obf-v1,
+rhealpix_key and rhealpix_unkey, and decode_link). HEALPix hex, Base64
+and quaternary keyed codes, H3, and obfuscated rHEALPix codes (rhealpix-obf-v1,
 still a draft) are not.
 
     >>> from geosonify import private
@@ -62,10 +64,11 @@ def _order(passphrase, chain, n=64):
     return tuple(sorted(range(n), key=lambda i: (keys[i], i)))
 
 
-def keyed_flat(passphrase, chain=''):
-    """The Base64 grid shuffled by passphrase at the level after chain."""
-    o = _order(passphrase or '', chain)
-    return ''.join(A[i] for i in o)
+def keyed_flat(passphrase, chain='', alphabet=A):
+    """The Base64 grid (or another square one, given row by row) shuffled by
+    passphrase at the level after chain."""
+    o = _order(passphrase or '', chain, len(alphabet))
+    return ''.join(alphabet[i] for i in o)
 
 
 def keyed_code(lat, lon, levels, passphrase):
@@ -96,17 +99,19 @@ def _floor(x):
     return math.floor(x)
 
 
-def keyed_decode(code, passphrase):
-    """A Base64 code made with a grid passphrase to the centre of its cell."""
+def keyed_decode(code, passphrase, alphabet=A):
+    """A Base64 (or, with alphabet=decode.ALNUM, Alphanumeric) code made with a
+    grid passphrase to the centre of its cell."""
+    side = 8 if len(alphabet) == 64 else 6
     la0, la1, lo0, lo1 = -90.0, 90.0, -180.0, 180.0
     chain = ''
     for ch in code:
-        flat = keyed_flat(passphrase, chain)
+        flat = keyed_flat(passphrase, chain, alphabet)
         idx = flat.find(ch)
         if idx < 0:
-            raise ValueError('not Base64: ' + ch)
-        r, c = idx // COLS, idx % COLS
-        dl, dn = (la1 - la0) / ROWS, (lo1 - lo0) / COLS
+            raise ValueError('not %s: %s' % ('Base64' if side == 8 else 'an Alphanumeric code', ch))
+        r, c = idx // side, idx % side
+        dl, dn = (la1 - la0) / side, (lo1 - lo0) / side
         la1 = la1 - dl * r; la0 = la1 - dl
         lo0 = lo0 + dn * c; lo1 = lo0 + dn
         chain += (',' if chain else '') + str(idx)
@@ -216,8 +221,8 @@ def geocodec_hash_hex(s):
 
 
 @lru_cache(maxsize=4096)
-def _obf_shuffled(flat, last):
-    n = len(flat)
+def _obf_order(n, last):
+    """order[p]: which symbol the shuffled grid holds at position p."""
     h = geocodec_hash_hex(','.join(str(i) for i in range(n)) + '|' + str(last))
     while len(h) < 3 * n:
         h += geocodec_hash_hex(h)
@@ -226,8 +231,12 @@ def _obf_shuffled(flat, last):
     seed = h[:3 * n]
     w = len(seed) // n or 1
     keys = [int(seed[i * w:i * w + w], 16) for i in range(n)]
-    order = sorted(range(n), key=lambda i: (keys[i], i))
-    return ''.join(flat[i] for i in order)
+    return tuple(sorted(range(n), key=lambda i: (keys[i], i)))
+
+
+@lru_cache(maxsize=4096)
+def _obf_shuffled(flat, last):
+    return ''.join(flat[i] for i in _obf_order(len(flat), last))
 
 
 def obfuscate(mode, code, flat):
@@ -254,9 +263,10 @@ def obfuscate(mode, code, flat):
 
 
 # ── paths (index.html encodeDeltaPath / expandDeltaPayloadRaw) ──────────
-def _gear_suffix(mode, suffix, flat):
+def _gear_suffix(mode, suffix, flat, undo=None):
     """obfuscateGearSuffix / deobfuscateGearSuffix, as shipped: a part's first
     character read as a hex chunk width N (so a 'd' header is read as 13)."""
+    fn = undo or (lambda s: obfuscate(mode, s, flat))
     out = []
     for part in [p for p in suffix.split('~') if p]:
         h = part[0]
@@ -269,14 +279,14 @@ def _gear_suffix(mode, suffix, flat):
             s = ''
             for j in range(0, len(pay), n):
                 d = pay[j:j + n]
-                s += obfuscate(mode, d, flat) if len(d) == n else d
+                s += fn(d) if len(d) == n else d
             out.append(h + s)
         else:
-            out.append(obfuscate(mode, part, flat))
+            out.append(fn(part))
     return '~'.join(out)
 
 
-def _expand(value, obf, flat):
+def _expand(value, obf, flat, undo=None, gear_text=None):
     """A group's value to its raw (de-obfuscated, still keyed) codes and per-side
     rhumb flags, reading the payload form from what is written (as the app does)."""
     parts = value.split('~')
@@ -286,7 +296,7 @@ def _expand(value, obf, flat):
         if s.startswith('R') and len(s) > 1 and re.match(r'^[0-9a-f]', s[1:], re.I):
             glob = True; parts[1] = s[1:]
     first = parts[0]
-    deob = (lambda s: obfuscate('decode', s, flat)) if obf else (lambda s: s)
+    deob = (undo or (lambda s: obfuscate('decode', s, flat))) if obf else (lambda s: s)
     first_raw = deob(first)
     second = parts[1].strip() if len(parts) > 1 else ''
     fixed = bool(re.match(r'^[0-9A-Fa-f]=', second))
@@ -305,17 +315,18 @@ def _expand(value, obf, flat):
                 k = int(rest[1]) if len(rest) > 1 and rest[1].isdigit() else 0
                 if not k > 0:
                     break
-                d = rest[2:2 + k]; rest = rest[2 + k:]
+                d = rest[2:2 + k]; rest = rest[2 + k:]; back_by = len(d)
             else:
                 if not w > 0:
                     break
-                d = rest[:w]; rest = rest[w:]
-            codes.append(first_raw[:len(first_raw) - len(d)] + deob(d)); rh.append(False)
+                d = rest[:w]; rest = rest[w:]; back_by = w       # the stated width, even if the last is shorter
+            codes.append(first_raw[:max(0, len(first_raw) - back_by)] + deob(d)); rh.append(False)
     elif old_gear or new_gear:
         suffix = '~'.join(parts[1:])
-        raw = first_raw + '~' + (_gear_suffix('decode', suffix, flat) if obf else suffix)
-        g = D.decode_path(raw, False, lambda c: c)
-        codes = list(g['pts']); rh = [False] * (len(codes) - 1)
+        raw = first_raw + '~' + (_gear_suffix('decode', suffix, flat, undo) if obf else suffix)
+        to, back = gear_text or ((lambda s: s), (lambda s: s))      # gears count symbols; the other forms count as JavaScript does
+        g = D.decode_path(to(raw), False, lambda c: c)
+        codes = [back(c) for c in g['pts']]; rh = [False] * (len(codes) - 1)
     else:
         for s in parts[1:]:
             s = s.strip()
@@ -324,14 +335,14 @@ def _expand(value, obf, flat):
             r = False
             if s.startswith('R') and len(s) > 1:
                 r = True; s = s[1:]
-            codes.append(first_raw[:len(first_raw) - len(s)] + deob(s)); rh.append(r)
+            codes.append(first_raw[:max(0, len(first_raw) - len(s))] + deob(s)); rh.append(r)
     return codes, rh, glob
 
 
-def _decode_group(value, r_flag, passphrase, obf):
-    flat = keyed_flat(passphrase, '')
+def _decode_group(value, r_flag, passphrase, obf, alphabet=A):
+    flat = keyed_flat(passphrase, '', alphabet)
     codes, rh, glob = _expand(value, obf, flat)
-    pts = [keyed_decode(c, passphrase) for c in codes]
+    pts = [keyed_decode(c, passphrase, alphabet) for c in codes]
     glob = glob or r_flag
     modes = ['R' if glob else 'G' for _ in pts]
     for i, r in enumerate(rh):
@@ -354,8 +365,8 @@ def needs_passphrase(query):
 
 
 def decode_link(query, passphrase=None, grid_passphrase=None):
-    """Like geosonify.decode_link, but also reads obfuscated Base64 links (b64o,
-    b64od, b64odr…), links made with a grid passphrase (a wrong one gives a
+    """Like geosonify.decode_link, but also reads obfuscated Base64 and Alphanumeric links (b64o,
+    b64od, ao, aod…), links made with a grid passphrase (a wrong one gives a
     wrong place, which cannot be detected), and encrypted links (?enc=; a wrong
     passphrase raises ValueError). passphrase opens an encrypted link and, for
     any other link, keys its codes; grid_passphrase keys the codes inside an
@@ -379,8 +390,13 @@ def decode_link(query, passphrase=None, grid_passphrase=None):
     else:
         passphrase_grid = grid_passphrase or passphrase
     name, value = D._core_param(q)
-    m = re.match(r'^b64([odrc]*)$', name)
-    if not m:
+    m = re.match(r'^(b64|a)([odrc]*)$', name)
+    if not D.CORE_NAME.match(name):                     # the app's other cards (geosonify.cards)
+        from . import cards
+        out, hidden = cards.read(q, name, value, passphrase_grid or '', private=True)
+        privacy += hidden
+        out.update(D.parse_frame(q))
+    elif not m:
         rh = re.match(r'^rhealpix([odrj]*)$', name)
         if rh and re.search(r'[oj]', rh.group(1)):
             raise ValueError('obfuscated rHEALPix links (rhealpixj=) are still a draft format, which only the app reads')
@@ -389,12 +405,14 @@ def decode_link(query, passphrase=None, grid_passphrase=None):
             out = D._decode_grid(q, rh.group(1), value, lambda c: R.centre(rhealpix_unkey(c, passphrase_grid)))
             out.update(D.parse_frame(q))
         elif re.search(r'[oj]', name[4:] if name.startswith('hp') else '') or passphrase_grid:
-            raise ValueError('only Base64 and rHEALPix links can be read here with a passphrase, and only Base64 ones '
-                             'with obfuscation')
+            raise ValueError('only Base64, Alphanumeric and rHEALPix links can be read here with a passphrase, and only the '
+                             'first two with obfuscation')
         else:
             out = D.decode_link(q)
     else:
-        flags = m.group(1)
+        flags = m.group(2)
+        grid = A if m.group(1) == 'b64' else D.ALNUM
+        clean = (lambda c: c) if grid is A else D.plain_alnum
         obf = 'o' in flags
         pw = passphrase_grid or ''
         if not obf and not pw:
@@ -405,17 +423,21 @@ def decode_link(query, passphrase=None, grid_passphrase=None):
             if pw:
                 privacy.append('passphrase')
             if 'd' in flags:
-                one = lambda g: _decode_group(g, 'r' in flags, pw, obf)
+                one = lambda g: _decode_group(g, 'r' in flags, pw, obf, grid)
                 out = {'groups': D._apply_linear(D._groups_of(value, one), D.parse_linear(q))}
             else:
+                flat = keyed_flat(pw, '', grid)
+
+                def one(code):
+                    code = clean(code)
+                    return keyed_decode(obfuscate('decode', code, flat) if obf else code, pw, grid)
                 t = value.find('~')
-                code = value if t < 0 else value[:t]
-                flat = keyed_flat(pw, '')
-                raw = obfuscate('decode', code, flat) if obf else code
-                c = keyed_decode(raw, pw)
-                if t < 0:
-                    out = {'point': c}
+                if D._is_point_set(value):
+                    out = D._point_set(value, one)
+                elif t < 0:
+                    out = {'point': one(value)}
                 else:
+                    c = one(value[:t])
                     rest = value[t + 1:]; grat = rest.startswith('~')
                     out = {'centre': c, 'shape': D.decode_shape(rest[1:] if grat else rest, grat)}
             out.update(D.parse_frame(q))

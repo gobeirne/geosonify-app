@@ -19,11 +19,13 @@ function decodeCode(code) {                       // §2
 }
 
 function decodePath(value, rFlag, decodeOne) {    // §3; decodeOne defaults to the Base64 grid
-  const parts = value.split('~'), first = parts[0], L = first.length;
+  const parts = value.split('~');
+  const at = /^([^@]+)(@\d{1,3})$/.exec(parts[0]), mark = at ? at[2] : '';   // §7: a HEALPix path states its order once, on the first code
+  const first = at ? at[1] : parts[0], L = first.length;
   const codes = [first], R = [];
   let global = !!rFlag, p = parts[1];
   if (p && /^R[0-9A-Fa-f]/.test(p)) { global = true; parts[1] = p = p.slice(1); }   // capital R only (B26)
-  const legacy = (() => { const m = p.match(/^([0-9A-Fa-f])(.+)$/); if (!m) return 0;
+  const legacy = (() => { if (!p) return 0; const m = p.match(/^([0-9A-Fa-f])(.+)$/); if (!m) return 0;
     const n = parseInt(m[1], 16); return (n > 0 && n < L && !p.includes('=') && m[2].length >= n && m[2].length % n === 0) ? n : 0; })();
   if (/^[0-9A-Fa-f]=/.test(p)) {                                         // fixed width
     const w = parseInt(p[0], 16); let rest = parts.slice(1).join('').slice(2);
@@ -47,7 +49,7 @@ function decodePath(value, rFlag, decodeOne) {    // §3; decodeOne defaults to 
       if (s[0] === 'R' && s.length > 1) { r = true; s = s.slice(1); }
       codes.push(first.slice(0, L - s.length) + s); R.push(r); }
   }
-  const pts = codes.map(decodeOne || decodeCode);
+  const pts = codes.map(c => (decodeOne || decodeCode)(c + mark));
   const modes = pts.map(() => global ? 'R' : 'G');
   R.forEach((r, i) => { if (r) modes[i] = 'R'; });                       // R on delta for vertex i+1 = segment i → i+1
   return { pts, modes };
@@ -329,6 +331,14 @@ const VECTORS = [
   // §3 (v1.5, B26): only a capital R is the global rhumb flag. Written by the app; a
   // lower-case r followed by a hex digit is the start of an ordinary delta.
   ['b64d=hJqH1oPR~rAycUM~fxfgW~rQo9JP~euENM', { n: 5, modes: 'GGGGG', first: [-4.606817364692688, -127.29735016822815], last: [-4.729716181755066, -127.3690402507782] }],
+  // §7 (v1.7): a path states its order once, on its first code; each point of a
+  // set states its own; no @ means the most the length allows.
+  ['hp64d=9ViUm2XQA@22~hqnK4sg~nGl4A', { n: 3, first: [-43.49999674948998, 172.60001637258077], last: [-43.500045307426575, 172.6100397553283] }],
+  ['hp64d=9ViUm2XQA~hqnK4sg~nGl4A', { n: 3, first: [-43.50000585410379, 172.60002332600038], last: [-43.50005441203871, 172.61004671060843] }],
+  ['hphexd=95625281C9B@20~d3A1F0C7', { n: 3, last: [-43.52705428992928, 172.5869432851787] }],
+  ['hp64dr=9ViUm2XQ@20~4=nK4snGl4', { n: 3, modes: 'RRR', last: [-43.500008888974946, 172.61001193423348] }],
+  ['hp64d=9ViUm2XE@20~d5Rlv80RV030Um2XE~~~:9ViUgKPk@20~d5R0YaURd_psUgKPk', { groups: 2, holes: 1, gmodes: 'GGGG|GGGG' }],
+  ['hp64d=9ViUm2XQA@22~~~9ViUm@11~~~9ViUm2', { groups: 3, gmodes: 'G|G|G' }],
   // §1 (v1.5): the core parameter need not come first.
   ['zoom=15&b64=v-dzcFN-', { point: [-43.522505164, 172.581106424] }],
   ['https://geosonify.org/?basemap=aerial&lbl=0:Here&b64=v-dzcFN-', { point: [-43.522505164, 172.581106424], ann: { labels: { 0: 'Here' }, styles: 0 } }],

@@ -283,7 +283,7 @@
   };
 
   // Prepend the mode signifier at GENERATE time. Applied OUTSIDE
-  // withHealpixBarcodeOrder, so the envelope is [sig][hex][@order]. Only the two
+  // withHealpixOrderMark, so the envelope is [sig][hex][@order]. Only the two
   // matrix cards get a signifier; other barcodes are untouched.
   function withMatrixSignifier(gridKey, code) {
     if (typeof code !== 'string' || !code) return code;
@@ -1219,8 +1219,11 @@
     can say why every time. Raw mode carries shapes itself and is left alone.
     rHEALPix is the exception among GIS cards: its cells nest exactly, so it
     carries shapes as HEALPix does (Dec 2026) and is treated like any card.
+
+    force: the caller has found that the active card cannot carry this shape
+    (index.html _keepShapeOffGisCard). Returns 'forced'.
   */
-  function adoptShapeCarrier() {
+  function adoptShapeCarrier(force) {
     if (rawModeActive) return false;
     if (typeof CARD_GRIDS === 'undefined' || !CARD_GRIDS.base64) return false;
     const gd = cardState.active && CARD_GRIDS[cardState.active];
@@ -1228,7 +1231,7 @@
     // except on the sky, where every GIS card (an Earth grid) is hidden.
     const onSky = (() => { try { const f = typeof AppState !== 'undefined' && AppState.get && AppState.get('frame'); return !!(f && f.sphere === 'sky'); } catch (e) { return false; } })();
     const fromGis = !!(gd && gd.gis && (onSky || !(typeof GISGrids !== 'undefined' && GISGrids.carriesShapes && GISGrids.carriesShapes(gd.gis))));
-    if (!fromGis) {
+    if (!fromGis && !force) {
       if (cardState.activeChosen) return false;
       if (cardState.active && cardState.active !== 'alphanumeric') return false;
     }
@@ -1240,7 +1243,7 @@
     saveCardState();
     renderCards();
     if (typeof MapManager !== 'undefined' && MapManager.refreshHierarchicalGrid) MapManager.refreshHierarchicalGrid();
-    return fromGis ? 'gis' : true;
+    return fromGis ? 'gis' : (force ? 'forced' : true);
   }
 
   function saveCardState() {
@@ -1410,6 +1413,7 @@
   }
   function groupedCodeHTML(gridDef, code) {
     const str = String(code == null ? '' : code);
+    if (gridDef && gridDef.healpix) return str.replace(/@\d{1,3}$/, '<span style="font-size:0.85em;opacity:0.5">$&</span>');
     if (!groupable(gridDef, str) || !codeGroupsOn()) return str;
     return codeGroups(gridDef, str).join('<span class="code-group-sep" aria-hidden="true" style="opacity:0.4;padding:0 0.08em;">-</span>');
   }
@@ -1685,6 +1689,13 @@
     const gridDef = CARD_GRIDS[gridKey];
     const _presDC = presentationOf(gridDef);
     if (_presDC) {
+      // A board or a set of colours can't carry "@k", so these keep the
+      // sibling card's order (B46).
+      const sib = CARD_GRIDS[_presDC];
+      if (sib && sib.healpix && typeof code === 'string' && !/@\d{1,3}$/.test(code)) {
+        const k = cardState.iterations[_presDC] || sib.defaultIterations;
+        if (k) code = code + '@' + k;
+      }
       return decodeCardCode(_presDC, code, deobfuscate);
     }
     if (gridDef && gridDef.hpwords) return decodeHpWordsCode(gridKey, code, deobfuscate);
@@ -1695,13 +1706,9 @@
       // ignored here, so ?hphexo= links decoded un-deobfuscated on a cold load).
       // deobfuscate === 'v1' marks a LEGACY healpix-pass-v1 code ('o' params, 'P').
       hpObfOpt(opt, deobfuscate || obfuscated);
-      // Prefer the card's CURRENT order over inferring from the string: bare
-      // hex/base64 codes are order-ambiguous (packing rounds up to whole chars),
-      // so the known stepper value is exact where inference might over-read.
-      // Fall back to inference only if no order is on record (e.g. pasted code).
-      const knownOrder = (cardState.iterations && cardState.iterations[gridKey]) ||
-                         gridDef.defaultIterations;
-      const order = knownOrder || HealpixGrids.inferOrder(gridDef.healpix, code);
+      // The order is the code's own: its "@k", or the most its length allows.
+      // Never this card's setting (CORE-PROFILE-V1.md §7).
+      const order = HealpixGrids.inferOrder(gridDef.healpix, code);
       return HealpixGrids.decode(gridDef.healpix, code, order, opt);
     }
     if (gridDef && gridDef.gis && typeof GISGrids !== 'undefined') {
@@ -1720,7 +1727,7 @@
       let checksumValidation = null;
       let alreadyNormalized = false;
       
-      if (gridDef.prefixLength && code.includes('.')) {
+      if (gridDef.prefixLength && /[.。]/.test(code)) {   // 。 before a Chinese checksum
         checksumValidation = validateChecksum(code, gridKey);
         workingCode = checksumValidation.code;
         alreadyNormalized = true;  // validateChecksum already normalized
@@ -1860,7 +1867,7 @@
     if (code.includes('-')) {
       words = code.split('-').filter(w => w.length > 0);
     } else if (code.includes('、')) {  // Chinese dùnhào comma (primary Chinese delimiter)
-      words = code.split('，').filter(w => w.length > 0);
+      words = code.split('、').filter(w => w.length > 0);
     } else if (code.includes('，')) {  // Chinese fullwidth comma (primary Chinese delimiter)
       words = code.split('，').filter(w => w.length > 0);
     } else if (code.includes(',') && !code.match(/^\d+\.\d+,\d+\.\d+/)) {  // ASCII comma fallback (but not coordinates)
@@ -3380,14 +3387,11 @@
   /**
    * Get iterations for a barcode card (handles dynamic qrurl)
    */
-  // HEALPix Matrix payload helper. hphex left-pads when packing, so ODD orders
-  // produce the same character count as the next even order — the bare code is
-  // length-ambiguous. Append "@k" (which HealpixGrids.decode/inferOrder strip
-  // natively) ONLY when the bare code's inferred order disagrees with the true
-  // order, i.e. for odd orders. Even orders are self-describing and stay clean,
-  // so the common case shows no suffix; the suffix appears only when a user
-  // deliberately addresses an exact cell at an odd order.
-  function withHealpixBarcodeOrder(gridKey, code) {
+  // A HEALPix code with its order, wherever a card shows, copies or prints it:
+  // "@k" when the length alone would be read as a deeper order (odd orders for
+  // hphex, orders not a multiple of 3 for hp64), nothing when it would not.
+  // The same rule as links (withHealpixOrder in index.html).
+  function withHealpixOrderMark(gridKey, code) {
     const gd = CARD_GRIDS[gridKey];
     if (!gd || !gd.healpix || typeof HealpixGrids === 'undefined') return code;
     if (typeof code !== 'string' || !code || code.indexOf('@') !== -1) return code;
@@ -3966,7 +3970,7 @@
       const isFixed = gridDef.fixedIterations !== undefined;
       const iterations = isBarcodeCard ? getBarcodeIterations(gridKey)
         : (gridDef.fixedIterations !== undefined ? gridDef.fixedIterations : (cardState.iterations[gridKey] || gridDef.defaultIterations));
-      const code = encodeCardCoordinate(gridKey, currentCardCoord.lat, currentCardCoord.lon, iterations);
+      const code = withHealpixOrderMark(gridKey, encodeCardCoordinate(gridKey, currentCardCoord.lat, currentCardCoord.lon, iterations));
       if (!code) return;
       
       const isActive = cardState.active === gridKey;
@@ -4027,7 +4031,7 @@
                 : code;
               renderBarcodeQR(qrUrlContent, ctrEl, 'qrurl');
             } else if (gridDef.display === 'datamatrix') {
-              renderBarcodeDataMatrix(withMatrixSignifier(gridKey, withHealpixBarcodeOrder(gridKey, code)), ctrEl);
+              renderBarcodeDataMatrix(withMatrixSignifier(gridKey, withHealpixOrderMark(gridKey, code)), ctrEl);
             }
           }
         }
@@ -4123,7 +4127,7 @@
       const isFixed = gridDef.fixedIterations !== undefined;
       const iterations = isBarcodeCard ? getBarcodeIterations(gridKey)
         : (gridDef.fixedIterations !== undefined ? gridDef.fixedIterations : (cardState.iterations[gridKey] || gridDef.defaultIterations));
-      let code = encodeCardCoordinate(gridKey, currentCardCoord.lat, currentCardCoord.lon, iterations);
+      let code = withHealpixOrderMark(gridKey, encodeCardCoordinate(gridKey, currentCardCoord.lat, currentCardCoord.lon, iterations));
       // GIS reference cards are real, interoperable standards (Plus Code, MGRS, …)
       // that can't be privacy-transformed → redact under any privacy mode.
       // HEALPix transforms properly (permute + obfuscate) so it is NEVER redacted.
@@ -4435,7 +4439,7 @@
           try {
             if (gridDef.display === 'datamatrix') {
               await BarcodeLib.ensureBwipLoaded();
-              bcCanvas = BarcodeLib.generateDataMatrixCanvas(withMatrixSignifier(gridKey, withHealpixBarcodeOrder(gridKey, code)), { size: 1024 });
+              bcCanvas = BarcodeLib.generateDataMatrixCanvas(withMatrixSignifier(gridKey, withHealpixOrderMark(gridKey, code)), { size: 1024 });
             } else {
               await BarcodeLib.ensureQRGenLoaded();
               let content = code;
@@ -4817,7 +4821,7 @@
           : code;
         renderBarcodeQR(qrUrlContent, card.querySelector('.barcode-container'), 'qrurl');
       } else if (gridDef.display === 'datamatrix') {
-        renderBarcodeDataMatrix(withMatrixSignifier(gridKey, withHealpixBarcodeOrder(gridKey, code)), card.querySelector('.barcode-container'));
+        renderBarcodeDataMatrix(withMatrixSignifier(gridKey, withHealpixOrderMark(gridKey, code)), card.querySelector('.barcode-container'));
       } else if (gridDef.display === 'chessboard') {
         const fmt = gridDef.chessFormat || 'standard';
         const ctrEl = card.querySelector('.chess-board-container');
@@ -5079,7 +5083,7 @@ if (gridDef.hpwords && typeof HPWordsEntry !== 'undefined' && !gisRedact) {
         const displaySize = Math.min(Math.floor(vmin * 0.8), 600);
         if (typeof BarcodeLib !== 'undefined') {
           if (gridDef?.display === 'datamatrix') {
-            fsCanvas = BarcodeLib.generateDataMatrixCanvas(withMatrixSignifier(gridKey, withHealpixBarcodeOrder(gridKey, displayCode)), { size: displaySize });
+            fsCanvas = BarcodeLib.generateDataMatrixCanvas(withMatrixSignifier(gridKey, withHealpixOrderMark(gridKey, displayCode)), { size: displaySize });
           } else if (gridDef?.display === 'qrbin') {
             fsCanvas = BarcodeLib.generateQRBinaryCanvas(displayCode, { size: displaySize, eccLevel: 'L' });
           } else {
@@ -5192,7 +5196,7 @@ if (gridDef.hpwords && typeof HPWordsEntry !== 'undefined' && !gisRedact) {
         const displaySize = Math.min(Math.floor(vmin * 0.8), 600);
         if (gridDef?.display === 'datamatrix') {
           if (typeof BarcodeLib !== 'undefined') {
-            fsCanvas = BarcodeLib.generateDataMatrixCanvas(withMatrixSignifier(gridKey, withHealpixBarcodeOrder(gridKey, displayCode)), { size: displaySize });
+            fsCanvas = BarcodeLib.generateDataMatrixCanvas(withMatrixSignifier(gridKey, withHealpixOrderMark(gridKey, displayCode)), { size: displaySize });
             fsCanvas.style.borderRadius = '8px';
             codeEl.appendChild(fsCanvas);
           }
@@ -5336,7 +5340,7 @@ if (gridDef.hpwords && typeof HPWordsEntry !== 'undefined' && !gisRedact) {
             let hiResCanvas;
             if (gridDef?.display === 'datamatrix') {
               await BarcodeLib.ensureBwipLoaded();
-              hiResCanvas = BarcodeLib.generateDataMatrixCanvas(withMatrixSignifier(gridKey, withHealpixBarcodeOrder(gridKey, displayCode)), { size: 1024 });
+              hiResCanvas = BarcodeLib.generateDataMatrixCanvas(withMatrixSignifier(gridKey, withHealpixOrderMark(gridKey, displayCode)), { size: 1024 });
             } else if (gridDef?.display === 'qrbin') {
               await BarcodeLib.ensureQRGenLoaded();
               hiResCanvas = BarcodeLib.generateQRBinaryCanvas(displayCode, { size: 1024, eccLevel: 'L' });
@@ -5487,7 +5491,7 @@ if (gridDef.hpwords && typeof HPWordsEntry !== 'undefined' && !gisRedact) {
           const cellSize = Math.floor(gridSize / 3 - 6);
           let canvas;
           if (gridDef?.display === 'datamatrix') {
-            canvas = BarcodeLib.generateDataMatrixCanvas(withMatrixSignifier(gridKey, withHealpixBarcodeOrder(gridKey, item.code)), { size: cellSize });
+            canvas = BarcodeLib.generateDataMatrixCanvas(withMatrixSignifier(gridKey, withHealpixOrderMark(gridKey, item.code)), { size: cellSize });
           } else if (gridDef?.display === 'qrbin') {
             canvas = BarcodeLib.generateQRBinaryCanvas(item.code, { size: cellSize, eccLevel: 'L' });
           } else {
@@ -7551,11 +7555,12 @@ if (gridDef.hpwords && typeof HPWordsEntry !== 'undefined' && !gisRedact) {
   function stampDecodedProvenance(gridKey, code, lat, lon) {
     try {
       let gd = CARD_GRIDS[gridKey];
+      const viaSibling = !!presentationOf(gd);
       while (gd && presentationOf(gd)) { gridKey = presentationOf(gd); gd = CARD_GRIDS[gridKey]; }
       if (typeof GeoPrecision === 'undefined' || GeoPrecision._unavailable) return false;
       let pt = null;
       if (gd && gd.healpix && GeoPrecision.fromHealpixCode) {
-        const ord = cardState.iterations[gridKey] || (gd.defaultIterations);
+        const ord = viaSibling ? (cardState.iterations[gridKey] || gd.defaultIterations) : HealpixGrids.inferOrder(gd.healpix, code);
         pt = GeoPrecision.fromHealpixCode(code, gd.healpix, ord);
       } else if (gd && gd.hpwords && typeof HealpixWords !== 'undefined') {
         // Word cell (incl. odd-count half cells): uncertainty = its square-equivalent width.
@@ -7584,6 +7589,17 @@ if (gridDef.hpwords && typeof HPWordsEntry !== 'undefined' && !gisRedact) {
         pt = GeoPrecision.fromGeosonifyCode(code, gd.grid);
       }
       if (!pt) return false;
+      // B43: the readers above take the code as it is written, so an obfuscated
+      // or passphrase code gave them somewhere else entirely. The decoded place
+      // is the truth; from the code, keep only how precise it is.
+      {
+        const dLat = Math.abs(Number(pt.lat) - lat), dLon = Math.abs(((Number(pt.lon) - lon) % 360 + 540) % 360 - 180);
+        if (!(dLat < 1e-6 && dLon * Math.cos(lat * Math.PI / 180) < 1e-6)) {
+          const u = pt.meta && pt.meta.uncertaintyMetres;
+          pt = GeoPrecision.fromLatLon(lat, lon, {});
+          if (pt && pt.meta && u > 0) pt.meta.uncertaintyMetres = u;
+        }
+      }
       if (pt.meta) pt.meta.basis = 'decoded code';   // normalise the readout source label
       if (typeof GeosonifyMain !== 'undefined' && GeosonifyMain.setCoordinate) {
         GeosonifyMain.setCoordinate(lat, lon, { exactPoint: pt, quiet: true });

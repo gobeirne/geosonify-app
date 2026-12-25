@@ -383,7 +383,7 @@ class CoverWithCells(_Alg):
 class CodesToCells(_Alg):
     INPUT, FIELD, GRID, OUTPUT = 'INPUT', 'FIELD', 'GRID', 'OUTPUT'
     CHOICES = [(None, 'Work it out (links; rHEALPix codes; HEALPix codes with @order)'), ('healpix', 'HEALPix hexadecimal'),
-               ('hp64', 'HEALPix Base64'), ('rhealpix', 'rHEALPix'), ('b64', 'Geosonify Base64')]
+               ('hp64', 'HEALPix Base64'), ('rhealpix', 'rHEALPix'), ('b64', 'Geosonify Base64'), ('a', 'Geosonify Alphanumeric')]
 
     def name(self):
         return 'codestocells'

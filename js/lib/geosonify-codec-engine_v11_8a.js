@@ -171,9 +171,11 @@
   var _OBF_CACHE_MAX = 512;  // Max entries before reset (generous; typical use: N entries per grid)
   
   function _getFlatIdentity(flat) {
-    // Use first + last + length as a fast identity key for a flat array
-    // (Different grids have different symbols/lengths, so this distinguishes them)
-    return flat.length + '|' + String(flat[0]) + '|' + String(flat[flat.length-1]);
+    // Every symbol, in order. (Until 25 Dec 2026 this was the length and the first
+    // and last symbols, which several scale cards share: one scale was then
+    // written with another's symbols, and codes came out empty or cut short.
+    // Cache key only: the derivation is unchanged.)
+    return flat.join('\u0001');
   }
   
   function _getCachedShuffle(N, lastIndexFlat, flat) {

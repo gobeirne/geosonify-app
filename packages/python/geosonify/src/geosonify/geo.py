@@ -17,7 +17,7 @@ import math
 from . import cells as _cells
 from .decode import decode_link, parse_annotations, query_of
 from .encode import (encode_point, encode_path, encode_polygon, encode_points, annotations_query,
-                     _coder, _decoder, _check_order, _earth_only, _group, _closed, DEFAULT_LEVELS)
+                     _coder, _decoder, _state_order, _earth_only, _group, _closed, DEFAULT_LEVELS)
 
 __all__ = ['to_geojson', 'from_geojson', 'to_shapely', 'from_shapely']
 
@@ -278,11 +278,10 @@ def from_geojson(obj, levels=DEFAULT_LEVELS, grid='b64', order=None, linear=True
                 for x in geom['geometries']:
                     add(x)
         add(g)
-        coder, stem, per = _coder(grid, levels, order)
-        _check_order(grid, order, per)
+        coder, stem, _ = _coder(grid, levels, order)
         _earth_only(grid, ann)
         dec = _decoder(grid, order)
-        parts = [(':' if hole else '') + _group(pts, coder, dec) for pts, hole in groups]
+        parts = [(':' if hole else '') + _state_order(_group(pts, coder, dec), grid, order) for pts, hole in groups]
         segs = sum(max(0, len(p) - 1) for p, h in groups)
         return stem + 'd=' + '~~~'.join(parts) + annotations_query(lin='*' if linear and segs else None, **ann)
     raise ValueError('unsupported GeoJSON type: ' + str(t))

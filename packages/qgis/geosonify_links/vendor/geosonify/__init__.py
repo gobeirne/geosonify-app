@@ -11,6 +11,8 @@ Pure standard library. geosonify.geo converts to and from GeoJSON (and
 Shapely, if installed); geosonify.sky works with Astropy, if installed.
 geosonify.cells turns HEALPix, rHEALPix and Base64 codes into polygons and
 covers areas with cells; geosonify.rhealpix is the OGC rHEALPix grid, to any depth.
+geosonify.cards reads the app's word, NATO, emoji, music and HexByte links, and
+geosonify.gridrefs Plus Codes, MGRS, NZTM and the like.
 geosonify.private reads and writes the app's private links (grid passphrase,
 obfuscation, encryption), which are outside the core profile.
 """
@@ -21,6 +23,6 @@ from .encode import (encode_code, encode_point, encode_path, encode_polygon, enc
                      DEFAULT_LEVELS, DEFAULT_ORDER, SITE, LONG_LINK)
 from . import rhealpix, cells  # noqa
 from .geo import to_geojson, from_geojson, to_shapely, from_shapely  # noqa
-from . import private  # noqa
+from . import private, cards, gridrefs  # noqa
 
-__version__ = '1.6.1'
+__version__ = '1.6.4'

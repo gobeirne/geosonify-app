@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "geosonify"
-version = "1.6.1"
+version = "1.6.4"
 description = "Read and write Geosonify links: places, paths and shapes on the Earth and the sky, in one URL"
 readme = "README.md"
 requires-python = ">=3.8"
@@ -33,4 +33,4 @@ Specification = "https://github.com/gobeirne/geosonify-app/blob/main/spec/CORE-P
 where = ["src"]
 
 [tool.setuptools.package-data]
-geosonify = ["vectors.json"]
+geosonify = ["vectors.json", "cards.json"]

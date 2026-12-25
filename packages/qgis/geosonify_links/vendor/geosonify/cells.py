@@ -11,6 +11,7 @@ Three grids, each a hierarchy whose cells nest exactly:
   'rhealpix'   the OGC rHEALPix grid, 6 faces, each split into 9 a level
                (resolutions). Exactly equal in area on the WGS84 ellipsoid.
   'b64'        Geosonify's Base64 grid, each cell split into 8 x 8 a level.
+  'a'          Geosonify's Alphanumeric grid, 6 x 6 a level.
                Boxes in latitude and longitude, not equal in area.
 
 A cell is a tuple (grid, level, base, row, column) of integers. Rings are
@@ -24,6 +25,7 @@ tolerance; two cells of one level get the same points on the edge they share.
 """
 import math
 import re
+from urllib.parse import quote
 
 from . import decode as D
 from . import healpix as H
@@ -32,11 +34,11 @@ from . import rhealpix as R
 __all__ = ['GRIDS', 'cell_at', 'parse', 'code', 'query', 'centre', 'ring', 'polygons', 'width_m', 'parent',
            'children', 'ipix', 'cell_of_link', 'cover', 'compact', 'cover_shapely', 'TooManyCells']
 
-SPLIT = {'healpix': 2, 'rhealpix': 3, 'b64': 8}            # rows (and columns) a cell is split into
-BASES = {'healpix': 12, 'rhealpix': 6, 'b64': 1}
-MAX_LEVEL = {'healpix': H.MAX_ORDER, 'rhealpix': R.MAX_RESOLUTION, 'b64': 19}
-DRAW_LEVEL = {'healpix': 42, 'rhealpix': 27, 'b64': 14}    # finest a double's latitude and longitude can outline
-LEVEL_WORD = {'healpix': 'order', 'rhealpix': 'resolution', 'b64': 'level'}
+SPLIT = {'healpix': 2, 'rhealpix': 3, 'b64': 8, 'a': 6}            # rows (and columns) a cell is split into
+BASES = {'healpix': 12, 'rhealpix': 6, 'b64': 1, 'a': 1}
+MAX_LEVEL = {'healpix': H.MAX_ORDER, 'rhealpix': R.MAX_RESOLUTION, 'b64': 19, 'a': 20}
+DRAW_LEVEL = {'healpix': 42, 'rhealpix': 27, 'b64': 14, 'a': 16}    # finest a double's latitude and longitude can outline
+LEVEL_WORD = {'healpix': 'order', 'rhealpix': 'resolution', 'b64': 'level', 'a': 'level'}
 GRIDS = tuple(SPLIT)
 EARTH_AREA_M2 = 5.10065621724e14                          # WGS84 ellipsoid
 PI = math.pi
@@ -51,7 +53,7 @@ class TooManyCells(ValueError):
 
 def _check(grid, level):
     if grid not in SPLIT:
-        raise ValueError("grid must be 'healpix', 'rhealpix' or 'b64'")
+        raise ValueError("grid must be 'healpix', 'rhealpix', 'b64' or 'a'")
     level = int(level)
     if not 1 <= level <= MAX_LEVEL[grid]:
         raise ValueError('%s must be 1..%d' % (LEVEL_WORD[grid], MAX_LEVEL[grid]))
@@ -71,8 +73,31 @@ def cell_at(lat, lon, grid, level):
         for d in digits:
             x, y = x * 2 + (d & 1), y * 2 + (d >> 1)
         return (grid, level, f, y, x)
+    if grid == 'a':
+        la0, la1, lo0, lo1, row, col = -90.0, 90.0, -180.0, 180.0, 0, 0
+        lon = (lon + 180) % 360 - 180
+        for _ in range(level):
+            dl, dn = (la1 - la0) / 6, (lo1 - lo0) / 6
+            r = min(5, max(0, int((la1 - lat) / (la1 - la0) * 6))); c = min(5, max(0, int((lon - lo0) / (lo1 - lo0) * 6)))
+            la1 = la1 - dl * r; la0 = la1 - dl
+            lo0 = lo0 + dn * c; lo1 = lo0 + dn
+            row, col = row * 6 + r, col * 6 + c
+        return (grid, level, 0, row, col)
     from .encode import encode_code
     return _parse_b64(encode_code(lat, lon, level))
+
+
+def _parse_alnum(text):
+    s = D.plain_alnum(text)
+    if not 1 <= len(s) <= MAX_LEVEL['a']:
+        raise ValueError('an Alphanumeric cell has 1 to %d characters' % MAX_LEVEL['a'])
+    row = col = 0
+    for ch in s:
+        i = D.ALNUM.find(ch)
+        if i < 0:
+            raise ValueError('not an Alphanumeric code: %r' % text[:40])
+        row, col = row * 6 + i // 6, col * 6 + i % 6
+    return ('a', len(s), 0, row, col)
 
 
 def _parse_b64(text):
@@ -115,22 +140,22 @@ def parse(text, grid=None):
     """A code, or a one-code link or query, to its cell. A bare code is read as
     rHEALPix if it is a face letter and digits 0-8, as HEALPix hex if it ends in
     @k; any other bare code needs its grid named ('healpix' or 'hphex', 'hp64',
-    'rhealpix', 'b64'), because the alphabets overlap."""
+    'rhealpix', 'b64', 'a' for Alphanumeric), because the alphabets overlap."""
     s = str(text).strip()
     q = D.query_of(s)
-    m = next((m for m in (re.match(r'^(hphex|hp64|rhealpix|b64)=(.*)$', p) for p in q.split('&')) if m), None)
-    if m:
+    from . import cards
+    if any(p.partition('=')[1] and (D.CORE_NAME.match(p.partition('=')[0]) or cards.parse_name(p.partition('=')[0])) for p in q.split('&')):
         c = cell_of_link(q, need_flag=False)
         if c is None:
-            raise ValueError('this link holds a shape or a private code, not one cell')
+            raise ValueError('this link holds a shape, a private code or a plain place, not one cell')
         return c
     if '=' in s or '/' in s:
-        raise ValueError('not a link to a HEALPix, rHEALPix or Base64 code')
+        raise ValueError('not a link to a HEALPix, rHEALPix, Base64 or Alphanumeric code')
     g = grid
     if g in (None, '', 'auto'):
         g = 'rhealpix' if re.fullmatch(r'[NOPQRS][0-8]+', s, re.A) else ('hphex' if re.search(r'@[0-9]{1,3}$', s) else None)
         if g is None:
-            raise ValueError('which grid is %r in? Name it: healpix, rhealpix or b64' % s[:40])
+            raise ValueError('which grid is %r in? Name it: healpix, rhealpix, b64 or a (Alphanumeric)' % s[:40])
     return _parse_as(s, g)
 
 
@@ -144,7 +169,9 @@ def _parse_as(s, g):
         return _parse_hp(s, 'hp64' if g == 'hp64' else 'hphex')
     if g == 'b64':
         return _parse_b64(s)
-    raise ValueError("grid must be 'healpix', 'rhealpix' or 'b64'")
+    if g == 'a':
+        return _parse_alnum(s)
+    raise ValueError("grid must be 'healpix', 'rhealpix', 'b64' or 'a'")
 
 
 def cell_of_link(link, need_flag=True):
@@ -154,23 +181,63 @@ def cell_of_link(link, need_flag=True):
     names = [p.split('=')[0] for p in q.split('&')]
     if (need_flag and 'cell' not in names) or 'pass' in names or 'enc' in names:
         return None
+    from . import cards
     for p in q.split('&'):
         k, eq, v = p.partition('=')
-        if k in ('hphex', 'hp64', 'rhealpix', 'b64') and eq:
+        n = cards.parse_name(k) if eq and not D.CORE_NAME.match(k) else None
+        if n and (n[0] == 'quad' or (n[0] == 'words' and not n[2]) or n[0] == 'vocab') and not set(n[2]) & set('odr'):
+            return _card_cell(n[0], n[1], D._uri_decode(v).strip())
+        if k in ('hphex', 'hp64', 'rhealpix', 'b64', 'a') and eq:
             v = D._uri_decode(v)
             return None if '~' in v else _parse_as(v.strip(), k)
     return None
 
 
+def _card_cell(kind, key, v):
+    """The cell of a code from one of the app's other cards (geosonify.cards).
+    HEALPix words and quaternary codes name HEALPix cells (None for the half
+    cell an odd number of words names); the rest have grids of their own."""
+    from . import cards
+    if '~' in v:
+        return None
+    if kind == 'vocab':
+        g = cards.grid(key)
+        idx = g.tokens(v)
+        SPLIT.setdefault(key, g.side); BASES.setdefault(key, 1); LEVEL_WORD.setdefault(key, 'level')
+        MAX_LEVEL.setdefault(key, 20); DRAW_LEVEL.setdefault(key, int(42 / math.log2(g.side)))
+        row = col = 0
+        for i in idx:
+            row, col = row * g.side + i // g.side, col * g.side + i % g.side
+        return (key, len(idx), 0, row, col)
+    face, digits, half = cards.words_cell(v, cards.HPW[key]) if kind == 'words' else cards.quad_digits(v) + (None,)
+    if half is not None or not digits:
+        return None
+    x = y = 0
+    for d in digits:
+        x, y = x * 2 + (d & 1), y * 2 + (d >> 1)
+    return ('healpix', len(digits), face, y, x)
+
+
 def code(cell):
-    """A cell's code: hphex with @k, rHEALPix, or Base64."""
+    """A cell's code: hphex with @k, rHEALPix, Base64 or Alphanumeric, or as its card writes it."""
     grid, level, base, row, col = cell
+    if grid not in GRIDS:
+        from . import cards
+        g, idx = cards.grid(grid), []
+        for _ in range(level):
+            idx.append(row % g.side * g.side + col % g.side); row //= g.side; col //= g.side
+        return g.write(idx[::-1])
     if grid == 'rhealpix':
         return R.write(R.FACES[base], row, col, level)
     if grid == 'healpix':
         digits = [(((row >> b) & 1) << 1) | ((col >> b) & 1) for b in range(level - 1, -1, -1)]
         return H.serialise(base, digits) + '@%d' % level
     out = []
+    if grid == 'a':
+        for _ in range(level):
+            out.append(D.ALNUM[row % 6 * 6 + col % 6])
+            row //= 6; col //= 6
+        return ''.join(reversed(out))
     for _ in range(level):
         out.append(D.A[((row & 7) << 3) | (col & 7)])
         row >>= 3; col >>= 3
@@ -179,7 +246,7 @@ def code(cell):
 
 def query(cell):
     """The query of a link that shares the whole cell: '...&cell'."""
-    return {'healpix': 'hphex', 'rhealpix': 'rhealpix', 'b64': 'b64'}[cell[0]] + '=' + code(cell) + '&cell'
+    return ('hphex' if cell[0] == 'healpix' else cell[0]) + '=' + (code(cell) if cell[0] in GRIDS else quote(code(cell), safe=',')) + '&cell'
 
 
 def ipix(cell):
@@ -215,7 +282,7 @@ def width_m(grid, level, lat=None):
         return R.width_m(level)
     if grid == 'healpix':
         return math.sqrt(EARTH_AREA_M2 / 12) * 2.0 ** -level
-    h = 180.0 / 8 ** level * 111195
+    h = 180.0 / SPLIT[grid] ** level * 111195
     return h * math.sqrt(2 * max(0.0, math.cos(math.radians(lat or 0.0))))
 
 
@@ -325,8 +392,8 @@ def ring(cell, tol=0.5):
     if level > DRAW_LEVEL[grid]:
         raise ValueError('%s %d cells are too small to outline in latitude and longitude (the finest is %d)'
                          % (LEVEL_WORD[grid], level, DRAW_LEVEL[grid]))
-    if grid == 'b64':
-        n = 8 ** level
+    if grid not in ('healpix', 'rhealpix'):
+        n = SPLIT[grid] ** level
         t, b = 90 - 180.0 * row / n, 90 - 180.0 * (row + 1) / n
         w, e = -180 + 360.0 * col / n, -180 + 360.0 * (col + 1) / n
         return [(t, w), (b, w), (b, e), (t, e), (t, w)]
@@ -403,7 +470,7 @@ def centre(cell):
         return R.centre(code(cell))
     if grid == 'healpix':
         return D.healpix_centre(base, [(((row >> b) & 1) << 1) | ((col >> b) & 1) for b in range(level - 1, -1, -1)])
-    n = 8 ** level
+    n = SPLIT[grid] ** level
     return [90 - 180.0 * (2 * row + 1) / (2 * n), -180 + 360.0 * (2 * col + 1) / (2 * n)]
 
 
@@ -415,7 +482,7 @@ def _margin(cell, r):
     """How far (degrees) the drawn ring of a cell might miss what its children
     draw: twice the bow between its points, measured."""
     grid, level = cell[0], cell[1]
-    if grid == 'b64':
+    if grid not in ('healpix', 'rhealpix'):
         return 0.0
     coslat = max(1e-6, min(math.cos(math.radians(p[0])) for p in r if abs(p[0]) < 90) if any(abs(p[0]) < 90 for p in r) else 1e-6)
     return 2 * tolerance_for(grid, level) / 111195 / coslat + 1e-11

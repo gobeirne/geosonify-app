@@ -1222,7 +1222,7 @@ window.GeosonifyGeoHack = (function () {
   
   <!-- External libraries -->
   <script src="js/lib/geosonify-grids-data.js?v=20260109"></script>
-  <script src="js/lib/geosonify-codec-engine_v11_8a.js?v=20260109"></script>
+  <script src="js/lib/geosonify-codec-engine_v11_8a.js?v=20261226a"></script>
   <script src="js/lib/geosonify-rgb111-lib_v2_5.js?v=20260627c"></script>
   <script src="js/lib/geosonify-barcode-lib_v1_0.js?v=20260627"></script>
   <script src="js/lib/geosonify-fullscreen_v1_25.js?v=20260111"></script>
@@ -1550,14 +1550,14 @@ window.GeosonifyGeoHack = (function () {
 <script src="js/lib/geosonify-chessboard-lib_v1_0.js?v=20260623"></script>
 <!-- Maps hand-off: pin links and the &nav directions sheet. Before card-renderer and the entry panels, which use it. -->
 <script src="js/ui/geosonify-nav.js?v=20261031a"></script>
-<script src="js/ui/card-renderer.js?v=20261224"></script>
+<script src="js/ui/card-renderer.js?v=20261226b"></script>
 <script src="js/lib/geosonify-passphrase-strength.js?v=20261203a"></script>
 <script src="js/ui/geosonify-passphrase-ui.js?v=20261204"></script>
 <script src="js/lib/bip39-geo-lookup.js?v=20260324"></script>
 <script src="js/lib/geosonify-bip39-entry.js?v=20261115a"></script>
 <script src="js/lib/geosonify-hpwords-entry.js?v=20261212"></script>
 <!-- The FAQ and Examples text (70 KB) loads when its tab first opens (WP1.3). -->
-<script>window.GEOSONIFY_FAQ_SRC = 'js/lib/faq-data.js?v=20261225';</script>
+<script>window.GEOSONIFY_FAQ_SRC = 'js/lib/faq-data.js?v=20261226a';</script>
 <script src="js/ui/faq-ui.js?v=20261224"></script>
 <script src="js/ui/tour.js?v=20261225"></script>
   <script>
@@ -3184,7 +3184,10 @@ window.GeosonifyGeoHack = (function () {
         if (!importing && (!lastSolution || lastSolution.type === 'point')) return false;
         if (typeof CardRenderer === 'undefined' || !CardRenderer.adoptShapeCarrier) return false;
         const k = cardState && cardState.active, gd = k && CARD_GRIDS[k];
-        if (!_gisPointOnly(gd)) return false;
+        if (!_gisPointOnly(gd)) {
+          if (importing || !(_isPathOnScreen() && _pathLosesVertices(k, gd))) return false;
+          return _movePathToBase64(gd);
+        }
         if (CardRenderer.adoptShapeCarrier() !== 'gis') return false;
         showToast(_gisShapes(gd)
           ? (gd.name || k) + ' is an Earth grid, so shapes on the sky use the Base64 card.'
@@ -3202,6 +3205,45 @@ window.GeosonifyGeoHack = (function () {
       on the sky like every GIS card, so sky shapes stay on the Base64 card.
       A link that arrives as ?rhealpixd=… is read whatever its frame.
     */
+    /*
+      B39 (Dec 2026). A path is written as its first code and then the END of
+      each later one, counted in characters. Where codes differ in length (NATO,
+      notes, scale degrees) that often does not read back, which encodeDeltaPath
+      finds out for itself: it sets _deltaInexact, and updateCompactOutputs moves
+      the path to the Base64 card, as from a GIS card. A path that does read back
+      stays on its card. The cards below can never carry one: words are written
+      with separators and a checksum, HEALPix words and scales have no path form
+      that has ever been read, and chess boards and HEALPix colours show one
+      place. Points sets, circles, rectangles and graticules hold whole codes, so
+      they stay on any card. Links already issued are read as they always were.
+    */
+    function _isPathOnScreen() {
+      return !!lastSolution && (lastSolution.type === 'path' || lastSolution.type === 'polygon') &&
+        !!lastSolution.points && lastSolution.points.length > 1;
+    }
+    // Whether a path's later codes are written short (as deltas). The option can
+    // be off, but whole codes only read back when there are three or more of the
+    // same length: with two, the second looks like a circle or rectangle, and
+    // words, NATO and notes vary in length. Those keep the short form (B44).
+    function _useDeltaFor(sol) {
+      if (document.getElementById('useDeltaCompression')?.checked ?? true) return true;
+      if (rawModeActive || !sol || !/^(path|polygon|poly)$/.test(sol.type)) return false;
+      if (!(sol.groups && sol.groups.length > 1) && (sol.points || []).length < 3) return true;
+      const gd = CARD_GRIDS[cardState.active];
+      if (gd && gd.healpix === 'hpquad') return true;    // its faces 10 and 11 make a longer code
+      if (!gd || gd.healpix || gd.gis || !gd.grid) return false;
+      const flat = gd.grid.flat();
+      return new Set(flat.map(t => String(t).length)).size > 1 && gd.display !== 'emoji' && cardState.active !== 'emoji';
+    }
+    function _pathLosesVertices(k, gd) {
+      return !!gd && !!(/^scale_/.test(k) || gd.chessOf || gd.chromaOf || gd.suggestScale || gd.delimiter || gd.hpwords);
+    }
+    function _movePathToBase64(gd) {
+      if (CardRenderer.adoptShapeCarrier(true) !== 'forced') return false;
+      showToast((gd && gd.name || 'This card') + ' codes can’t carry this shape exactly, so it uses the Base64 card.');
+      return true;
+    }
+    let _deltaInexact = false;      // set by encodeDeltaPath when nothing it wrote reads back
     function _gisShapes(gd) {
       return !!(gd && gd.gis && typeof GISGrids !== 'undefined' && GISGrids.carriesShapes && GISGrids.carriesShapes(gd.gis));
     }
@@ -5426,7 +5468,9 @@ var randominitiallocation = randominitiallocations[Math.floor((randominitialloca
         'bm': 'bytewordsmin', 'be': 'byteemoji', 'b64': 'base64',
         'bipes': 'bip39spanish', 'bipfr': 'bip39french', 'bipit': 'bip39italian',
         'bippt': 'bip39portuguese', 'bipcs': 'bip39czech', 'bipja': 'bip39japanese',
-        'bipko': 'bip39korean', 'bipzhs': 'bip39chinesesimplified', 'bipzht': 'bip39chinesetraditional'
+        'bipko': 'bip39korean', 'bipzhs': 'bip39chinesesimplified', 'bipzht': 'bip39chinesetraditional',
+        // B38: the scale cards write these names, so they have to be read here too.
+        ...(typeof GeoScales !== 'undefined' ? GeoScales.paramMap() : {})
       };
       
       /**
@@ -5507,6 +5551,10 @@ var randominitiallocation = randominitiallocations[Math.floor((randominitialloca
             // 'c' (octave compression - sonification only, never affects decode).
             // Accept any ordering of these flags.
             if (/^[odrc]{0,4}$/.test(suffix) && new Set(suffix).size === suffix.length) {
+              // No scale path link was ever readable, and those in circulation
+              // have vertices missing (B39). They stay unread rather than open in
+              // part; the app writes such paths in Base64.
+              if (suffix.includes('d') && /^scale_/.test(baseParamMap[base])) return null;
               return {
                 grid: baseParamMap[base],
                 obf: suffix.includes('o'),
@@ -5542,6 +5590,9 @@ var randominitiallocation = randominitiallocations[Math.floor((randominitialloca
         }
         
         if (!config) continue;
+        // A Chinese path whose first code has separators or a checksum never read
+        // either, and is left alone too. The compact form (填模运扰~了) does read.
+        if (config.delta && /chinese/.test(config.grid) && /[、。]/.test(paramValue || '')) continue;
         if (paramValue && linkPassGate(urlParams)) return;   // &pass: ask first, then parse again
 
         // 'c' flag: octave compression. Sonification only —
@@ -5645,7 +5696,7 @@ var randominitiallocation = randominitiallocations[Math.floor((randominitialloca
             // as paths already do, not at the receiver's card setting (B17).
             let _decodeCode = centroidCode;
             const _hpDef = CARD_GRIDS[config.grid];
-            if (!config.obf && _hpDef && _hpDef.healpix && !/@\d{1,3}$/.test(centroidCode)) {
+            if (config.obf !== 'v1' && _hpDef && _hpDef.healpix && !/@\d{1,3}$/.test(centroidCode)) {
               const _k = healpixPathOrder(config.grid, centroidCode);
               if (_k) _decodeCode = centroidCode + '@' + _k;
             }
@@ -5714,7 +5765,7 @@ var randominitiallocation = randominitiallocations[Math.floor((randominitialloca
                 // shapes carry their own precision semantics). Match (if active)
                 // then tracks the code's precision; readout shows "decoded code".
                 if (CardRenderer.stampDecodedProvenance) {
-                  try { CardRenderer.stampDecodedProvenance(config.grid, centroidCode, result[0], result[1]); } catch (e) {}
+                  try { CardRenderer.stampDecodedProvenance(config.grid, _decodeCode, result[0], result[1]); } catch (e) {}
                 }
               }
               renderCards();
@@ -5971,6 +6022,13 @@ var randominitiallocation = randominitiallocations[Math.floor((randominitialloca
       // board/swatch, not the sibling hex card. These aren't in GRID_TO_URL_PARAM
       // (they'd fall to 'r'), so resolve them first. VALUE transforms (hex→FEN,
       // hex→ink) happen in encodeShareValue via withChessFEN / withChromaInk.
+      // Only a single place has a board or swatch. A shape's codes are plain hex
+      // whichever card is starred, so it goes under the hex card's own name (B38:
+      // ?fen=<hex>~… was a link nothing could read).
+      const _isShape = lastSolution && lastSolution.type && lastSolution.type !== 'point';
+      if (_isShape && CARD_GRIDS[gridKey]) {
+        gridKey = CARD_GRIDS[gridKey].chessOf || CARD_GRIDS[gridKey].chromaOf || gridKey;
+      }
       const _activeDef = CARD_GRIDS[gridKey];
       if (_activeDef && _activeDef.display === 'chessboard') {
         // ?fen= / ?hpfen= carry the board's FEN placement field (chs / hpchs before
@@ -6064,29 +6122,29 @@ var randominitiallocation = randominitiallocations[Math.floor((randominitialloca
       }
     }
 
-    // HEALPix hex/base64 codes left-pad when packing, so their length alone
-    // can't recover the exact order on decode. For share/URL we append the
-    // order as "@k" (hphex/hp64 only; hpquad is self-describing, and only for
-    // a plain point code — not a delta/multi seed). Decode strips "@k".
+    /*
+      HEALPix hex and base64 codes round up to whole characters, so their length
+      alone doesn't always give the order. THE RULE: no "@" means the largest
+      order that length allows; any other order is stated, as "@k". A point
+      states its own, so each code in a set of points does. A path states it
+      once, on its first code, and it holds for the rest of that path (each part
+      of a multi-part shape is a path of its own). The same for plain, obfuscated
+      and passphrase codes. hpquad says its order itself and never needs one.
+      Safe to call twice: a code that has its "@k" is left alone.
+    */
     function withHealpixOrder(param, encoded) {
       try {
-        if ((param === 'hphex' || param === 'hp64') &&
-            typeof encoded === 'string' && encoded.indexOf('@') === -1 &&
-            encoded.indexOf('~') === -1 && encoded.indexOf(',') === -1) {
-          const k = cardState.iterations[param] ||
-                    (CARD_GRIDS[param] && CARD_GRIDS[param].defaultIterations);
-          if (!k) return encoded;
-          // Suppress the suffix when the order is already unambiguous from the
-          // code's length — i.e. when inferOrder(bare) === the true order. Only
-          // append "@k" when packing made the length ambiguous (odd hphex orders,
-          // non-multiple-of-3 hp64 orders). Clean URLs in the common case (e.g.
-          // hphex@22 is even → no suffix), exact everywhere else.
-          if (typeof HealpixGrids !== 'undefined' &&
-              HealpixGrids.inferOrder(param, encoded) === k) {
-            return encoded;
-          }
-          return encoded + '@' + k;
-        }
+        const m = /^(hphex|hp64)[a-z]*$/.exec(param || '');
+        if (!m || typeof encoded !== 'string' || typeof HealpixGrids === 'undefined') return encoded;
+        const base = m[1], act = CARD_GRIDS[cardState.active];
+        const src = (act && act.healpix === base) ? cardState.active : base;   // the card that wrote the code
+        const k = cardState.iterations[src] || (CARD_GRIDS[src] && CARD_GRIDS[src].defaultIterations);
+        if (!k) return encoded;
+        return encoded.split('~~~').map(part => {
+          const c = /^(:?)([0-9A-Za-z_-]+)(~[\s\S]*)?$/.exec(part);          // hole mark, first code, the rest
+          if (!c || HealpixGrids.inferOrder(base, c[2]) === k) return part;
+          return c[1] + c[2] + '@' + k + (c[3] || '');
+        }).join('~~~');
       } catch (e) { /* fall through to bare */ }
       return encoded;
     }
@@ -9149,6 +9207,7 @@ function encodeRaw(sol) {
       
       const codec = document.getElementById('codec').value;
       let s = '';
+      _deltaInexact = false;
       
       // For paths/polygons/points, use the first point as the anchor, not the centroid
       // The delta encoding is relative to the first point
@@ -9239,10 +9298,18 @@ function encodeRaw(sol) {
         s = `${head}${sep}${payload}${chk}`;
       }
       
+      // B39: never hand out a path this app has just found it cannot read back.
+      if (_deltaInexact && !rawModeActive && cardState.active !== 'base64' && _isPathOnScreen() &&
+          _movePathToBase64(CARD_GRIDS[cardState.active])) { updateCompactOutputs(); return; }
+
       // Determine if this output is delta-encoded (for URL param suffix)
-      const useDelta = document.getElementById('useDeltaCompression')?.checked ?? true;
+      const useDelta = _useDeltaFor(lastSolution);
       _currentOutputIsDelta = isPathOrPoly && !singleVertex && useDelta && !rawModeActive;
       
+      // The order goes into the text of a shape too, not only into its link:
+      // a copied code has to say everything its reader needs.
+      if (s.includes('~') && !s.startsWith('ERR')) s = withHealpixOrder(getURLParamForActiveCard(_currentOutputIsDelta), s);
+
       out.textContent = s;
       try { refreshShareImageryNote(); } catch (e) {}
       
@@ -9258,7 +9325,7 @@ function encodeRaw(sol) {
         // one part of an encrypted link anyone could read.
         // The imagery goes inside too: a regional imagery address outside the
         // blob would say roughly where the code is.
-        const plainQueryNoBasemap = `${param}=${s}` + frameQuerySuffix() + annotationQuerySuffix();
+        const plainQueryNoBasemap = `${param}=${withHealpixOrder(param, s)}` + frameQuerySuffix() + annotationQuerySuffix();
         const plainQuery = plainQueryNoBasemap + basemapQuerySuffix();
         _encPlainQuery = plainQuery;
         _encPlainQueryNoBasemap = plainQueryNoBasemap;
@@ -9481,6 +9548,7 @@ function encodeRaw(sol) {
       function readsBack(enc) {
         if (!enc) return false;
         try {
+          encodeURIComponent(enc);                    // throws if an emoji was cut in half (B39)
           const gr = stripGlobalRhumb([firstCode].concat(enc.split('~')));
           if (gr.globalRhumb) return false;           // the reader would eat an R
           const cls = classifyDeltaPayload(firstCode, (gr.parts[1] || '').trim());
@@ -9513,6 +9581,7 @@ function encodeRaw(sol) {
         };
         function readsBackMixed(enc) {
           try {
+            encodeURIComponent(enc);                  // as in readsBack
             const gr = stripGlobalRhumb([firstCode].concat(enc.split('~')));
             if (gr.globalRhumb) return false;
             if (classifyDeltaPayload(firstCode, (gr.parts[1] || '').trim()).kind !== 'variable') return false;
@@ -9590,6 +9659,7 @@ function encodeRaw(sol) {
         if (!safe.length) {
           console.warn('[geosonify] No delta form of this path reads back exactly; using the shortest anyway.');
           safe = candidates;
+          _deltaInexact = true;         // updateCompactOutputs moves the path to Base64 (B39)
         }
       }
 
@@ -10007,7 +10077,7 @@ function encodeRaw(sol) {
         const hasMultiGroups = sol.groups && sol.groups.length > 1;
         
         if (hasMultiGroups) {
-          const useDelta = document.getElementById('useDeltaCompression')?.checked ?? true;
+          const useDelta = _useDeltaFor(sol);
           /*
             B30 (Dec 2026): each group's own side types. segmentModes is one
             entry per vertex, flattened across the groups (entry i is the side
@@ -10081,7 +10151,7 @@ function encodeRaw(sol) {
         
         // Single group (or no groups): original behavior
         if (sol.points && sol.points.length > 1) {
-          const useDelta = document.getElementById('useDeltaCompression')?.checked ?? true;
+          const useDelta = _useDeltaFor(sol);
           if (useDelta) {
             return encodeDeltaPath(sol.points, sol.segmentModes);
           } else {
@@ -10721,6 +10791,13 @@ function encodeRaw(sol) {
       const s = GISGrids.SCHEMES[gd.gis];
       try { return (s && s.levelOf) ? (s.levelOf(String(firstPart || '').trim()) || null) : null; } catch (e) { return null; }
     }
+    // A path's first code without its "@k": deltas replace the END of the first
+    // code, so the suffix has to come off before anything is rebuilt from it.
+    // Read the level (pathCodeLevel) first.
+    function withoutOrderMark(gridKey, code) {
+      const gd = CARD_GRIDS[gridKey];
+      return (gd && gd.healpix) ? String(code).replace(/@\d{1,3}$/, '') : code;
+    }
     function healpixPathOrder(gridKey, firstPart) {
       const gd = CARD_GRIDS[gridKey];
       if (!gd || !gd.healpix || typeof HealpixGrids === 'undefined' || !HealpixGrids.inferOrder) return null;
@@ -10789,8 +10866,13 @@ function encodeRaw(sol) {
           const grid = ((window._pathGridHint && CARD_GRIDS[window._pathGridHint]) ? window._pathGridHint : null) || detectedGrid || detectGridFromCode(seg);
           if (grid) {
             if (!detectedGrid) detectedGrid = grid;
-            if (firstLevel == null) firstLevel = pathCodeLevel(grid, seg);
-            const coord = decodeCardCode(grid, seg, obfuscated);
+            // Each point is read at its own level: its "@k", or the most its
+            // length allows; never this card's setting. The card takes the
+            // finest of them, so sharing the set again loses nothing.
+            const segLevel = pathCodeLevel(grid, seg);
+            if (segLevel && !(firstLevel >= segLevel)) firstLevel = segLevel;
+            const segCode = (segLevel && CARD_GRIDS[grid].healpix && !/@\d{1,3}$/.test(seg)) ? seg + '@' + segLevel : seg;
+            const coord = decodeCardCode(grid, segCode, obfuscated);
             if (coord) {
               groups.push([coord]);
               _mark();
@@ -10894,13 +10976,13 @@ function encodeRaw(sol) {
      */
     function decodeSegmentAsPath(segmentStr, gridKey, isDeltaKnown) {
       const parts = segmentStr.split('~');
-      const firstPart = parts[0].trim();
-      
       const gridDef = CARD_GRIDS[gridKey];
       if (!gridDef) return null;
       
       // Infer iterations (HEALPix: the sender's order, from the code)
-      const hpOrder = pathCodeLevel(gridKey, firstPart);
+      const hpOrder = pathCodeLevel(gridKey, parts[0].trim());
+      const firstPart = withoutOrderMark(gridKey, parts[0].trim());
+      parts[0] = firstPart;
       const iterations = (() => {
         if (gridDef.fixedIterations) return gridDef.fixedIterations;
         if (hpOrder) return hpOrder;
@@ -10948,7 +11030,11 @@ function encodeRaw(sol) {
       }
       
       // Global rhumb prefix: R at start of payload means all segments are rhumb
-      const _gr = stripGlobalRhumb(parts);
+      // Not in a path of whole codes, where that R belongs to its own code.
+      const _wholeCodes = isDeltaKnown === false && parts.slice(1).every(p => {
+        const q = p.trim(); return q.length === firstPart.length || (q.length === firstPart.length + 1 && q[0] === 'R');
+      });
+      const _gr = _wholeCodes ? { parts, globalRhumb: false } : stripGlobalRhumb(parts);
       const globalRhumb = _gr.globalRhumb;
       parts[1] = globalRhumb ? _gr.parts[1] : parts[1].trim();
       const secondPart = parts[1];
@@ -10967,7 +11053,7 @@ function encodeRaw(sol) {
           let code = parts[i].trim();
           if (code) {
             let isRhumb = false;
-            if (code.startsWith('R') && code.length > 1) {
+            if (code.startsWith('R') && code.length > (_wholeCodes ? firstPart.length : 1)) {   // a Base64 code can itself begin with R
               isRhumb = true;
               code = code.substring(1);
             }
@@ -11075,7 +11161,17 @@ function encodeRaw(sol) {
         }
         
         // If ALL parts look like coordinates, it's a path
-        const allCoords = parts.every(p => looksLikeCoord(p));
+        // A path written with every code whole (the delta option off), in the grid
+        // its link names: three codes or more, each as long as the first, or one
+        // longer with R in front of a rhumb one. Guessing from each code's look
+        // refused every Base64 path of this kind (B44).
+        const _wholeCodes = isDeltaKnown === false && !!window._pathGridHint && parts.length > 2 &&
+          !parts[0].includes(',') &&
+          parts.slice(1).every(p => {
+            const L = withoutOrderMark(window._pathGridHint, parts[0].trim()).length, q = p.trim();
+            return q.length === L || (q.length === L + 1 && q[0] === 'R');
+          });
+        const allCoords = _wholeCodes || parts.every(p => looksLikeCoord(p));
         
         // Also check: if first part is coord and second does NOT look like shape payload
         const firstIsCoord = looksLikeCoord(parts[0]);
@@ -11086,12 +11182,17 @@ function encodeRaw(sol) {
         // Otherwise, use heuristics for manual paste.
         // New format: firstCode~{HH}payload (2 hex chars header, no d prefix)
         // Fixed-width: firstCode~{HH}=deltas (2 hex chars + = sign)
+        // The grid the link names, if it does; its "@k" is read, then removed.
+        const _leadGrid = (window._pathGridHint && CARD_GRIDS[window._pathGridHint]) ? window._pathGridHint
+          : (/@\d{1,3}$/.test(parts[0].trim()) ? detectGridFromCode(parts[0].trim()) : null);
+        const _leadLevel = _leadGrid ? pathCodeLevel(_leadGrid, parts[0].trim()) : null;
+        if (_leadGrid) parts[0] = withoutOrderMark(_leadGrid, parts[0].trim());
         const firstPart = parts[0].trim();
         let secondPart = parts.length > 1 ? parts[1].trim() : '';
         
         // Global rhumb prefix: if payload starts with R (then a hex digit or
         // a-z), all segments are rhumb. Shared rule: stripGlobalRhumb().
-        const _gr = stripGlobalRhumb(parts);
+        const _gr = _wholeCodes ? { parts, globalRhumb: false } : stripGlobalRhumb(parts);
         const globalRhumb = _gr.globalRhumb;
         if (globalRhumb) {
           secondPart = _gr.parts[1];
@@ -11153,14 +11254,12 @@ function encodeRaw(sol) {
           console.log('[geosonify] ENTERING delta decoding branch');
           
           // Try to detect grid from first code
-          const gridKey = (window._pathGridHint && CARD_GRIDS[window._pathGridHint])
-            ? window._pathGridHint
-            : detectGridFromCode(firstPart);
+          const gridKey = _leadGrid || detectGridFromCode(firstPart);
           console.log('[geosonify] Delta decoding - detected grid:', gridKey, 'for code:', firstPart.substring(0, 15));
           
           if (gridKey) {
             // Infer iterations from code length to preserve URL precision
-            const hpOrder = pathCodeLevel(gridKey, firstPart);
+            const hpOrder = _leadLevel || pathCodeLevel(gridKey, firstPart);
             const urlInferredIters = (() => {
               const gDef = CARD_GRIDS[gridKey];
               if (gDef?.fixedIterations) return gDef.fixedIterations;
@@ -11343,8 +11442,8 @@ function encodeRaw(sol) {
           let pathGridKey = null;
           const firstTrim = parts[0].trim().replace(/^R/, '');
           if (!/^-?\d+\.?\d*\s*,\s*-?\d+\.?\d*$/.test(firstTrim)) {
-            pathGridKey = (window._pathGridHint && CARD_GRIDS[window._pathGridHint])
-              ? window._pathGridHint
+            pathGridKey = _leadGrid
+              ? _leadGrid
               : ((typeof detectGridFromCode === 'function') ? detectGridFromCode(firstTrim) : null);
           }
           // Iterations for code decode (infer from first code length where possible)
@@ -11352,7 +11451,7 @@ function encodeRaw(sol) {
           if (pathGridKey) {
             const gDef = CARD_GRIDS[pathGridKey];
             if (gDef && gDef.fixedIterations) pathIters = gDef.fixedIterations;
-            else if (gDef && gDef.healpix) pathIters = null; // HEALPix infers from code
+            else if (gDef && gDef.healpix) pathIters = _leadLevel || healpixPathOrder(pathGridKey, firstTrim); // the first code's order holds for the path
             else {
               const sh = (typeof getShuffledGrid === 'function') ? getShuffledGrid(pathGridKey) : null;
               if (sh && typeof GeoCodec !== 'undefined' && GeoCodec.tokenizeCode) {
@@ -11365,8 +11464,8 @@ function encodeRaw(sol) {
           const coords = parts.map((p, idx) => {
             p = p.trim();
             // Check for R prefix (rhumb flag)
-            if (p.startsWith('R') && p.length > 1) {
-              rawSegModes[idx] = 'R';
+            if (p.startsWith('R') && p.length > (_wholeCodes ? firstPart.length : 1)) {   // a Base64 code can itself begin with R
+              rawSegModes[idx - 1] = 'R';   // R marks the side ARRIVING at this vertex, as it is written (B45)
               p = p.substring(1);
             }
             // Raw lat,lon
@@ -12016,7 +12115,7 @@ function encodeRaw(sol) {
         else if (isPoints) s = payload ? `${encodedAnchor}~~~${payload}` : encodedAnchor;
         else s = `${encodedAnchor}${sep}${payload}`;
 
-        const useDelta = document.getElementById('useDeltaCompression')?.checked ?? true;
+        const useDelta = _useDeltaFor(sol);
         const isDelta = isPathOrPoly && useDelta && !rawModeActive;
         const param = getURLParamForActiveCard(isDelta);
         return `${window.location.origin}${window.location.pathname}?${param}=${encodeShareValue(param, s)}`;
@@ -14078,7 +14177,8 @@ function encodeRaw(sol) {
       'bm': 'bytewordsmin', 'be': 'byteemoji', 'b64': 'base64',
       'bipes': 'bip39spanish', 'bipfr': 'bip39french', 'bipit': 'bip39italian',
       'bippt': 'bip39portuguese', 'bipcs': 'bip39czech', 'bipja': 'bip39japanese',
-      'bipko': 'bip39korean', 'bipzhs': 'bip39chinesesimplified', 'bipzht': 'bip39chinesetraditional'
+      'bipko': 'bip39korean', 'bipzhs': 'bip39chinesesimplified', 'bipzht': 'bip39chinesetraditional',
+      ...(typeof GeoScales !== 'undefined' ? GeoScales.paramMap() : {})
     };
     
     function checkPipeline() {

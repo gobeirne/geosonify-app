@@ -42,7 +42,7 @@ from qgis.core import (QgsCoordinateReferenceSystem, QgsCoordinateTransform, Qgs
                        QgsSettings, QgsRasterLayer, QgsGeometryCollection)
 from . import compat as C                                  # noqa: E402
 
-VERSION = '0.6.5'
+VERSION = '0.6.8'
 WGS84 = QgsCoordinateReferenceSystem('EPSG:4326')
 SHAPE_COLOUR = '#800080'          # the app's shape colour (CSS purple)
 SIDE_WIDTH_PX = 4                 # the app's width for a coloured side with no w
@@ -273,6 +273,24 @@ class NeedsPassphrase(ValueError):
                          else 'this link was made with a grid passphrase: without it, it opens somewhere else')
 
 
+def code_part(q):
+    """The part of a query that holds its codes ('b64d=...'), or ''. """
+    for part in q.split('&'):
+        k, eq, _ = part.partition('=')
+        if eq and (gs.decode.CORE_NAME.match(k) or gs.cards.parse_name(k)):
+            return part
+    return ''
+
+
+def code_is_hidden(q):
+    """Whether a query's codes are obfuscated in a form geosonify.private reads."""
+    k = code_part(q).partition('=')[0]
+    if re.match(r'^(b64|a)[drc]*o', k):
+        return True
+    n = None if not k or gs.decode.CORE_NAME.match(k) else gs.cards.parse_name(k)
+    return bool(n and set(n[2]) & set('oj'))
+
+
 def parse_link(link, passphrase=None):
     """What a link holds, for open_link: {'q' (the plain query: an encrypted
     link's decrypted one), 'decoded' or None, 'labels', 'styles', 'params',
@@ -283,12 +301,8 @@ def parse_link(link, passphrase=None):
     need = gs.private.needs_passphrase(q)
     if need and not passphrase:
         raise NeedsPassphrase(need)
-    core_name = ''
-    for part in q.split('&'):
-        k = part.partition('=')[0]
-        if re.match(r'^(b64|hphex|hp64|rhealpix)[odrcj]*$', k):
-            core_name = k; break
-    obf = bool(re.match(r'^b64[drc]*o', core_name)) or (core_name.startswith('b64') and 'o' in core_name[3:])
+    core_name = code_part(q).partition('=')[0]
+    obf = code_is_hidden(q)
     privacy = []
     try:
         if need or obf or passphrase:
@@ -303,8 +317,11 @@ def parse_link(link, passphrase=None):
             if params.get('pic') and params.get('picfit'):
                 d = None
             else:
-                raise ValueError('this link holds no place or shape this plugin can read: it may use one of the app\'s '
-                                 'cards (words, music, emoji) instead. Open it in the browser')
+                card = gs.cards.left_out(q)
+                raise ValueError(('this link uses %s codes, which this plugin does not read' % card if card
+                                  else 'this link holds no place or shape') + '. Open it in the browser')
+        elif not gs.decode.CORE_NAME.match(core_name):
+            raise ValueError(msg)                       # the app's other cards say what is wrong in words
         elif 'wrong passphrase' in msg:
             raise ValueError('wrong passphrase (or the link is damaged)')
         elif 'rHEALPix' in msg:
@@ -312,7 +329,7 @@ def parse_link(link, passphrase=None):
         elif core_name.startswith('rhealpix') and 'obfuscated' in msg:
             raise ValueError('this link\'s rHEALPix codes are obfuscated, in a draft format that only the app reads. '
                              'Open it in the browser')
-        elif 'only Base64' in msg or 'obfuscated' in msg:
+        elif 'only Base64,' in msg or 'obfuscated' in msg:
             raise ValueError('this link\'s codes are HEALPix ones hidden with a passphrase or obfuscation, which only '
                              'the app reads. Open it in the browser')
         elif 'frame' in msg:
@@ -756,7 +773,7 @@ def _check(q, groups, levels, passphrase=None, notes=None):
     """The link must read back to the same number of vertices, each within its
     cell. Returns the largest shift (metres) the precision made, and notes
     vertices that became one and areas that became invalid."""
-    d = gs.private.decode_link(q, passphrase=passphrase) if (passphrase or re.match(r'^b64[drc]*o', q)) else gs.decode_link(q)
+    d = gs.private.decode_link(q, passphrase=passphrase) if (passphrase or code_is_hidden(q)) else gs.decode_link(q)
     got_groups = [{'pts': [d['point']]}] if 'point' in d else d['groups']
     got = [p for g in got_groups for p in g['pts']]
     want = [p for g in groups for p in g['pts']]

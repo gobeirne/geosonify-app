@@ -1,6 +1,6 @@
-# Geosonify core profile v1.5 — points, paths, holes, shapes, annotations and frames
+# Geosonify core profile v1.7 — points, paths, holes, shapes, annotations and frames
 
-Status: stable, part of Geosonify specification v1.0 (28 November 2026; see `spec/README.md`). First drafted 15 November 2026; v1.1 added holes (22 November), v1.2 the fragment carrier (§1.1, 28 November), v1.3 linear segments (§3.4, 5 December), v1.4 three-digit HEALPix orders and the refusal of stray characters (§7, 12 December), v1.5 the core parameter anywhere in the query (§1), frames (§1.2) and the capital-R rule (§3, 13 December), v1.6 the checksum fallback (§4.3, B32, 23 December). Describes the live code with the B13 (segment modes), B14 (shape suffixes), B23 (HEALPix characters), B26 (rhumb flag) and B32 (checksum) fixes. Reference decoder: `spec/core-profile-v1-reference.js` (`node spec/core-profile-v1-reference.js --selftest`), which loads no app code. Everything in this document is covered by the reference decoder's vectors.
+Status: stable, part of Geosonify specification v1.0 (28 November 2026; see `spec/README.md`). First drafted 15 November 2026; v1.1 added holes (22 November), v1.2 the fragment carrier (§1.1, 28 November), v1.3 linear segments (§3.4, 5 December), v1.4 three-digit HEALPix orders and the refusal of stray characters (§7, 12 December), v1.5 the core parameter anywhere in the query (§1), frames (§1.2) and the capital-R rule (§3, 13 December), v1.6 the checksum fallback (§4.3, B32, 23 December), v1.7 the order of HEALPix paths and sets of points (§7, 26 December). Describes the live code with the B13 (segment modes), B14 (shape suffixes), B23 (HEALPix characters), B26 (rhumb flag) and B32 (checksum) fixes. Reference decoder: `spec/core-profile-v1-reference.js` (`node spec/core-profile-v1-reference.js --selftest`), which loads no app code. Everything in this document is covered by the reference decoder's vectors.
 
 The `?enc=` carrier is already specified, byte for byte, in FROZEN-AES-URL-V1.md; the core profile adopts it unchanged. Obfuscation, grid passphrases, BIP39 words and the other grids are outside the core profile.
 
@@ -190,7 +190,14 @@ A decoder refuses a code with any character outside its alphabet (hex digits for
 
 Orders (v1.4). The format has no order limit; the app writes orders 1 to 999, the most a three-digit `@k` names (at order 999 a cell is about 10⁻²⁹⁴ m on Earth). Passphrase and obfuscated codes, which are outside the core profile, run to 999 as well (FROZEN-HEALPIX-KEYED-ORDERS-V1.md). Past order 500, 3·nside² overflows a double, so `healpixCentre` computes the centre of the code's order-500 ancestor, which is the same point to double precision (the two differ by about 2⁻⁵⁰⁰ of a face). The app's exact decoder (`js/lib/geosonify-precision.js`) computes centres at any order to as many digits as the order needs.
 
-Encoders should always write `@k` on single codes: the app decodes a bare point code at an order taken from the receiver's settings (B17), so only `@k` codes decode identically everywhere. Encoders write `@k` without leading zeros; a decoder reads `@020` as order 20.
+**Stating the order (v1.7).** One rule covers points, sets of points and paths, and obfuscated and passphrase codes as well as plain ones: *no `@` means the largest order the length allows; any other order is stated.* The order is always taken from the link, never from a reader's settings.
+
+- **A point** carries its own `@k`: `hp64=9ViUm2XQA@22`.
+- **In a set of points**, each code is a point and carries its own where it needs one, so orders may be mixed: `hp64d=9ViUm2XQA@22~~~9ViUm@11~~~9ViUm2`. (The app writes a set of points without the `d`; the codes are the same.)
+- **A path** states its order once, on its first code, and it holds for every vertex of that path: `hp64d=9ViUm2XQA@22~hqnK4sg~nGl4A`. The `@k` is not part of the code: a decoder removes it before it rebuilds the later codes, whose deltas replace the end of the first code (§3), and then reads every one of them at that order.
+- **Each group** of a multi-part shape is a path of its own (§3.2) and states its own order, after the `:` if it is a hole. A shape whose parts differ in order is written as groups. An `@` later in a path than its first code has no meaning in this version, and encoders do not write one.
+
+An encoder writes `@k` exactly when k is not the largest order for the code's length, and without leading zeros; a decoder reads `@020` as order 20, and accepts an `@k` that was not needed. A plain code read too deep stays inside its own cell; an obfuscated or passphrase code read at the wrong order is a different place.
 
 ## 8. Annotations
 

@@ -32,12 +32,12 @@ from . import compat as C
 from .compat import QAction
 
 MENU = '&Geosonify Links'
-LINKISH = re.compile(r'(geosonify\.org|^\??(b64[odrc]*|hphex[odrcj]*|hp64[odrcj]*|rhealpix[dr]*|pic)=)', re.I)
+LINKISH = re.compile(r'(geosonify\.org|^\?)', re.I)
 
 
 def looks_like_link(text):
     t = (text or '').strip()
-    return bool(t) and len(t) < 200000 and '\n' not in t and bool(LINKISH.search(t))
+    return bool(t) and len(t) < 200000 and '\n' not in t and bool(LINKISH.search(t) or t.startswith('pic=') or core.code_part(t))
 
 
 class DropHandler(QgsCustomDropHandler):

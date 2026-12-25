@@ -111,9 +111,9 @@ def _cell(values, context, parent):
     <p><b>geosonify_cell</b>(<i>code</i>[, <i>grid</i>])</p>
     <h4>Arguments</h4>
     <p><i>code</i>: an rHEALPix code (<code>S36610</code>), a HEALPix code with its order (<code>95625281C9B@20</code>),
-    a Base64 code, or a link or query holding one (<code>rhealpix=S36610&amp;cell</code>).<br>
-    <i>grid</i>: 'healpix', 'hp64', 'rhealpix' or 'b64'. Needed only for a bare code that doesn't show which grid it is
-    in (any Base64 code, or a HEALPix code without @).</p>
+    a Base64 or Alphanumeric code, or a link or query holding one (<code>rhealpix=S36610&amp;cell</code>).<br>
+    <i>grid</i>: 'healpix', 'hp64', 'rhealpix', 'b64' or 'alphanumeric'. Needed only for a bare code that doesn't show which grid it is
+    in (any Base64 or Alphanumeric code, or a HEALPix code without @).</p>
     <h4>Examples</h4>
     <p><b>geosonify_cell('S36610')</b><br><b>geosonify_cell("my_code", 'b64')</b><br>
     <b>geosonify_cell(left('S3661086880', 6))</b>: the larger rHEALPix cell round a smaller one</p>
@@ -136,8 +136,8 @@ def _code(values, context, parent):
     <p><b>geosonify_code</b>(<i>point</i>, <i>grid</i>, <i>level</i>)</p>
     <h4>Arguments</h4>
     <p><i>point</i>: usually <code>$geometry</code> of a point layer, or <code>centroid($geometry)</code>.<br>
-    <i>grid</i>: 'healpix', 'rhealpix' or 'b64'.<br>
-    <i>level</i>: the HEALPix order (1 to 999), rHEALPix resolution (1 to 631) or Base64 level (1 to 19).</p>
+    <i>grid</i>: 'healpix', 'rhealpix', 'b64' or 'alphanumeric'.<br>
+    <i>level</i>: the HEALPix order (1 to 999), rHEALPix resolution (1 to 631) Base64 level (1 to 19) or Alphanumeric level (1 to 20).</p>
     <h4>Example</h4>
     <p><b>geosonify_code($geometry, 'rhealpix', 8)</b> → 'S36610868', a cell of about 2 km². Points with the same code
     are in the same cell, so grouping by it counts points in equal areas.</p>
@@ -147,7 +147,7 @@ def _code(values, context, parent):
     try:
         grid = grids.grid_name(values[1])
         if grid is None or grid == 'hp64':
-            raise ValueError("the grid is 'healpix', 'rhealpix' or 'b64'")
+            raise ValueError("the grid is 'healpix', 'rhealpix', 'b64' or 'alphanumeric'")
         return grids.point_code(values[0], _layer_crs(context), grid, int(values[2]))
     except Exception as e:
         parent.setEvalErrorString(str(e))

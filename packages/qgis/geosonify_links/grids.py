@@ -17,7 +17,14 @@ GRIDS = [('healpix', 'HEALPix (each cell splits into 4)'), ('rhealpix', 'rHEALPi
          ('b64', 'Geosonify Base64 (each cell splits into 64; not equal areas)')]
 RULES = [('touch', 'Every cell the features reach into'), ('centre', 'Cells whose centre is inside (neighbouring areas never share one)'),
          ('within', 'Only cells wholly inside')]
-NAMES = {'healpix': 'HEALPix', 'rhealpix': 'rHEALPix', 'b64': 'Base64'}
+NAMES = {'healpix': 'HEALPix', 'rhealpix': 'rHEALPix', 'b64': 'Base64', 'a': 'Alphanumeric'}
+
+
+def grid_title(grid):
+    """A grid's name: one of the four, or one of the app's cards ('NATO')."""
+    return NAMES.get(grid) or K.gs.cards.names()[grid]
+
+
 FIELDS = [('gs_code', C.STRING), ('gs_grid', C.STRING), ('gs_level', C.INT), ('gs_width', C.DOUBLE), ('gs_ipix', C.LONGLONG),
           ('geosonify', C.STRING)]
 LIMIT = 200000
@@ -48,7 +55,7 @@ def attributes(cell):
     """The values of FIELDS for a cell."""
     grid, level = cell[0], cell[1]
     n = G.ipix(cell) if level <= 29 else None               # past order 29 it does not fit 64 bits
-    return [G.code(cell), NAMES[grid], level, float('%.6g' % G.width_m(grid, level, G.centre(cell)[0])), n,
+    return [G.code(cell), grid_title(grid), level, float('%.6g' % G.width_m(grid, level, G.centre(cell)[0])), n,
             K.gs.link(G.query(cell))]
 
 
@@ -62,7 +69,7 @@ def size(m):
 
 
 def describe_cell(cell):
-    return 'the %s cell %s (%s %d, about %s wide)' % (NAMES[cell[0]], G.code(cell), G.LEVEL_WORD[cell[0]], cell[1], size(G.width_m(cell[0], cell[1], G.centre(cell)[0])))
+    return 'the %s cell %s (%s %d, about %s wide)' % (grid_title(cell[0]), G.code(cell), G.LEVEL_WORD[cell[0]], cell[1], size(G.width_m(cell[0], cell[1], G.centre(cell)[0])))
 
 
 def parse(text, grid=None):
@@ -81,9 +88,9 @@ def grid_name(text):
     t = str(text or '').strip().lower()
     if t in ('', 'auto'):
         return None
-    t = {'base64': 'b64', 'hphex': 'healpix'}.get(t, t)
-    if t not in ('healpix', 'hp64', 'rhealpix', 'b64'):
-        raise ValueError("the grid is 'healpix', 'rhealpix' or 'b64'")
+    t = {'base64': 'b64', 'hphex': 'healpix', 'alphanumeric': 'a'}.get(t, t)
+    if t not in ('healpix', 'hp64', 'rhealpix', 'b64', 'a'):
+        raise ValueError("the grid is 'healpix', 'rhealpix', 'b64' or 'alphanumeric'")
     return t
 
 

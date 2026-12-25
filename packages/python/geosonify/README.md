@@ -23,7 +23,7 @@ gs.parse_annotations('b64d=...&lbl=0:Start&sty=s0:y,w3')
 # {'labels': {'0': 'Start'}, 'styles': [{'on': 'sides', 'from': 0, 'to': 0, 'colour': 'facc15', 'width': 3, 'dash': False}]}
 ```
 
-A point is the centre of its cell. `modes[i]` is how the side from vertex `i` to `i + 1` runs: G geodesic, R rhumb line, L linear (straight in latitude and longitude). A sky link adds `'frame'` (and `'epoch'`): its coordinates are then that frame's, such as declination and right ascension in ICRS. Obfuscated, passphrase-protected and encrypted links are outside the core profile and raise `ValueError`, as does a link with no Base64, HEALPix or rHEALPix code in it.
+A point is the centre of its cell. `modes[i]` is how the side from vertex `i` to `i + 1` runs: G geodesic, R rhumb line, L linear (straight in latitude and longitude). A sky link adds `'frame'` (and `'epoch'`): its coordinates are then that frame's, such as declination and right ascension in ICRS. Obfuscated, passphrase-protected and encrypted links are outside the core profile and raise `ValueError`, as does a link with no Base64, HEALPix, rHEALPix or Alphanumeric code in it. Links from the app's other cards are read but not written (see below). A set of points (`b64=code~~~code`) comes back as one group per point.
 
 ## Writing links
 
@@ -58,7 +58,7 @@ cells.cover_shapely(area, 'rhealpix', 8, rule='centre')   # cells covering a Sha
 cells.compact(found)                               # full sets of siblings merged into larger cells
 ```
 
-The grids are `'healpix'` (NESTED; `cells.ipix(c)` is healpy's pixel number), `'rhealpix'` and `'b64'`. rHEALPix codes are the app's own at every depth: to resolution 15 by the arithmetic of the reference library rhealpixdggs, and beyond by exact decimal arithmetic. A link with `&cell` becomes the cell's polygon in `to_geojson`.
+The grids are `'healpix'` (NESTED; `cells.ipix(c)` is healpy's pixel number), `'rhealpix'`, `'b64'` and `'a'` (Alphanumeric). rHEALPix codes are the app's own at every depth: to resolution 15 by the arithmetic of the reference library rhealpixdggs, and beyond by exact decimal arithmetic. A link with `&cell` becomes the cell's polygon in `to_geojson`.
 
 rHEALPix is outside the core profile, though its links use the profile's path and shape forms.
 
@@ -83,9 +83,26 @@ encode_sky(SkyCoord(10.6847 * u.deg, 41.2690 * u.deg), order=24, labels={0: 'M31
 to_skycoord('https://geosonify.org/?hphexd=01DA08C76E9C~...&frame=icrs')   # SkyCoord, every vertex
 ```
 
+## The app's other cards
+
+`decode_link` also reads, outside the core profile:
+
+| Links | |
+|---|---|
+| `a=`, `ad=`, `adr=` | Alphanumeric |
+| `h=`, `n=`, `e=` | HexByte, NATO, emoji |
+| `m=`, `mionian=`, … | Music and the 36 scale cards |
+| `bip=`, `bipes=`, … | BIP39 word grids in ten languages |
+| `hpwen=`, `hpwde=`, … | HEALPix words in eleven languages |
+| `hpquad=`, `hpquadd=` | HEALPix quaternary |
+| `r=` | latitude and longitude, for places, paths, areas and shapes |
+| `pluscode=`, `mgrs=`, `geohash=`, `utm=`, `nztm=`, `bng=`, `mga=`, `localgrid=` | one place (`geosonify.gridrefs`) |
+
+A word code whose checksum disagrees raises `ValueError`. Paths and areas are read from HexByte, emoji, NATO and music links; one whose points were lost in the writing (possible where codes differ in length) is refused. The app shares paths from the word and scale cards in Base64. ChromaCoord, chess, H3 and custom grids are not read. The tables in `cards.json` are written from the app's own files by `tools/make-card-tables.js`, and the repository's tests fail if they differ.
+
 ## Private links (outside the core profile)
 
-`geosonify.private` reads and writes the app's private forms for Base64 links, each a frozen format in the repository's `spec/`:
+`geosonify.private` reads and writes the app's private forms for Base64 links, each a frozen format in the repository's `spec/`. The app's other vocabulary cards and HEALPix words are read in the same forms (`ao=`, `no=`, `hpwenj=`, `&pass`):
 
 - **Grid passphrase:** the grid is shuffled by the passphrase at every level, so the code is still a real place, but the right place only with the passphrase. `&pass` asks the recipient for it, and the passphrase never travels. A wrong passphrase gives a wrong place, which cannot be detected.
 - **Obfuscation** (`b64o=`, `b64od=`): a public jumble, so neighbouring places don't look alike. It needs no key.

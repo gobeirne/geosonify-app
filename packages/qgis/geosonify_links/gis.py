@@ -202,7 +202,7 @@ def build_layers(info, title='Geosonify', geometry='gis', tol=DEFAULT_TOLERANCE_
     elif info.get('ellipse'):                    # an ellipse round the link's point
         from . import corridor
         ring = corridor.ellipse_ring(d['point'], info['ellipse'])
-        core = next(p for p in q.split('&') if re.match(r'^(b64|hphex|hp64|rhealpix)', p))
+        core = K.code_part(q)
         _add(L['areas'], QgsGeometry.fromPolygonXY([K._xy(ring)]),
              dict(common(0, 0, 0, 'L' * (len(ring) - 1), core + '&ell=' + info['ellipse']['text']), **_style_of(None)))
         vertices = [tuple(d['point'])]
@@ -214,7 +214,7 @@ def build_layers(info, title='Geosonify', geometry='gis', tol=DEFAULT_TOLERANCE_
                   marker_sz=st.get('width') if st else None))
     elif 'shape' in d:
         ring = K.shape_ring(q)
-        core = next((p for p in q.split('&') if re.match(r'^(b64[odrc]*|hphex[odrcj]*|hp64[odrcj]*)=', p)), q.split('&')[0])
+        core = K.code_part(q)
         _add(L['areas'], QgsGeometry.fromPolygonXY([K._xy(ring)]),
              dict(common(0, 0, 0, 'L' * (len(ring) - 1), core), **_style_of(None)))
         vertices = [tuple(d['centre'])]
