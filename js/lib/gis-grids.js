@@ -1419,7 +1419,7 @@ const GISGrids = (function () {
     SCHEMES, encode, decode, precisionText, cellCorners, showInfo, renderResolutionPopup, cardDefs, localScheme,
     libraryFor, libraryReady, loadLibrary, onLibraryReady, passphraseCapable, passphraseUsable, carriesShapes, obfuscationCapable, exactCentreFor,
     // exposed for tests
-    _tm: { NZTM, BNG_TM, utmTM, wgs84ToUTM },
+    _tm: { NZTM, BNG_TM, utmTM, wgs84ToUTM, makeTM },
     _datum: { wgs84ToOSGB36, osgb36ToWGS84 },
     _mgrs: { encode: mgrsEncode, decode: mgrsDecode },
     _olc: { encode: olcEncode, decode: olcDecode },

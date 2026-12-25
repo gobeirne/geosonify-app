@@ -110,6 +110,9 @@ const ShapeImport = (function () {
       case 'Point':
         return [{ lat: geometry.coordinates[1], lon: geometry.coordinates[0] }];
 
+      case 'MultiPoint':
+        return geometry.coordinates.slice(0, 1).map(c => ({ lat: c[1], lon: c[0] }));
+
       case 'LineString':
         return geometry.coordinates.map(c => ({ lat: c[1], lon: c[0] }));
 
@@ -302,7 +305,11 @@ const ShapeImport = (function () {
           }
         }
         if (feature.geometry) {
-          groups.push(...extractAllRings(feature.geometry));
+          const rings = extractAllRings(feature.geometry);
+          // A named point keeps its name, for a set of points (index.html importPointSet).
+          const nm = feature.properties && feature.properties.name;
+          if (typeof nm === 'string' && nm && /Point$/.test(feature.geometry.type) && rings.length) rings[0]._label = nm;
+          groups.push(...rings);
         }
       }
     } else if (geojson.type === 'Feature') {

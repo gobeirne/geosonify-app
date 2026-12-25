@@ -636,10 +636,13 @@ window.GeosonifyGeoHack = (function () {
           
           <!-- File upload panel (hidden by default) -->
           <div id="importPanel_file" style="display:none;">
-            <input type="file" id="gpxFile" accept=".gpx,.geojson,.json,.kml,.kmz" style="margin-bottom:8px;" />
-            <div style="font-size:12px; color:#888; margin-bottom:4px;">Accepts GPX, GeoJSON, KML and KMZ files</div>
+            <input type="file" id="gpxFile" accept=".gpx,.geojson,.json,.kml,.kmz,.gpkg,.zip" style="margin-bottom:8px;" />
+            <div style="font-size:12px; color:#888; margin-bottom:4px;">Accepts GPX, GeoJSON, KML, KMZ and GeoPackage files (a GeoPackage can be inside a .zip)</div>
           </div>
           
+          <!-- What is in a GeoPackage, to choose from (js/lib/geosonify-gpkg.js fills it) -->
+          <div id="gpkgPanel" style="display:none;"></div>
+
           <!-- Paste panel (WP2.4): GeoJSON or WKT text -->
           <div id="importPanel_paste" style="display:none;">
             <textarea id="pasteShapeText" rows="5" placeholder="Paste GeoJSON, WKT or KML (a GroundOverlay puts its picture on the map), e.g. POLYGON ((172.60 -43.50, 172.70 -43.50, 172.70 -43.55, 172.60 -43.50))" spellcheck="false" autocapitalize="off" style="width:100%; box-sizing:border-box; padding:6px 8px; border:1px solid #ccc; border-radius:4px; font:12px/1.4 ui-monospace,Menlo,monospace; margin-bottom:6px;"></textarea>
@@ -691,7 +694,7 @@ window.GeosonifyGeoHack = (function () {
           <!-- URL panel (hidden by default) -->
           <div id="importPanel_url" style="display:none;">
             <div style="display:flex; gap:6px; align-items:center; margin-bottom:8px;">
-              <input type="text" id="gpxUrl" placeholder="Paste GPX, GeoJSON, KML or KMZ URL..." style="flex:1; padding:6px 8px; border:1px solid #ccc; border-radius:4px; font-size:13px;" />
+              <input type="text" id="gpxUrl" placeholder="Paste GPX, GeoJSON, KML, KMZ or GeoPackage URL..." style="flex:1; padding:6px 8px; border:1px solid #ccc; border-radius:4px; font-size:13px;" />
               <button id="gpxUrlLoad" class="btn btn-secondary" style="padding:6px 12px; font-size:13px; white-space:nowrap;">Load URL</button>
             </div>
           </div>
@@ -1355,7 +1358,7 @@ window.GeosonifyGeoHack = (function () {
 <script src="js/features/map-manager.js?v=20261203b"></script>
 <script src="js/features/cell-outline.js?v=20261223"></script>
 <script src="js/features/gps-tracking.js?v=20260109"></script>
-<script src="js/features/shape-import.js?v=20261219"></script>
+<script src="js/features/shape-import.js?v=20261225"></script>
 <script src="js/features/geojson-export.js?v=20261205"></script>
 <script src="js/features/annotation-export.js?v=20261219"></script>
 <script src="js/features/wkt.js?v=20261119a"></script>
@@ -1377,7 +1380,7 @@ window.GeosonifyGeoHack = (function () {
 </script>
 <script src="js/ui/piano-roll.js?v=202603173"></script>
 <script src="js/ui/scanner-ui.js?v=20261115h"></script>
-<script src="js/lib/gis-grids.js?v=20261224b"></script>
+<script src="js/lib/gis-grids.js?v=20261225"></script>
 <script src="js/lib/geosonify-gis-pass.js?v=20261204"></script>
 <script src="js/lib/geosonify-gis-obf.js?v=20261223"></script>
 <script src="js/lib/geosonify-healpix.js?v=20261212"></script>
@@ -1554,9 +1557,9 @@ window.GeosonifyGeoHack = (function () {
 <script src="js/lib/geosonify-bip39-entry.js?v=20261115a"></script>
 <script src="js/lib/geosonify-hpwords-entry.js?v=20261212"></script>
 <!-- The FAQ and Examples text (70 KB) loads when its tab first opens (WP1.3). -->
-<script>window.GEOSONIFY_FAQ_SRC = 'js/lib/faq-data.js?v=20261224m';</script>
+<script>window.GEOSONIFY_FAQ_SRC = 'js/lib/faq-data.js?v=20261225';</script>
 <script src="js/ui/faq-ui.js?v=20261224"></script>
-<script src="js/ui/tour.js?v=20261220"></script>
+<script src="js/ui/tour.js?v=20261225"></script>
   <script>
     // ============== GeoMath Module Compatibility ==============
     // These aliases allow existing code to work with the extracted geo-math module
@@ -5747,6 +5750,16 @@ var randominitiallocation = randominitiallocations[Math.floor((randominitialloca
                   document.getElementById('redrawString').value = decoded;
                   redrawFromString(isDeltaPath ? true : false);
                   window._pathGridHint = null;
+                } else if (shapeSuffix.startsWith('~~')) {
+                  // B37: a set of points (code~~~code~~~...), every code in the
+                  // grid the link names. Guessing the grid from each code
+                  // failed for Base64 codes with no capital letter
+                  // ("v-dr36ep"), and those points were left out.
+                  window._pathGridHint = config.grid;
+                  try {
+                    document.getElementById('redrawString').value = centroidCode + '~' + shapeSuffix;
+                    redrawFromString(false);
+                  } finally { window._pathGridHint = null; }
                 } else {
                   // For other shapes (rect, circle, etc.), convert centroid to raw coords
                   // Use standard ~ separator for redrawFromString
@@ -12956,6 +12969,12 @@ function encodeRaw(sol) {
         file.arrayBuffer().then(b => importKMZ(b, file.name)).catch(err => showToast('Could not read that KMZ: ' + err.message, 'error'));
         return;
       }
+      closeGeoPackage();
+      if (ext === 'gpkg' || ext === 'zip') {
+        importGeoPackage(file, file.name);
+        e.target.value = '';                 // so the same file can be chosen again
+        return;
+      }
       const reader = new FileReader();
       reader.onload = function(event) {
         const text = event.target.result;
@@ -13242,6 +13261,31 @@ function encodeRaw(sol) {
       keep their holes. GPX tracks are not combined.
     */
     let _importName = '';
+    // Points on their own (GeoJSON or GeoPackage) have nothing to simplify or
+    // join: they go straight on the map as a Points set, names as labels.
+    // Until 25 Dec 2026 they came in as a path in many parts, without names.
+    const POINT_LABELS_MAX = 100;
+    function importPointSet(coords, groups, sourceName) {
+      const g = (groups && groups.length) ? groups : (coords && coords.length === 1 ? [coords] : null);
+      if (!g || !g.every(r => r.length === 1)) return false;
+      const pts = g.map(r => [r[0].lat, r[0].lon]);
+      document.getElementById('shapeImportLoading').style.display = 'none';
+      try {
+        if (typeof GeosonifyAnnotations !== 'undefined') GeosonifyAnnotations.clear();
+        const named = g.filter(r => r._label);
+        if (named.length && named.length <= POINT_LABELS_MAX) {
+          applyImportedAnnotations(named.map(r => ({ kind: 'point', lat: r[0].lat, lon: r[0].lon, label: r._label })), pts);
+        }
+      } catch (e) { console.warn('[geosonify] point names:', e); }
+      if (typeof ShapeImport !== 'undefined' && ShapeImport.takeLastSource) ShapeImport.takeLastSource();
+      const mode = document.querySelector('input[name="shapeMode"][value="points"]');
+      if (mode) { mode.checked = true; mode.dispatchEvent(new Event('change', { bubbles: true })); }
+      _nextShapeOrigin = 'import';
+      createPointsSet(pts);
+      showToast((pts.length === 1 ? '1 point' : pts.length.toLocaleString() + ' points') + (sourceName ? ' from ' + sourceName : '') + ' on the map');
+      return true;
+    }
+
     function processLoadedShape(coords, sourceName, groups, annotations) {
       try {
         const cb = document.getElementById('importCombineNext');
@@ -13255,6 +13299,7 @@ function encodeRaw(sol) {
           annotations = undefined;
         }
       } catch (e) { console.warn('[geosonify] combining imports:', e); }
+      if (importPointSet(coords, groups, sourceName)) return;
       _importName = sourceName || '';
       _nextShapeOrigin = 'import';
       _importKeep = null;   // the shape the Import buttons make next (D1)
@@ -14363,13 +14408,20 @@ function encodeRaw(sol) {
       if (urlLower.endsWith('.geojson') || urlLower.endsWith('.json')) format = 'geojson';
       else if (urlLower.endsWith('.kml')) format = 'kml';
       else if (urlLower.endsWith('.kmz')) format = 'kmz';
+      else if (urlLower.endsWith('.gpkg') || urlLower.endsWith('.zip')) format = 'gpkg';
       else if (urlLower.endsWith('.gpx')) format = 'gpx';
+      closeGeoPackage();
       
       try {
         if (format === 'kmz') {
           const response = await fetch(url, { mode: 'cors' });
           if (!response.ok) throw new Error(`HTTP ${response.status}: ${response.statusText}`);
           await importKMZ(await response.arrayBuffer(), urlLower.split('/').pop() || 'KMZ');
+        } else if (format === 'gpkg') {
+          const response = await fetch(url, { mode: 'cors' });
+          if (!response.ok) throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+          await importGeoPackage(await response.blob(), url.split('?')[0].split('/').pop());
+          loadingEl.style.display = 'none';
         } else if (format === 'geojson') {
           const result = await ShapeImport.fetchGeoJSON(url);
           processLoadedShape(result.coords, result.name || 'GeoJSON', result.groups, result.annotations);
@@ -15519,6 +15571,48 @@ ${(() => { const c = exportAnnotations(); if (!c) return ''; const k = Geosonify
       }
     }
     
+    /*
+      GeoPackage in (25 Dec 2026): the layers and features in the file, to
+      choose from; the chosen ones go through the GeoJSON import. The reader
+      (js/lib/geosonify-gpkg.js, no library) is fetched the first time one is
+      opened. A .zip holding a .gpkg, as Stats NZ and LINZ send them, is
+      opened with the KMZ code's zip library.
+    */
+    const GPKG_JS = 'js/lib/geosonify-gpkg.js?v=20261225';
+    function closeGeoPackage() {
+      const box = document.getElementById('gpkgPanel');
+      box._gpkg = (box._gpkg || 0) + 1; box.textContent = ''; box.style.display = 'none';
+    }
+    async function importGeoPackage(blob, name) {
+      const box = document.getElementById('gpkgPanel');
+      try {
+        await LazyLoad.script(GPKG_JS, { global: 'GeosonifyGpkg' });
+        const head = new Uint8Array(await blob.slice(0, 16).arrayBuffer());
+        if (GeosonifyKMZ.isZip(head)) {
+          const F = await GeosonifyKMZ.load();
+          let first = null;
+          const got = F.unzipSync(new Uint8Array(await blob.arrayBuffer()), { filter: f => {
+            if (first || !/\.gpkg$/i.test(f.name) || /(^|\/)(__MACOSX|\._)/.test(f.name)) return false;
+            first = f.name; return true;
+          } });
+          if (!first) throw new Error('There is no GeoPackage (.gpkg) in that zip');
+          blob = new Blob([got[first]]); name = first.split('/').pop();
+        }
+        await GeosonifyGpkg.chooser(box, blob, name, (text, label, info) => {
+          const result = ShapeImport.parseGeoJSONText(text);
+          processLoadedShape(result.coords, label, result.groups, result.annotations);
+          if (info.skipped.length) showToast(info.skipped.length + (info.skipped.length === 1 ? ' feature' : ' features') + ' could not be read (' + info.skipped[0].replace(/^\d+: /, '') + ')', 'error');
+        }, () => {
+          const b = MapManager.getMap().getBounds();
+          return [b.getSouth(), b.getWest(), b.getNorth(), b.getEast()];
+        });
+      } catch (err) {
+        console.error('[gpkg]', err);
+        closeGeoPackage();
+        showToast('Could not open ' + name + ': ' + err.message, 'error');
+      }
+    }
+
     document.getElementById('reversePathBtn').addEventListener('click', function() {
       if (!lastSolution || (lastSolution.type !== 'path' && lastSolution.type !== 'polygon')) {
         alert('Reverse only works on paths and polygons.');

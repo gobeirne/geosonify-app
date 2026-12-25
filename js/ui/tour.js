@@ -728,7 +728,7 @@
         before: function () { onTab('input', '#importPanel_place'); },
         target: '#importPanel_place' },
       { title: 'Other sources',
-        text: 'File: GPX, GeoJSON or KML. URL: the same, from the web. Wikidata: a Wikipedia title or link, or a Q-number. OSM ID: an OpenStreetMap relation. Parcel: a property boundary at an address, where open cadastral data exists. Paste: GeoJSON, WKT or KML text.',
+        text: 'File: GPX, GeoJSON, KML or GeoPackage. URL: the same, from the web. Wikidata: a Wikipedia title or link, or a Q-number. OSM ID: an OpenStreetMap relation. Parcel: a property boundary at an address, where open cadastral data exists. Paste: GeoJSON, WKT or KML text.',
         before: function () { onTab('input', '#importSourcePills'); },
         target: '#importSourcePills' },
       { title: 'Paste',
