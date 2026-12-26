@@ -113,6 +113,16 @@ Segment i leaves vertex i. Vertices are numbered as in §8: from 0, in decode or
 
 Because `lin=` never changes the code, it moves no vertex, and a decoder that predates it draws the same vertices with geodesic segments (or rhumb, where the code says so). It travels like `lbl=` and `sty=`: inside `?enc=` when a link is encrypted.
 
+### 3.5 Whole codes: sets of points, and paths without deltas (v1.7)
+
+Without the `d` flag, a value that is not one code is one of three things, tested in this order:
+
+1. **A set of points**: codes joined by `~~~`, none of them containing `~`. With only two, the second must be as long as the first (leaving out any `@k`) and not four characters from `0–9A–Z`, which is a graticule's (§4); a second code with an `@k` is always a point.
+2. **A path of whole codes**: three or more codes joined by `~`, each as long as the first, or one character longer and beginning with `R`. That extra `R` marks the segment arriving at the vertex as a rhumb line, as in §3.1. A Base64 code can itself begin with `R`; the length tells the two apart, and no `R` is ever removed from the first code. The `r` flag makes every segment a rhumb line.
+3. **A centre and a shape suffix** (§4), on the Base64 grid or HEALPix.
+
+The app writes such a path when its delta option is off. A path of two vertices is always written with the `d` flag, because its second code would look like a shape suffix.
+
 ## 4. Shape suffixes
 
 A circle or rectangle is written as the centre's code, `~`, then a payload; a graticule as the centre's code, `~~`, then a payload (`b64=CODE~PAYLOAD`, `b64=CODE~~PAYLOAD`; no `d` flag). The centre is the decoded code (§2). Emoji payloads are outside the core profile.
@@ -193,7 +203,7 @@ Orders (v1.4). The format has no order limit; the app writes orders 1 to 999, th
 **Stating the order (v1.7).** One rule covers points, sets of points and paths, and obfuscated and passphrase codes as well as plain ones: *no `@` means the largest order the length allows; any other order is stated.* The order is always taken from the link, never from a reader's settings.
 
 - **A point** carries its own `@k`: `hp64=9ViUm2XQA@22`.
-- **In a set of points**, each code is a point and carries its own where it needs one, so orders may be mixed: `hp64d=9ViUm2XQA@22~~~9ViUm@11~~~9ViUm2`. (The app writes a set of points without the `d`; the codes are the same.)
+- **In a set of points**, each code is a point and carries its own where it needs one, so orders may be mixed: `hp64=9ViUm2XQA@22~~~9ViUm@11~~~9ViUm2` (§3.5).
 - **A path** states its order once, on its first code, and it holds for every vertex of that path: `hp64d=9ViUm2XQA@22~hqnK4sg~nGl4A`. The `@k` is not part of the code: a decoder removes it before it rebuilds the later codes, whose deltas replace the end of the first code (§3), and then reads every one of them at that order.
 - **Each group** of a multi-part shape is a path of its own (§3.2) and states its own order, after the `:` if it is a hole. A shape whose parts differ in order is written as groups. An `@` later in a path than its first code has no meaning in this version, and encoders do not write one.
 

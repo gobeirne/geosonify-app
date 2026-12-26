@@ -268,15 +268,31 @@ function decodeCore(q) {
     const first = value.split('~')[0];
     const one = c => decodeHealpix(c, hp[1]);
     if (hp[2].includes('d')) return { groups: applyLinear(groupsOf(value, g => decodePath(g, hp[2].includes('r'), one)), parseLinear(q)) };
-    return { point: one(value) };
+    return decodeWhole(q, value, hp[2].includes('r'), one);
   }
   const m = name.match(/^b64([odrc]*)$/);
   if (m[1].includes('o')) throw new Error('obfuscated: outside the core profile');
   if (m[1].includes('d')) return { groups: applyLinear(groupsOf(value, g => decodePath(g, m[1].includes('r'))), parseLinear(q)) };
+  return decodeWhole(q, value, m[1].includes('r'), decodeCode);
+}
+// Without the d flag: one code, a set of points, a path of whole codes (§3.5),
+// or a centre and a shape (§4).
+function decodeWhole(q, value, rFlag, one) {
+  const unmarked = c => { const at = /^([^@]+)(@\d{1,3})$/.exec(c); return at ? [at[1], at[2]] : [c, '']; };
+  const pts = value.split('~~~');
+  if (pts.length > 1 && pts.every(p => p && !p.includes('~')) &&
+      (pts.length > 2 || pts[1].includes('@') || (unmarked(pts[0])[0].length === pts[1].length && !/^[0-9A-Z]{4}$/.test(pts[1])))) {
+    return { groups: pts.map(c => ({ pts: [one(c)], modes: ['G'], hole: false })) };
+  }
   const t = value.indexOf('~');
-  if (t < 0) return { point: decodeCode(value) };
+  if (t < 0) return { point: one(value) };
+  const p = value.split('~'), [first, mark] = unmarked(p[0]), n = first.length; p[0] = first;
+  if (p.length > 2 && p.every((c, i) => c.length === n || (i > 0 && c.length === n + 1 && c[0] === 'R'))) {
+    const modes = p.slice(1).map(c => (rFlag || c.length > n) ? 'R' : 'G').concat(rFlag ? 'R' : 'G');
+    return { groups: applyLinear([{ pts: p.map(c => one(c.slice(-n) + mark)), modes, hole: false }], parseLinear(q)) };
+  }
   const rest = value.slice(t + 1), grat = rest.startsWith('~');
-  return { centre: decodeCode(value.slice(0, t)), shape: decodeShape(grat ? rest.slice(1) : rest, grat) };
+  return { centre: one(value.slice(0, t)), shape: decodeShape(grat ? rest.slice(1) : rest, grat) };
 }
 
 const VECTORS = [
@@ -339,6 +355,16 @@ const VECTORS = [
   ['hp64dr=9ViUm2XQ@20~4=nK4snGl4', { n: 3, modes: 'RRR', last: [-43.500008888974946, 172.61001193423348] }],
   ['hp64d=9ViUm2XE@20~d5Rlv80RV030Um2XE~~~:9ViUgKPk@20~d5R0YaURd_psUgKPk', { groups: 2, holes: 1, gmodes: 'GGGG|GGGG' }],
   ['hp64d=9ViUm2XQA@22~~~9ViUm@11~~~9ViUm2', { groups: 3, gmodes: 'G|G|G' }],
+  // §3.5 and §4 (v1.7): links without the d flag, all written by the app: paths of
+  // whole codes (some begin with R themselves), sets of points, shapes on HEALPix.
+  ['b64=v-dr27bv~v-degtwv~v-dr36ep', { n: 3, modes: 'GGG' }],
+  ['b64=v-dr27bv~Rv-lEPMCz~v-degtwv~v-dKViNi', { n: 4, modes: 'RGGG' }],
+  ['b64r=v-dr27bv~Rv-lEPMCz~Rv-degtwv', { n: 3, modes: 'RRR' }],
+  ['b64=R0000000~R1000000~RR2000000', { n: 3, modes: 'GRG', first: [25.71428954601288, -109.28571581840515], last: [25.71428954601288, -98.03571581840515] }],
+  ['hp64=9ViUm2XQA@22~9ViRV033Q~R9VhqnK4ug~9ViXbLROw', { n: 4, modes: 'GRGG' }],
+  ['b64=v-dr27bv~~~v-dr36ep~~~v-dsw6Yr', { groups: 3, gmodes: 'G|G|G' }],
+  ['hp64=9ViUm2XQA@22~~~9ViUnGl7A@22~~~9ViUl5V2w@22', { groups: 3, gmodes: 'G|G|G' }],
+  ['hp64=9ViUm2XQ@20~.0DW', { centre: [-43.49996033103173, 172.59998855892792], shape: { type: 'circle', radius: 500 } }],
   // §1 (v1.5): the core parameter need not come first.
   ['zoom=15&b64=v-dzcFN-', { point: [-43.522505164, 172.581106424] }],
   ['https://geosonify.org/?basemap=aerial&lbl=0:Here&b64=v-dzcFN-', { point: [-43.522505164, 172.581106424], ann: { labels: { 0: 'Here' }, styles: 0 } }],
@@ -368,7 +394,8 @@ if (process.argv.includes('--selftest')) {
       if (want.modes) ok = ok && g.modes.join('') === want.modes; }
     if (want.groups) ok = got.groups.length === want.groups && (want.holes == null || got.groups.filter(g => g.hole).length === want.holes);
     if (want.gmodes) ok = ok && got.groups.map(g => g.modes.join('')).join('|') === want.gmodes;
-    if (want.shape) ok = Object.keys(want.shape).every(k => got.shape[k] === want.shape[k]);
+    if (want.centre) ok = ok && Math.abs(got.centre[0] - want.centre[0]) < 1e-8 && Math.abs(got.centre[1] - want.centre[1]) < 1e-8;
+    if (want.shape) ok = ok && Object.keys(want.shape).every(k => got.shape[k] === want.shape[k]);
     if ('frame' in want) ok = ok && (got.frame || null) === want.frame;
     if (want.epoch) ok = ok && got.epoch === want.epoch;
     if (want.ann) { const a = parseAnnotations(q); ok = ok && JSON.stringify(a.labels) === JSON.stringify(want.ann.labels) && a.styles.length === want.ann.styles; }

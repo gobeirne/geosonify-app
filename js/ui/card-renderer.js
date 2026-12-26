@@ -7556,12 +7556,27 @@ if (gridDef.hpwords && typeof HPWordsEntry !== 'undefined' && !gisRedact) {
     try {
       let gd = CARD_GRIDS[gridKey];
       const viaSibling = !!presentationOf(gd);
+      const sameplace = q => {
+        const dLat = Math.abs(Number(q.lat) - lat), dLon = Math.abs(((Number(q.lon) - lon) % 360 + 540) % 360 - 180);
+        return dLat < 1e-9 && dLon * Math.cos(lat * Math.PI / 180) < 1e-9;
+      };
       while (gd && presentationOf(gd)) { gridKey = presentationOf(gd); gd = CARD_GRIDS[gridKey]; }
       if (typeof GeoPrecision === 'undefined' || GeoPrecision._unavailable) return false;
       let pt = null;
-      if (gd && gd.healpix && GeoPrecision.fromHealpixCode) {
-        const ord = viaSibling ? (cardState.iterations[gridKey] || gd.defaultIterations) : HealpixGrids.inferOrder(gd.healpix, code);
-        pt = GeoPrecision.fromHealpixCode(code, gd.healpix, ord);
+      if (gd && gd.healpix && GeoPrecision.fromHealpixCell) {
+        // The cell itself, with obfuscation and passphrase undone, so its centre
+        // is exact at any order (B43). Which obfuscation the link declared isn't
+        // known here: the reading that gives the decoded place is the one.
+        const k = viaSibling ? (cardState.iterations[gridKey] || gd.defaultIterations) : null;
+        const c0 = (k && !/@\d{1,3}$/.test(code)) ? code + '@' + k : code;
+        for (const mode of [obfuscated ? true : false, true, false, 'v1']) {
+          const opt = {};
+          if (passphrase) { opt.pass = passphrase; opt.shuffleFn = shuffleGridAndOrder; }
+          hpObfOpt(opt, mode);
+          const cell = HealpixGrids.decodeCell(gd.healpix, c0, opt);
+          pt = cell ? GeoPrecision.fromHealpixCell(cell.order, cell.ipix, {}) : null;
+          if (pt && sameplace(pt)) break;
+        }
       } else if (gd && gd.hpwords && typeof HealpixWords !== 'undefined') {
         // Word cell (incl. odd-count half cells): uncertainty = its square-equivalent width.
         // The exact point is the centre of the word cell (for a half cell, of
@@ -7587,18 +7602,19 @@ if (gridDef.hpwords && typeof HPWordsEntry !== 'undefined' && !gisRedact) {
         }
       } else if (gd && gd.grid && GeoPrecision.fromGeosonifyCode) {
         pt = GeoPrecision.fromGeosonifyCode(code, gd.grid);
+        if (!(pt && sameplace(pt)) && !passphrase && typeof GeoCodec !== 'undefined' && GeoCodec.applyObfuscation) {
+          const plain = GeoPrecision.fromGeosonifyCode(GeoCodec.applyObfuscation('decode', code, gd.grid.flat()), gd.grid);
+          if (plain && sameplace(plain)) pt = plain;
+        }
       }
       if (!pt) return false;
-      // B43: the readers above take the code as it is written, so an obfuscated
-      // or passphrase code gave them somewhere else entirely. The decoded place
-      // is the truth; from the code, keep only how precise it is.
-      {
-        const dLat = Math.abs(Number(pt.lat) - lat), dLon = Math.abs(((Number(pt.lon) - lon) % 360 + 540) % 360 - 180);
-        if (!(dLat < 1e-6 && dLon * Math.cos(lat * Math.PI / 180) < 1e-6)) {
-          const u = pt.meta && pt.meta.uncertaintyMetres;
-          pt = GeoPrecision.fromLatLon(lat, lon, {});
-          if (pt && pt.meta && u > 0) pt.meta.uncertaintyMetres = u;
-        }
+      // A code none of those could undo (a passphrase on a vocabulary grid):
+      // the decoded place is the truth, and a double holds it to about 10 nm,
+      // so claim no better than that however long the code is.
+      if (!sameplace(pt)) {
+        const u = pt.meta && pt.meta.uncertaintyMetres;
+        pt = GeoPrecision.fromLatLon(lat, lon, {});
+        if (pt && pt.meta && u > 0) pt.meta.uncertaintyMetres = Math.max(u, 1e-8);
       }
       if (pt.meta) pt.meta.basis = 'decoded code';   // normalise the readout source label
       if (typeof GeosonifyMain !== 'undefined' && GeosonifyMain.setCoordinate) {

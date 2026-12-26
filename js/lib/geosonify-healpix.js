@@ -564,6 +564,24 @@ const HealpixGrids = (function () {
     } catch (e) { return null; }
   }
 
+  // The cell a code names, { order, ipix }, with obfuscation and passphrase
+  // undone: what decode() takes the centre of. For exact work at orders a
+  // double's latitude and longitude cannot carry.
+  function decodeCell(schemeKey, str, opt) {
+    if (!SCHEMES[schemeKey] || !str) return null;
+    opt = opt || {};
+    try {
+      const k = clampOrder(inferOrder(schemeKey, str), opt);
+      const bare = String(str).trim().replace(/@\d{1,3}$/, '');
+      const p = schemeKey === 'hpquad' ? deserQuad(bare, opt) : schemeKey === 'hp64' ? deser64(bare, k, opt) : deserHex(bare, k, opt);
+      if (!p) return null;
+      let { f, digits } = p;
+      if (opt.obf)  { const o = applyObf(f, digits, 'decode', opt); f = o.f; digits = o.digits; }
+      if (opt.pass) { const u = unpermutePath(f, digits, opt.pass, opt.shuffleFn); f = u.f; digits = u.digits; }
+      return { order: digits.length, ipix: pathToNest(f, digits) };
+    } catch (e) { return null; }
+  }
+
   // Build a standalone/URL-safe code that carries its own order.
   // Bare codes are for display; URL/share codes use this so they decode exactly.
   function encodeStandalone(schemeKey, lat, lon, order, opt) {
@@ -1360,7 +1378,7 @@ function assert(condition) {
 
   return {
     SCHEMES, SCHEME_NOTES,
-    encode, decode, precisionText, cellCorners, cellCount, showInfo, cardDefs,
+    encode, decode, decodeCell, precisionText, cellCorners, cellCount, showInfo, cardDefs,
     encodeStandalone,
     uniq, tokenStream, nestIndex, nestPath, pathToNest, nestCentre, cellAreaM2,
     inferOrder, clampOrder, MAX_ORDER, KEYED_MAX_ORDER, PROJECTION_EXACT_ORDER, setExactIngest, hasExactIngest,

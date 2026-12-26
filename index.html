@@ -1383,7 +1383,7 @@ window.GeosonifyGeoHack = (function () {
 <script src="js/lib/gis-grids.js?v=20261225"></script>
 <script src="js/lib/geosonify-gis-pass.js?v=20261204"></script>
 <script src="js/lib/geosonify-gis-obf.js?v=20261223"></script>
-<script src="js/lib/geosonify-healpix.js?v=20261212"></script>
+<script src="js/lib/geosonify-healpix.js?v=20261226"></script>
 <!-- HEALPix words (healpix-bip39-v1, BETA): official 2048-word BIP39 lists + codec. Must load before card-renderer. -->
 <script src="js/lib/bip39-official-wordlists.js?v=20260929c"></script>
 <script src="js/lib/geosonify-hpwords.js?v=20261212"></script>
@@ -1550,7 +1550,7 @@ window.GeosonifyGeoHack = (function () {
 <script src="js/lib/geosonify-chessboard-lib_v1_0.js?v=20260623"></script>
 <!-- Maps hand-off: pin links and the &nav directions sheet. Before card-renderer and the entry panels, which use it. -->
 <script src="js/ui/geosonify-nav.js?v=20261031a"></script>
-<script src="js/ui/card-renderer.js?v=20261226b"></script>
+<script src="js/ui/card-renderer.js?v=20261226c"></script>
 <script src="js/lib/geosonify-passphrase-strength.js?v=20261203a"></script>
 <script src="js/ui/geosonify-passphrase-ui.js?v=20261204"></script>
 <script src="js/lib/bip39-geo-lookup.js?v=20260324"></script>
@@ -5727,9 +5727,13 @@ var randominitiallocation = randominitiallocations[Math.floor((randominitialloca
               // Infer iterations from code length to preserve precision
               const urlGridDef = CARD_GRIDS[config.grid];
               if (urlGridDef && urlGridDef.healpix) {
-                // HEALPix order is carried by the code itself (@k suffix) or
-                // inferred inside decodeCardCode — it has no 2D grid to tokenize,
-                // so skip the vocabulary-grid inference below.
+                // The code names its own order. A shape's card takes it, or the
+                // next share would write the vertices at this card's order and
+                // move them (B48). For one point, only a finer order is taken,
+                // as on the vocabulary cards below.
+                const _lvl = pathCodeLevel(config.grid, centroidCode);
+                const _cur = cardState.iterations[config.grid] || urlGridDef.defaultIterations;
+                if (_lvl && (hasTilde || _lvl > _cur)) cardState.iterations[config.grid] = _lvl;
               } else if (_gisShapes(urlGridDef)) {
                 // rHEALPix (reached here for shapes and ?rhealpixj=): the code
                 // names its own resolution, and the card takes it, as the GIS
@@ -10892,7 +10896,10 @@ function encodeRaw(sol) {
         const _hint = (window._pathGridHint && CARD_GRIDS[window._pathGridHint]) ? window._pathGridHint : null;
         const gridKey = _hint || detectedGrid || detectGridFromCode(firstPart);
         if (gridKey && !detectedGrid) detectedGrid = gridKey;
-        if (gridKey && firstLevel == null) firstLevel = pathCodeLevel(gridKey, firstPart);
+        {   // parts can differ in level: the card takes the finest
+          const segLevel = gridKey ? pathCodeLevel(gridKey, firstPart) : null;
+          if (segLevel && !(firstLevel >= segLevel)) firstLevel = segLevel;
+        }
         
         if (gridKey) {
           // Decode as delta-encoded path
@@ -11440,7 +11447,9 @@ function encodeRaw(sol) {
           // every segment decodes through the same scheme. This is the non-delta
           // full-code path: ?a=code~code~code (and hphex/emoji/etc equivalents).
           let pathGridKey = null;
-          const firstTrim = parts[0].trim().replace(/^R/, '');
+          // Only plain coordinates can have a stray R here; a Base64 code can
+          // itself begin with R, and must be counted whole (B49).
+          const firstTrim = parts[0].trim().replace(/^R(?=\s*-?\d+\.?\d*\s*,)/, '');
           if (!/^-?\d+\.?\d*\s*,\s*-?\d+\.?\d*$/.test(firstTrim)) {
             pathGridKey = _leadGrid
               ? _leadGrid
@@ -11464,7 +11473,7 @@ function encodeRaw(sol) {
           const coords = parts.map((p, idx) => {
             p = p.trim();
             // Check for R prefix (rhumb flag)
-            if (p.startsWith('R') && p.length > (_wholeCodes ? firstPart.length : 1)) {   // a Base64 code can itself begin with R
+            if (idx > 0 && p.startsWith('R') && p.length > (_wholeCodes ? firstPart.length : 1)) {   // a Base64 code can itself begin with R
               rawSegModes[idx - 1] = 'R';   // R marks the side ARRIVING at this vertex, as it is written (B45)
               p = p.substring(1);
             }
@@ -11518,6 +11527,11 @@ function encodeRaw(sol) {
             if (pathGridKey && CARD_GRIDS[pathGridKey]) {
               cardState.active = pathGridKey;
               if (!cardState.visible.includes(pathGridKey)) cardState.visible.push(pathGridKey);
+              // The level the codes were written at, so sharing again moves nothing (B48).
+              const _pd = CARD_GRIDS[pathGridKey];
+              if (pathIters && !_pd.fixedIterations && (_pd.healpix || pathIters > (cardState.iterations[pathGridKey] || _pd.defaultIterations))) {
+                cardState.iterations[pathGridKey] = pathIters;
+              }
               saveCardState();
             }
             updateCoordDisplay();
