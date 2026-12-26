@@ -1,5 +1,5 @@
 /*
-  geosonify-picture.js v1.7 — a picture lined up on the Earth map, carried in the link
+  geosonify-picture.js v1.81 — a picture lined up on the Earth map, carried in the link
 
   WP3.10 (6 Dec 2026). Any picture on the web (an old plan, a scanned map, a
   drone photo) drawn on the map where it belongs, rotated and stretched, with
@@ -45,7 +45,9 @@
   the original's size (the map shows a copy at most 2560 pixels wide). The
   app's KML export puts the picture's GroundOverlay beside the shape.
 
-  ⇆ on the bar (v1.6) compares the picture with the map under a divider.
+  ⇆ on the bar (v1.6) compares the picture with the map under a divider. The
+  divider slides a window over the picture (v1.81) rather than changing a
+  clip-path, which made phones redraw the whole picture for every movement.
 
   KMZ (v1.8, 24 Dec): the bar's ⤓ menu also saves a KMZ with the picture
   inside (js/lib/geosonify-kmz.js), and a picture can come from a KMZ on this
@@ -103,7 +105,7 @@
 (function (global) {
   'use strict';
 
-  var VERSION = 'v1.8';
+  var VERSION = 'v1.81';
   var MAX_STRIPS = 48;
   var A64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
   var LEVELS = 9;
@@ -262,6 +264,9 @@
         box.style.position = 'absolute'; box.style.left = '0px'; box.style.top = '0px';
         box.style.pointerEvents = 'none';
         box.style.opacity = String(opacity);
+        // The strips sit in an inner box, which ⇆ holds still while the outer one slides.
+        var inner = this._inner = L.DomUtil.create('div', 'gs-picture-inner', box);
+        inner.style.position = 'absolute'; inner.style.left = '0px'; inner.style.top = '0px';
         this._strips = [];
         var probe = this._probe = new Image();         // one load; strips reuse the cached picture
         probe.onload = L.Util.bind(function () { this._place(); if (state && state.onLoad) state.onLoad(); }, this);
@@ -274,15 +279,35 @@
       onRemove: function (map) {
         map.off('zoomend viewreset moveend resize', this._place, this);
         if (this._box && this._box.parentNode) this._box.parentNode.removeChild(this._box);
-        this._box = null; this._strips = []; this._probe = null;
+        this._box = null; this._inner = null; this._strips = []; this._probe = null;
       },
       setOpacity: function (x) { if (this._box) this._box.style.opacity = String(x); },
       setCorners: function (k) { k0 = k; this._place(); },
+      /*
+        ⇆: show only the part of the picture inside a w × h window whose
+        top-left corner is at layer point (x, y); null shows all of it. The box
+        becomes the window and the inner box is moved back by the same amount.
+        Only two transforms change as the divider moves, so the browser slides
+        an already drawn picture instead of drawing it again.
+      */
+      setWindow: function (win) {
+        var b = this._box && this._box.style, n = this._inner && this._inner.style;
+        if (!b || !n) return;
+        if (!win) {
+          b.overflow = b.width = b.height = b.transform = b.willChange = n.transform = n.willChange = '';
+          return;
+        }
+        var x = Math.round(win.x), y = Math.round(win.y);   // whole pixels: the two moves cancel exactly
+        b.overflow = 'hidden'; b.width = win.w + 'px'; b.height = win.h + 'px';
+        b.willChange = n.willChange = 'transform';
+        b.transform = 'translate3d(' + x + 'px,' + y + 'px,0)';
+        n.transform = 'translate3d(' + (-x) + 'px,' + (-y) + 'px,0)';
+      },
       size: function () { var pr = this._probe; return pr && pr.naturalWidth ? [pr.naturalWidth, pr.naturalHeight] : null; },
       _strip: function (i) {
         var img = this._strips[i];
         if (img) return img;
-        img = this._strips[i] = L.DomUtil.create('img', 'gs-picture', this._box);
+        img = this._strips[i] = L.DomUtil.create('img', 'gs-picture', this._inner);
         img.alt = '';
         img.style.position = 'absolute'; img.style.left = '0px'; img.style.top = '0px';
         img.style.transformOrigin = '0 0'; img.style.maxWidth = 'none'; img.style.pointerEvents = 'none';
@@ -480,7 +505,7 @@
       var st = document.createElement('style');
       st.id = 'gs-pic-swipe-css';
       st.textContent =
-        '.gs-pic-swipe{position:absolute;z-index:640;touch-action:none;-webkit-user-select:none;user-select:none;}' +
+        '.gs-pic-swipe{position:absolute;z-index:640;will-change:left,top,transform;touch-action:none;-webkit-user-select:none;user-select:none;}' +
         '.gs-pic-swipe.v{top:0;bottom:0;width:44px;margin-left:-22px;cursor:ew-resize;}' +
         '.gs-pic-swipe.h{left:0;right:0;height:44px;margin-top:-22px;cursor:ns-resize;}' +
         '.gs-pic-swipe-line{position:absolute;background:#fff;box-shadow:0 0 3px rgba(0,0,0,.6);pointer-events:none;}' +
@@ -530,24 +555,23 @@
     var box = on ? state.layer._box : null;
     if (!on || !box) {
       if (swipeEl) swipeEl.style.display = 'none';
-      if (state && state.layer && state.layer._box) state.layer._box.style.clipPath = '';
+      if (state && state.layer) state.layer.setWindow(null);
       return;
     }
     var map = state.map, sz = map.getSize(), sw = state.swipe;
     var el = ensureSwipeEl(map);
     el.style.display = '';
     el.className = 'gs-pic-swipe ' + sw.o;
-    var BIG = 1e6;
+    // The window is the size of the map, with its right (or bottom) edge at the divider.
+    var o = map.containerPointToLayerPoint([0, 0]);
     if (sw.o === 'v') {
       var x = sz.x * sw.p / 100;
-      el.style.left = x + 'px'; el.style.top = ''; 
-      var lx = map.containerPointToLayerPoint([x, 0]).x;
-      box.style.clipPath = 'polygon(' + (-BIG) + 'px ' + (-BIG) + 'px,' + lx + 'px ' + (-BIG) + 'px,' + lx + 'px ' + BIG + 'px,' + (-BIG) + 'px ' + BIG + 'px)';
+      el.style.left = x + 'px'; el.style.top = '';
+      state.layer.setWindow({ x: o.x + x - sz.x, y: o.y, w: sz.x, h: sz.y });
     } else {
       var y = sz.y * sw.p / 100;
       el.style.top = y + 'px'; el.style.left = '';
-      var ly = map.containerPointToLayerPoint([0, y]).y;
-      box.style.clipPath = 'polygon(' + (-BIG) + 'px ' + (-BIG) + 'px,' + BIG + 'px ' + (-BIG) + 'px,' + BIG + 'px ' + ly + 'px,' + (-BIG) + 'px ' + ly + 'px)';
+      state.layer.setWindow({ x: o.x, y: o.y + y - sz.y, w: sz.x, h: sz.y });
     }
   }
 
