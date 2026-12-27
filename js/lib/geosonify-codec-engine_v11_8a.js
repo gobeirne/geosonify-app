@@ -124,7 +124,16 @@
     var dLat=(latMax-latMin)/rows, dLon=(lonMax-lonMin)/cols;
     return { latMin: latMax - dLat*(r+1), latMax: latMax - dLat*r, lonMin: lonMin + dLon*c, lonMax: lonMin + dLon*(c+1) };
   }
+  // Between tokens where a table's words run together ambiguously ("win" + "emerge"
+  // is also "wine" + "merge"): the BIP39 cards pass their words joined by this, so
+  // nothing has to guess where one ends (B42, Dec 2026). It never appears in a
+  // written code, and codes without it are read exactly as before.
+  var TOKEN_SEP='\u0001';
   function tokenizeCode(code, flat){
+    if(String(code).indexOf(TOKEN_SEP)>=0){
+      var known=new Set(flat.map(String)), parts=code.split(TOKEN_SEP);
+      return parts.every(function(p){ return known.has(p); }) ? parts : null;
+    }
     var uniq=Array.from(new Set(flat.slice().map(String))).filter(function(t){return t.length>0;});
     uniq.sort(function(a,b){return b.length-a.length;});
     var out=[], i=0;
@@ -141,10 +150,10 @@
     for(var i=0;i<tokens.length;i++){ var idx=domainFlat.indexOf(tokens[i]); if(idx<0) return null; idxs[i]=idx; }
     return idxs;
   }
-  function indexTokensToCode(indices, domainFlat){
+  function indexTokensToCode(indices, domainFlat, sep){
     var toks=new Array(indices.length);
     for(var i=0;i<indices.length;i++){ var idx=indices[i]; if(idx<0||idx>=domainFlat.length) return null; toks[i]=domainFlat[idx]; }
-    return toks.join('');
+    return toks.join(sep||'');
   }
   function buildIndexSeedString(N, lastIndexFlat){ var parts=new Array(N); for(var i=0;i<N;i++) parts[i]=String(i); return parts.join(',') + '|' + String(lastIndexFlat); }
   function sha3_512_hex(str){ var enc=new TextEncoder(); var h=new Sha3_512(); h.update(enc.encode(str)); return h.hex(); }
@@ -239,14 +248,15 @@
         outIdxs[k]=(idxs[k] + posFromEnd) % N;
       }
     }
-    var left=indexTokensToCode(outIdxs, shuffled) || '';
+    var sep=String(code).indexOf(TOKEN_SEP)>=0 ? TOKEN_SEP : '';
+    var left=indexTokensToCode(outIdxs, shuffled, sep) || '';
     var tail=(lastIdx>=0&&lastIdx<N)? shuffled[lastIdx] : '';
-    return sanitizeNoUndefined(left + tail);
+    return sanitizeNoUndefined(left + (left&&tail ? sep : '') + tail);
   }
 
   function obfuscateUpToValid(mode, code, flat){ return applyIndexObfuscation(mode, code, flat); }
 
-  function encodeHierarchical(lat, lon, grid2D, iterations){
+  function encodeHierarchical(lat, lon, grid2D, iterations, sep){
     iterations=Math.max(1, iterations|0);
     var d=gridDims(grid2D), rows=d.rows, cols=d.cols, flat=flattenGrid(grid2D);
     if(!rows||!cols||flat.length!==rows*cols) return '';
@@ -256,7 +266,7 @@
       var r=Math.floor(rFrac*rows); if(r<0) r=0; if(r>=rows) r=rows-1;
       var c=Math.floor(cFrac*cols); if(c<0) c=0; if(c>=cols) c=cols-1;
       var idx=r*cols+c; var tok=String(flat[idx]); if(!tok){ return code; }
-      code+=tok;
+      code+=(sep&&code ? sep : '')+tok;
       var b=boundsForCell(rows, cols, r, c, latMin, latMax, lonMin, lonMax);
       latMin=b.latMin; latMax=b.latMax; lonMin=b.lonMin; lonMax=b.lonMax;
     }
@@ -285,6 +295,7 @@
     gridDims: gridDims,
     boundsForCell: boundsForCell,
     tokenizeCode: tokenizeCode,
+    TOKEN_SEP: TOKEN_SEP,
     codeToIndex: codeToIndexTokens,
     indexToCode: indexTokensToCode,
     applyObfuscation: applyIndexObfuscation,

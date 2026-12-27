@@ -60,7 +60,7 @@ var m = Sky.toMoc(Q);
 ok('order = 22', m.order === 22, String(m.order));
 ok('ipix = 164249523571482', m.ipix === 164249523571482n, m.ipix.toString());
 ok('MOC = 22/164249523571482', m.moc === '22/164249523571482', m.moc);
-ok('NUNIQ = 234618267749142', m.nuniq === 234618267749142n, m.nuniq.toString());
+ok('NUNIQ = 234618267749146', m.nuniq === 234618267749146n, m.nuniq.toString());
 ok('is standard MOC (order <= 29)', m.standard === true);
 var back = Sky.fromMoc('22/164249523571482');
 ok('MOC -> quaternary round-trips', back.quaternary === Q, back.quaternary);
@@ -93,6 +93,13 @@ ok('exact at every order 0-60 (last cell)', nbad.length === 0, 'failed at ' + nb
 var u16 = Sky.nuniq(16, 12345678n);
 ok('order 16 NUNIQ exceeds vendored assert (0x7fffffff)', u16 > 0x7fffffffn, u16.toString());
 ok('  ...and still unpacks correctly', Sky.fromNuniq(u16).order === 16);
+
+// 4 * 4^order + ipix; these and the vector above agree with MOCPy 0.21.
+ok('NUNIQ is the IVOA number: 0/0 is 4, 5/1000 is 5096, 29/7 is 2^60 + 7', Sky.nuniq(0, 0n) === 4n && Sky.nuniq(5, 1000n) === 5096n && Sky.nuniq(29, 7n) === (1n << 60n) + 7n);
+ok('every number from 4 to 1023 is one cell and packs back', (function () {
+  for (var q = 4n; q < 1024n; q++) { var c = Sky.fromNuniq(q); if (Sky.nuniq(c.order, c.ipix) !== q || c.ipix >= Sky.cellsPerSphere(c.order)) return false; }
+  return true;
+})());
 
 // ---- 5  Number safety --------------------------------------------------
 head('5  Number safety: refuse, do not coerce');

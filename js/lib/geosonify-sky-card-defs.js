@@ -8,7 +8,7 @@
     sexagesimal   11h 30m 20.20s -43d 31m 26.61s   the readable one
     designation   J113020.2-433126                 IAU source identifier
     skymoc        22/164249523571503               MOC, for other tools
-    skynuniq      234618267749163                  NUNIQ packing of the same
+    skynuniq      234618267749167                  NUNIQ packing of the same
 
   ALL FOUR ARE THE SAME CELL. Nothing new is encoded: each takes the HEALPix
   cell the app already has and says it a different way, which is the whole

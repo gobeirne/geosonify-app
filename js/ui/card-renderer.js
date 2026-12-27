@@ -380,17 +380,13 @@
     const baseGrid = gridDef.grid;
     const flat = baseGrid.flat();
 
-    // Strip delimiters (native and ASCII fallbacks for CJK)
+    // Word grids (BIP39): canonical words, split where the code's own delimiters
+    // say (B42). Other grids: delimiters are only for reading.
     let normalized = code;
-    if (gridDef.delimiter) {
-      normalized = normalized.split(gridDef.delimiter).join('');
-      if (gridDef.delimiter === '、') normalized = normalized.split(',').join('');
-    }
-
-    // Normalize prefix-match grids (BIP39) to canonical full-word form
     if (gridDef.prefixLength) {
-      const canon = normalizeByPrefix(normalized, flat, gridDef.prefixLength, null);
-      if (canon) normalized = canon;
+      normalized = canonicalWords(code, gridDef, flat) || stripDelimiters(code, gridDef);
+    } else {
+      normalized = stripDelimiters(code, gridDef);
     }
 
     // Tokenize to symbols, then map each to its flat index in the base grid
@@ -403,6 +399,34 @@
     const indices = tokens.map(sym => flat.indexOf(sym));
     if (indices.some(i => i < 0)) return code; // fallback if any symbol not found
     return indices.join(',');
+  }
+
+  function stripDelimiters(code, gridDef) {
+    if (!gridDef || !gridDef.delimiter) return code;
+    let s = code.split(gridDef.delimiter).join('');
+    if (gridDef.delimiter === '、') s = s.split(',').join('');   // ASCII fallback for CJK
+    return s;
+  }
+
+  // A word code's canonical words, for the codec. The delimiters decide where
+  // words end; a code whose delimiters are mixed is read with them taken out.
+  function canonicalWords(code, gridDef, flat) {
+    return normalizeByPrefix(code, flat, gridDef.prefixLength, gridDef.delimiter) ||
+      normalizeByPrefix(stripDelimiters(code, gridDef), flat, gridDef.prefixLength, null);
+  }
+
+  // Until Dec 2026 the words were run together and split again before a checksum
+  // was taken, and a word sharing its first letters with another was read as the
+  // first of them, so for a few codes ("win-emerge", "wine-merge") the number was
+  // another code's. Those numbers are still accepted (B42, B53).
+  function legacyChecksumInput(words, gridDef) {
+    const joined = words.split(GeoCodec.TOKEN_SEP).join('');
+    const flat = gridDef.grid.flat(), key = w => normalizeAccents(w.slice(0, gridDef.prefixLength).toLowerCase());
+    const toks = GeoCodec.tokenizeCode(joined, flat);
+    if (!toks) return joined;
+    const first = toks.map(t => flat.find(w => key(w) === key(t))).join('');
+    const again = GeoCodec.tokenizeCode(first, flat);
+    return again ? again.map(t => flat.indexOf(t)).join(',') : joined;
   }
 
   /**
@@ -449,21 +473,12 @@
     let code = codeWithChecksum.slice(0, dotIdx);
     const providedChecksum = codeWithChecksum.slice(dotIdx + checksumSep.length);
     
-    // Strip delimiter from code for checksum calculation
-    // Handle both native delimiter AND ASCII fallbacks
-    let normalizedCode = code;
-    if (gridDef && gridDef.delimiter) {
-      normalizedCode = code.split(gridDef.delimiter).join('');
-      // Also strip ASCII fallback delimiters for Chinese
-      if (gridDef.delimiter === '、') {
-        normalizedCode = normalizedCode.split(',').join('');
-      }
-    }
+    let normalizedCode = stripDelimiters(code, gridDef);
     
     // If grid uses prefix matching, normalize code to canonical form
     if (gridDef && gridDef.prefixLength && gridDef.grid) {
       const flat = gridDef.grid.flat();
-      const normalized = normalizeByPrefix(normalizedCode, flat, gridDef.prefixLength, null);
+      const normalized = canonicalWords(code, gridDef, flat);
       if (normalized) {
         normalizedCode = normalized;
       } else {
@@ -477,7 +492,9 @@
     let isValid;
     if (isNumericChecksum) {
       const expectedNumeric = computeChecksumNumeric(normalizedCode, gridKey);
-      isValid = providedChecksum === expectedNumeric;
+      isValid = providedChecksum === expectedNumeric ||
+        (!!(gridDef && gridDef.prefixLength && gridDef.grid) && normalizedCode.includes(GeoCodec.TOKEN_SEP) &&
+          providedChecksum === String(crc32c(legacyChecksumInput(normalizedCode, gridDef)) % 1000).padStart(3, '0'));
     } else if (gridDef && gridDef.prefixLength) {
       // Word checksum with prefix matching
       const expectedWord = computeChecksumWord(normalizedCode, gridKey);
@@ -1509,7 +1526,7 @@
       const grid = shuffled.grid;
       
       if (typeof GeoCodec !== 'undefined' && GeoCodec.encodeHierarchical) {
-        let code = GeoCodec.encodeHierarchical(lat, lon, grid, iterations);
+        let code = GeoCodec.encodeHierarchical(lat, lon, grid, iterations, gridDef.delimiter ? GeoCodec.TOKEN_SEP : '');
         if (obfuscated && code) {
           const flat = grid.flat();
           code = GeoCodec.applyObfuscation('encode', code, flat);
@@ -1550,7 +1567,7 @@
       // Get symbol from shuffled grid
       const flatIdx = r * cols + c;
       const symbol = flat[flatIdx];
-      code += symbol;
+      code += (code && gridDef.delimiter && typeof GeoCodec !== 'undefined' && GeoCodec.TOKEN_SEP || '') + symbol;
       
       // Append flat index to chain (comma-separated to avoid e.g. 2+9 == 29 collision)
       chainPrefix += (chainPrefix ? ',' : '') + String(flatIdx);
@@ -1741,7 +1758,7 @@
       // If grid uses prefix matching and not already normalized, normalize words to canonical forms
       if (!alreadyNormalized) {
         if (gridDef.prefixLength) {
-          workingCode = normalizeByPrefix(workingCode, flat, gridDef.prefixLength, gridDef.delimiter);
+          workingCode = canonicalWords(workingCode, gridDef, flat);
           if (!workingCode) return null; // Invalid word found
         } else if (gridDef.delimiter) {
           // Non-prefix grid with delimiter: just strip the delimiter
@@ -1849,14 +1866,17 @@
    * @returns {string|null} - Normalized code (concatenated for codec), or null if invalid
    */
   function normalizeByPrefix(code, flat, prefixLen, delimiter) {
-    // Build prefix lookup (lazy, could cache)
-    const prefixMap = new Map();
+    // A whole word is itself; only a shortened or misspelt one goes by its first
+    // letters. Four Japanese words share theirs with another word, and until
+    // Dec 2026 each was read as whichever came first in the list, so 1 four-word
+    // code in 125 opened somewhere else (B53).
+    const wholeMap = new Map(), prefixMap = new Map();
     for (const word of flat) {
+      wholeMap.set(normalizeAccents(word.toLowerCase()), word);
       // Normalize accents for prefix matching (Spanish, French)
       const prefix = normalizeAccents(word.slice(0, prefixLen).toLowerCase());
-      if (!prefixMap.has(prefix)) {
-        prefixMap.set(prefix, word);
-      }
+      if (prefixMap.has(prefix)) prefixMap.get(prefix).push(word);
+      else prefixMap.set(prefix, [word]);
     }
     
     let words;
@@ -1894,7 +1914,13 @@
     for (const word of words) {
       // Normalize accents and case for matching
       const prefix = normalizeAccents(word.slice(0, prefixLen).toLowerCase());
-      const canonical = prefixMap.get(prefix);
+      const whole = normalizeAccents(word.toLowerCase());
+      let canonical = wholeMap.get(whole);
+      if (!canonical) {
+        let near = prefixMap.get(prefix) || [];
+        if (near.length > 1) near = near.filter(w => normalizeAccents(w.toLowerCase()).startsWith(whole));
+        if (near.length === 1) canonical = near[0];        // two that fit: refuse, not guess
+      }
       if (!canonical) {
         console.warn(`[CardRenderer] Unknown word prefix: "${word}" (prefix: "${prefix}")`);
         return null;
@@ -1902,8 +1928,8 @@
       normalized.push(canonical);
     }
     
-    // STEP 3: Return concatenated (no delimiters) for codec
-    return normalized.join('');
+    // STEP 3: Return the words for the codec, with its own separator between them
+    return normalized.join(typeof GeoCodec !== 'undefined' && GeoCodec.TOKEN_SEP || '');
   }
 
   // ============== HELPERS ==============
@@ -2346,8 +2372,7 @@
     if (CARD_GRIDS[gridKey]?.prefixLength && code) {
       // Strip delimiter for checksum calculation
       const gridDef = CARD_GRIDS[gridKey];
-      const codeForChecksum = gridDef?.delimiter ? code.split(gridDef.delimiter).join('') : code;
-      const checksumNum = computeChecksumNumeric(codeForChecksum, gridKey);
+      const checksumNum = computeChecksumNumeric(code, gridKey);
       // Use checksumDelimiter if defined (Chinese uses 。), otherwise use ASCII period
       const checksumSep = gridDef?.checksumDelimiter || '.';
       code = `${code}${checksumSep}${checksumNum}`;
@@ -2533,8 +2558,7 @@
     let checksumValue = null;
     if (checksumOn && code) {
       // Strip delimiter for checksum calculation
-      const codeForChecksum = delimiter ? code.split(delimiter).join('') : code;
-      checksumValue = computeChecksumNumeric(codeForChecksum, gridKey);
+      checksumValue = computeChecksumNumeric(code, gridKey);
     }
     // HEALPix words carry their checksum IN the code (".358", or "。358" after
     // Chinese words): take it off so the words split cleanly, and show it the
@@ -2719,7 +2743,7 @@
 
         Measured for the four sky formats:
             22/164249523571503   18 ch  ->  156vw   overflowed
-            234618267749163      15 ch  ->  130vw   overflowed
+            234618267749167      15 ch  ->  130vw   overflowed
             J113020.2-433126     16 ch  ->  139vw   overflowed
             11h 30m ... 19.61s   31 ch  ->   45vw   was already fine
 
@@ -3981,8 +4005,7 @@
       let checksumValue = null;
       if (checksumOn) {
         const delimiter = gridDef.delimiter;
-        const codeForChecksum = delimiter ? code.split(delimiter).join('') : code;
-        checksumValue = computeChecksumNumeric(codeForChecksum, gridKey);
+        checksumValue = computeChecksumNumeric(code, gridKey);
       }
       const isWordBased = gridDef.prefixLength || gridKey === 'nato';
       const isBarcodeDisplay = (gridDef.display === 'qrhex' || gridDef.display === 'qrbin' || gridDef.display === 'qrurl' || gridDef.display === 'datamatrix');
@@ -4145,8 +4168,7 @@
       if (checksumOn && code) {
         // Strip delimiter for checksum calculation
         const delimiter = gridDef.delimiter;
-        const codeForChecksum = delimiter ? code.split(delimiter).join('') : code;
-        checksumValue = computeChecksumNumeric(codeForChecksum, gridKey);
+        checksumValue = computeChecksumNumeric(code, gridKey);
       }
       
       const card = document.createElement('div');
@@ -5532,8 +5554,7 @@ if (gridDef.hpwords && typeof HPWordsEntry !== 'undefined' && !gisRedact) {
             }
             
             if (checksumOn) {
-              const codeForChecksum = delimiter ? item.code.split(delimiter).join('') : item.code;
-              checksumValue = computeChecksumNumeric(codeForChecksum, gridKey);
+              checksumValue = computeChecksumNumeric(item.code, gridKey);
             }
           } else {
             words = [item.code];
@@ -5573,8 +5594,7 @@ if (gridDef.hpwords && typeof HPWordsEntry !== 'undefined' && !gisRedact) {
           // Copy full code with checksum if enabled
           let copyCode = item.code;
           if (isWordBased && checksumOn) {
-            const codeForChecksum = delimiter ? item.code.split(delimiter).join('') : item.code;
-            copyCode = `${item.code}.${computeChecksumNumeric(codeForChecksum, gridKey)}`;
+            copyCode = `${item.code}.${computeChecksumNumeric(item.code, gridKey)}`;
           }
           navigator.clipboard.writeText(copyCode);
           showToast(`Copied ${item.label || 'center'}!`);

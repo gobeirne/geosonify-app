@@ -25,4 +25,4 @@ from . import rhealpix, cells  # noqa
 from .geo import to_geojson, from_geojson, to_shapely, from_shapely  # noqa
 from . import private, cards, gridrefs  # noqa
 
-__version__ = '1.6.4'
+__version__ = '1.6.5'

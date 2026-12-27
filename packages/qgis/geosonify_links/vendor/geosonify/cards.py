@@ -86,11 +86,32 @@ class Grid:
         self.lengths = sorted({len(x) for x in self.flat}, reverse=True)
         self.even = not self.words and len({_units(x) for x in self.flat}) == 1
         if self.words:
-            self.prefix = {}
+            self.prefix, self.whole, self.sharing = {}, {}, {}
             for i, x in enumerate(self.flat):
+                self.whole[_plain(x.lower())] = i
                 self.prefix.setdefault(_plain(x[:4].lower()), i)
+                self.sharing.setdefault(_plain(x[:4].lower()), []).append(i)
             self.sep, self.dot = {'bipja': ('\u30FB', '.'), 'bipzhs': ('\u3001', '\u3002'),
                                   'bipzht': ('\u3001', '\u3002')}.get(param, ('-', '.'))
+
+    def word(self, text):
+        """A word's table index: the whole word, or one shortened or misspelt after
+        its first four letters. None if there is no such word, or two would fit
+        (four Japanese words share their first letters with another)."""
+        t = _plain(text.lower())
+        if t in self.whole:
+            return self.whole[t]
+        near = self.sharing.get(_plain(text[:4].lower()), [])
+        if len(near) > 1:
+            near = [i for i in near if _plain(self.flat[i].lower()).startswith(t)]
+        return near[0] if len(near) == 1 else None
+
+    def _old_sum(self, idx):
+        # Until Dec 2026 the app ran the words together and split them again before
+        # it summed them, and read a word by its first four letters alone.
+        t = self.split(''.join(self.flat[i] for i in idx))
+        t = t and self.split(''.join(self.flat[self.prefix[_plain(x[:4].lower())]] for x in t))
+        return checksum([self.index[x] for x in t]) if t else None
 
     def split(self, text):
         """Text to tokens by longest match, as the app's codec does, or None."""
@@ -114,7 +135,7 @@ class Grid:
             if m:
                 given, s = m.group(1), s[:m.start()]
             parts = [p for p in re.split('[-\u3001\uFF0C,\\s\u30FB\u3000]+', s) if p]
-            idx = [self.prefix.get(_plain(p[:4].lower())) for p in parts]
+            idx = [self.word(p) for p in parts]
             if len(parts) == 1 or None in idx:              # written without separators
                 t = self.split(s)
                 if t is None and None in idx:
@@ -126,11 +147,9 @@ class Grid:
         if not idx:
             raise ValueError('not a %s code: %s' % (names()[self.param], code[:40]))
         if given is not None:
-            # The app joins the words and splits them again before it sums them,
-            # so in the rare code where that reads other words, either will do.
-            again = self.split(''.join(self.flat[i] for i in idx))
-            sums = {checksum(idx)} | ({checksum([self.index[x] for x in again])} if again else {None})
-            word = self.prefix.get(_plain(given[:4].lower()))
+            # In the rare code where the app used to sum other words, either will do.
+            sums = {checksum(idx), self._old_sum(idx)}
+            word = self.word(given)
             if None not in sums and given not in sums and word not in {_crc32c(','.join(map(str, idx))) % len(self.flat)}:
                 raise ValueError('these words and their checksum (%s) do not agree: check each word' % given)
         return idx

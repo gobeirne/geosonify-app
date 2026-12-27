@@ -12,7 +12,7 @@ Checks, per vector:
   A  indexing      healpy.ang2pix(nside, lon, lat, nest=True) == Geosonify ipix
   B  centres       healpy.pix2ang(nside, ipix)                == Geosonify centre
   C  quaternary    face*4^k + base4(digits)                   == ipix
-  D  NUNIQ         4*(4^k - 1) + ipix                         == Geosonify nuniq
+  D  NUNIQ         4*4^k + ipix (IVOA MOC)                    == Geosonify nuniq
   E  MOC ASCII     mocpy accepts the string and round-trips it to the same cell
   F  ceiling       mocpy rejects the orders healpy cannot represent
 
@@ -69,7 +69,7 @@ def main(path):
 
         # ---- D  NUNIQ
         counts["D"] += 1
-        if 4 * (4 ** k - 1) + ipix != int(v["nuniq"]):
+        if 4 * 4 ** k + ipix != int(v["nuniq"]):
             failures.append(("D", k, tag, "nuniq mismatch at %s" % v["moc"]))
 
         if k > max_healpy:

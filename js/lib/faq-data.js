@@ -1366,8 +1366,9 @@ AES URL encryption → standard authenticated encryption, recommended for sensit
       },
       {
         category: 'Pictures lined up on the map',
-        intro: "Old maps, plans and photographs from Wikimedia Commons, each placed, rotated and stretched over today's map by its link alone. Fade them with the slider.",
+        intro: "Old maps, plans and photographs from Wikimedia Commons, each placed, rotated and stretched over today's map by its link alone. Fade them with the slider, or drag the divider across the first one.",
         items: [
+          { label: "Dunedin: the wharves in 1967 against today's", href: "?b64=3GSjHPjL&display&zoom=15&basemap=aerial&pic=commons:Dunedin_wharves_1967_(37296179526).jpg&picfit=3GSb_a3y7~3GSc4d9oD~3GSjHy2PC&picswipe=h80", code: "picswipe=h80" },
           { label: "Christchurch: the 1906 Exhibition plan over Hagley Park", href: "?basemap=aerial&pic=commons:NewZealandInternationalExhibitionBuildings_Plan.jpg&picfit=v-d0gVCp7~v-d0YVZH4~v-d0hQCe7&display", code: "pic=commons" },
           { label: "Washington: Latrobe's White House site plan", href: "?basemap=aerial&pic=commons:Latrobe_White_House_cropa2.jpg&picfit=SSKT04ow7~SSKTz_rw8~SSKT0wYo7&display", code: "pic=commons" },
           { label: "Istanbul: Byzantine Constantinople", href: "?pic=commons:Byzantine_Constantinople_eng.png&picfit=UNZQHmECB~UNZRHgVU3~UNZYXeK2X&display", code: "pic=commons" },

@@ -1324,11 +1324,13 @@ function fxy2tu(nside, f, x, y) {
 function orderpix2uniq(order, ipix) {
     /**
      * Pack `(order, ipix)` into a `uniq` integer (HEALPix NUNIQ scheme).
-     * BigInt: 4*(4^order - 1) + ipix overflows Number past order ~15, and ipix
+     * The IVOA MOC standard: 4*4^order + ipix. The vendored original had
+     * 4*(4^order - 1) + ipix, 4 too low (B52, 28 Dec 2026).
+     * BigInt: it overflows Number past order ~15, and ipix
      * is BigInt at depth, so the whole computation is BigInt.
      */
     const k = BigInt(order);
-    return 4n * ((1n << (2n * k)) - 1n) + BigInt(ipix);
+    return 4n * (1n << (2n * k)) + BigInt(ipix);
 }
 function uniq2orderpix(uniq) {
     /**
@@ -1336,14 +1338,14 @@ function uniq2orderpix(uniq) {
      *
      * Inverse of `orderpix2uniq`.
      */
-    assert(uniq <= 0x7fffffff);
+    assert(uniq >= 4 && uniq <= 0x7fffffff);
     let order = 0;
-    let l = (uniq >> 2) + 1;
+    let l = uniq >> 2;
     while (l >= 4) {
         l >>= 2;
         ++order;
     }
-    const ipix = uniq - (((1 << (2 * order)) - 1) << 2);
+    const ipix = uniq - 4 * Math.pow(4, order);
     return { order, ipix };
 }
 function ilog2(x) {

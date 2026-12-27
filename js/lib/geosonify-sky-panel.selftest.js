@@ -40,7 +40,7 @@ head('2  Appendix A');
 var r22 = Panel.compute(LAT, LON, 22, WHEN);
 ok('quaternary = f9.1112021102200130230122', r22.quaternary === 'f9.1112021102200130230122', r22.quaternary);
 ok('MOC = 22/164249523571482', r22.moc === '22/164249523571482', r22.moc);
-ok('NUNIQ = 234618267749142', r22.nuniq === '234618267749142', r22.nuniq);
+ok('NUNIQ = 234618267749146', r22.nuniq === '234618267749146', r22.nuniq);
 ok('cell size = 50.3 mas', r22.cellSize === '50.3 mas', r22.cellSize);
 ok('flagged standard', r22.standard === true);
 ok('no fallback offered', r22.approx === undefined);

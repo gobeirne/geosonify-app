@@ -33,7 +33,7 @@
   button:
 
       ?moc=22/164249523571503          MOC order/ipix
-      ?nuniq=234618267749163           NUNIQ packing of the same
+      ?nuniq=234618267749167           NUNIQ packing of the same
       ?radec=11h30m20.2s -43d31m26.6s  sexagesimal or decimal, any spelling
       ?desig=J113020.2-433126          IAU source designation
 

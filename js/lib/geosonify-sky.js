@@ -207,13 +207,16 @@
   }
 
   // ---- NUNIQ -------------------------------------------------------------
-  // uniq = 4 * (4^order - 1) + ipix  ==  (4 + ipix/4^order-ish) packed.
+  // uniq = 4 * 4^order + ipix, the IVOA MOC standard, as MOCPy and Aladin write
+  // it. Until 28 Dec 2026 this was 4 * (4^order - 1) + ipix, copied from the
+  // vendored library, so every number came out 4 too low and other software
+  // opened the cell four along (B52).
   // The vendored uniq2orderpix in geosonify-healpix.js is Number-based and
   // asserts uniq <= 0x7fffffff, so it breaks past order ~15. This does not.
 
   function nuniq(order, ipix) {
     checkOrder(order);
-    return 4n * (pow4(order) - 1n) + toBig(ipix, 'ipix');
+    return 4n * pow4(order) + toBig(ipix, 'ipix');
   }
 
   function fromNuniq(uniq) {
@@ -222,7 +225,7 @@
     // order = floor(log4(u/4)); find it by BigInt bit length, no Number shifts.
     var order = 0;
     while (u >= 4n * pow4(order + 1)) order++;
-    var ipix = u - 4n * (pow4(order) - 1n);
+    var ipix = u - 4n * pow4(order);
     return { order: order, ipix: ipix, standard: order <= 29 };
   }
 

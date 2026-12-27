@@ -118,7 +118,21 @@
     return (crc ^ 0xFFFFFFFF) >>> 0;
   }
 
+  let _idxList = null, _idxMap = null;
+  function _wordIndex(wordlist) {
+    if (_idxList !== wordlist) { _idxMap = new Map(wordlist.map((w, i) => [w.toLowerCase(), i])); _idxList = wordlist; }
+    return _idxMap;
+  }
+
   function computeChecksum(code, wordlist) {
+    // A list of words says where each one ends, so nothing is guessed (B42):
+    // "win" + "emerge" run together also reads "wine" + "merge".
+    if (Array.isArray(code)) {
+      const at = _wordIndex(wordlist || []);
+      const idx = code.map(w => at.get(String(w).toLowerCase()));
+      if (idx.length && !idx.includes(undefined)) return (crc32c(idx.join(',')) % 1000).toString().padStart(3, '0');
+      code = code.join('');
+    }
     // If wordlist provided, hash comma-separated flat indices for cross-grid consistency.
     // Falls back to raw string hash if wordlist unavailable (legacy safety).
     let input = code;
@@ -416,9 +430,9 @@
   function getRunningChecksums(locked, gridKey) {
     const wordlist = gridKey ? getWordlist(gridKey) : null;
     const rc = [];
-    let concat = '';
+    const sofar = [];
     for (let i = 0; i < 4; i++) {
-      if (locked[i]) { concat += locked[i]; rc.push(computeChecksum(concat, wordlist)); }
+      if (locked[i]) { sofar.push(locked[i]); rc.push(computeChecksum(sofar, wordlist)); }
       else rc.push(null);
     }
     return rc;
@@ -581,12 +595,10 @@
 
     // Compute running checksums (index-based for cross-grid consistency)
     const checksums = [];
-    let concat = '';
     // (flat is already declared above; re-declaring it with const was a
     // SyntaxError that prevented this entire file from parsing.)
     for (let i = 0; i < words.length; i++) {
-      concat += words[i];
-      checksums.push(computeChecksum(concat, flat));
+      checksums.push(computeChecksum(words.slice(0, i + 1), flat));
     }
     const finalCs = checksums[checksums.length - 1];
 
@@ -1132,12 +1144,12 @@
   function rejectWordInInterrogation(gridKey, slot) {
     const state = getState(gridKey);
     const wordlist = getWordlist(gridKey);
-    const before = state.locked.slice(0, slot).join('');
-    const after = state.locked.slice(slot + 1).join('');
+    const before = state.locked.slice(0, slot);
+    const after = state.locked.slice(slot + 1);
     const candidates = [];
     for (const w of wordlist) {
       if (w === state.locked[slot]) continue;
-      if (computeChecksum(before + w + after, wordlist) === state.callerCs) candidates.push(w);
+      if (computeChecksum([...before, w, ...after], wordlist) === state.callerCs) candidates.push(w);
     }
     state.errorSearch = { slot, candidates, callerFinalCs: state.callerCs };
     updateSlotVisuals(gridKey);
