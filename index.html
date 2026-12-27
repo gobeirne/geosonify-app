@@ -1087,6 +1087,9 @@ window.GeosonifyGeoHack = (function () {
                 <label class="display-earth-only" style="display:flex; align-items:center; gap:5px; cursor:pointer;"><input type="checkbox" name="displayExport" value="gpx"> GPX</label>
                 <label class="display-earth-only" style="display:flex; align-items:center; gap:5px; cursor:pointer;"><input type="checkbox" name="displayExport" value="kml"> KML</label>
                 <label class="display-earth-only" style="display:flex; align-items:center; gap:5px; cursor:pointer;"><input type="checkbox" name="displayExport" value="geojson"> GeoJSON</label>
+                <label class="display-pic-only" style="display:none; align-items:center; gap:5px; cursor:pointer;"><input type="checkbox" name="displayExport" value="tif"> Picture as GeoTIFF</label>
+                <label class="display-pic-only" style="display:none; align-items:center; gap:5px; cursor:pointer;"><input type="checkbox" name="displayExport" value="kmz"> Picture as KMZ</label>
+                <label class="display-pic-only" style="display:none; align-items:center; gap:5px; cursor:pointer;"><input type="checkbox" name="displayExport" value="wld"> Picture’s world file</label>
                 <label class="display-sky-only" style="display:none; align-items:center; gap:5px; cursor:pointer;"><input type="checkbox" name="displayExport" value="csv"> CSV</label>
                 <label class="display-sky-only" style="display:none; align-items:center; gap:5px; cursor:pointer;"><input type="checkbox" name="displayExport" value="reg"> DS9</label>
                 <label class="display-sky-only" style="display:none; align-items:center; gap:5px; cursor:pointer;"><input type="checkbox" name="displayExport" value="moc"> Target-cell MOC</label>
@@ -1533,7 +1536,7 @@ window.GeosonifyGeoHack = (function () {
 <script src="js/lib/geosonify-annotations.js?v=20261219"></script>
 <!-- pic= / picfit=: a picture lined up on the Earth map, carried in the link (WP3.10). -->
 <script src="js/lib/geosonify-worldfile.js?v=20261219"></script>
-<script src="js/lib/geosonify-picture.js?v=20261227"></script>
+<script src="js/lib/geosonify-picture.js?v=20261227b"></script>
 <script src="js/lib/geosonify-kmz.js?v=20261224"></script>
 <script src="js/lib/geosonify-corridor.js?v=20261223b"></script>
 <script src="js/lib/geosonify-ellipse.js?v=20261223b"></script>
@@ -1557,7 +1560,7 @@ window.GeosonifyGeoHack = (function () {
 <script src="js/lib/geosonify-bip39-entry.js?v=20261115a"></script>
 <script src="js/lib/geosonify-hpwords-entry.js?v=20261212"></script>
 <!-- The FAQ and Examples text (70 KB) loads when its tab first opens (WP1.3). -->
-<script>window.GEOSONIFY_FAQ_SRC = 'js/lib/faq-data.js?v=20261226a';</script>
+<script>window.GEOSONIFY_FAQ_SRC = 'js/lib/faq-data.js?v=20261227';</script>
 <script src="js/ui/faq-ui.js?v=20261224"></script>
 <script src="js/ui/tour.js?v=20261225"></script>
   <script>
@@ -2375,18 +2378,38 @@ window.GeosonifyGeoHack = (function () {
     // The share panel offers Sky (and the sky export formats) while the frame
     // is the sky, and the Earth basemaps (and GPX / KML) otherwise. A checked
     // option that is being hidden moves to its counterpart.
+    /*
+      Files of the picture on the Earth map (pic=), for export= and dl= in a
+      display link (27 Dec 2026). The kmz here is the picture's own; kml, which
+      existed already, is the shape's with the picture beside it.
+    */
+    const VIEWER_PICTURE_FORMATS = {
+      tif: { label: 'GeoTIFF', run: () => GeosonifyPicture.saveGeoTiff() },
+      kmz: { label: 'KMZ', run: () => GeosonifyPicture.saveKmz() },
+      wld: { label: 'World file', run: () => GeosonifyPicture.downloadWorldFile() }
+    };
+    function viewerPictureNow() {
+      try {
+        const p = !isSkyFrameNow() && typeof GeosonifyPicture !== 'undefined' && GeosonifyPicture.get();
+        return !!(p && !p.failed);
+      } catch (e) { return false; }
+    }
+
     function refreshDisplayPanelFrame() {
       const sky = isSkyFrameNow();
       document.querySelectorAll('#displaySharePanel .display-sky-only').forEach(n => { n.style.display = sky ? 'flex' : 'none'; });
       document.querySelectorAll('#displaySharePanel .display-earth-only').forEach(n => { n.style.display = sky ? 'none' : 'flex'; });
+      const pic = viewerPictureNow();
+      document.querySelectorAll('#displaySharePanel .display-pic-only').forEach(n => { n.style.display = pic ? 'flex' : 'none'; });
       const bm = document.querySelector('input[name="displayBasemap"]:checked');
       if (bm && ((sky && bm.value !== 'sky') || (!sky && bm.value === 'sky'))) {
         if (window.__geosonifySeedDisplayBasemap) window.__geosonifySeedDisplayBasemap();
       }
-      // A format of the other sphere is unticked, not carried hidden.
+      // A format of the other sphere, or of a picture that has gone, is
+      // unticked, not carried hidden.
       document.querySelectorAll('input[name="displayExport"]:checked').forEach(ex => {
         const skyFmt = ['csv', 'reg', 'moc', 'amoc', 'amocjson', 'amocfits'].includes(ex.value);
-        if (sky !== skyFmt) ex.checked = false;
+        if (sky !== skyFmt || (VIEWER_PICTURE_FORMATS[ex.value] && !pic)) ex.checked = false;
       });
       const lab = document.getElementById('displayShowAreaLabel');
       if (lab) lab.textContent = sky ? 'Show solid angle / lengths (angles)' : 'Show area / measurements';
@@ -2623,6 +2646,8 @@ window.GeosonifyGeoHack = (function () {
         export: p.get('export') || null,
         // export= may repeat (csv, reg and moc together); every value, once.
         exports: p.getAll('export').filter((v, i, a) => v && a.indexOf(v) === i),
+        // dl=<one export= value>: offer that file and start its download once.
+        dl: p.get('dl') || null,
         // lattice=<0..1>: HEALPix grid opacity; 0 hides it. Absent = as drawn.
         lattice: (() => {
           const v = parseFloat(p.get('lattice'));
@@ -2755,6 +2780,16 @@ window.GeosonifyGeoHack = (function () {
     // The viewer's tag: measurements, export button, back-link. Rebuilt when
     // the frame changes, so a sky link (whose frame may settle after the tag
     // is first drawn) measures in angles and offers the sky formats.
+    // dl= is used once: without it in the address, reloading the page or
+    // copying its address does not download the file again.
+    function dropDlFromAddress() {
+      try {
+        const drop = s => s.replace(/([?&])dl=[^&]*(&|$)/, (m, a, b) => (b ? a : ''));
+        const search = drop(location.search), hash = /^#\?/.test(location.hash) ? '#' + drop(location.hash.slice(1)) : location.hash;
+        if (search !== location.search || hash !== location.hash) history.replaceState(history.state, '', location.pathname + search + hash);
+      } catch (e) {}
+    }
+
     function buildViewerTag() {
       const opts = window.DISPLAY_OPTS || {};
       const sky = isSkyFrameNow();
@@ -2797,25 +2832,34 @@ window.GeosonifyGeoHack = (function () {
       const row = document.createElement('div');
       row.className = 'geosonify-viewer-row';
 
-      // export= values: gpx | kml | geojson (Earth), csv | reg | moc | amoc | amocjson | amocfits (added for the sky;
+      // export= values: gpx | kml | geojson (Earth), tif | kmz | wld (a picture on
+      // the map), csv | reg | moc | amoc | amocjson | amocfits (added for the sky;
       // an older app shows no button for a value it does not know).
       // export= may repeat: one button per format, in the link's order. Earth
       // formats only on Earth and sky formats only in the sky, so a link
       // never offers a file that would describe the wrong sphere.
       const skyFormats = (typeof GeosonifySkyExport !== 'undefined') ? GeosonifySkyExport.FORMATS : {};
       // A link with nothing of its own to export (only a picture, pic=) offers
-      // no Export; the picture's bar has its own KML.
+      // the picture's files if it asks for them, and otherwise no Export: the
+      // picture's bar has them all.
       const _nothingToExport = !(typeof lastSolution !== 'undefined' && lastSolution) &&
                                !(typeof currentCardCoord !== 'undefined' && currentCardCoord);
-      const wanted = _nothingToExport ? [] : (opts.exports && opts.exports.length) ? opts.exports : (opts.export ? [opts.export] : []);
       const inSky = isSkyFrameNow();
+      const _picture = viewerPictureNow();
+      const _asked = (opts.exports && opts.exports.length) ? opts.exports.slice() : (opts.export ? [opts.export] : []);
+      if (opts.dl && !_asked.includes(opts.dl)) _asked.unshift(opts.dl);
+      const wanted = _asked.filter(f => !_nothingToExport || (_picture && (f === 'kml' || VIEWER_PICTURE_FORMATS[f])));
       // WP2.3: with no export= in the link, one quiet "↓ Export" button offers
       // every format that fits this sphere, in a small menu.
       const _offer = (wanted.length || _nothingToExport) ? null
         : (inSky ? Object.keys(skyFormats) : ['gpx', 'kml', 'geojson', 'wkt']);
       wanted.forEach(fmt => {
         let label = null, run = null;
-        if ((fmt === 'gpx' || fmt === 'kml') && !inSky) {
+        if (_picture && Object.prototype.hasOwnProperty.call(VIEWER_PICTURE_FORMATS, fmt)) {
+          label = VIEWER_PICTURE_FORMATS[fmt].label; run = VIEWER_PICTURE_FORMATS[fmt].run;
+        } else if (fmt === 'kml' && _nothingToExport) {
+          label = 'KML'; run = () => GeosonifyPicture.saveKml();
+        } else if ((fmt === 'gpx' || fmt === 'kml') && !inSky) {
           label = fmt.toUpperCase(); run = () => _viewerExport(fmt);
         } else if (fmt === 'geojson' && !inSky) {
           label = 'GeoJSON'; run = downloadGeoJSON;
@@ -2829,6 +2873,13 @@ window.GeosonifyGeoHack = (function () {
         btn.title = 'Download ' + label;
         btn.onclick = run;
         row.appendChild(btn);
+        // dl=: start it once, as soon as it can be offered. The button stays,
+        // for a browser that blocks a download nobody tapped for.
+        if (fmt === opts.dl && !window.__gsDlStarted) {
+          window.__gsDlStarted = true;
+          dropDlFromAddress();
+          setTimeout(run, 600);
+        }
       });
       if (_offer && _offer.length) {
         const run = fmt => (fmt === 'gpx' || fmt === 'kml') ? _viewerExport(fmt)
@@ -2864,7 +2915,7 @@ window.GeosonifyGeoHack = (function () {
       // percent-encode every '~' to '%7E' — tripling the separator length and
       // bloating an already-long shape URL (and tripping URL length limits).
       let qs = geosonifyAppQuery().replace(/^\?/, '');
-      qs = qs.split('&').filter(p => p.split('=')[0] !== 'display').join('&');
+      qs = qs.split('&').filter(p => !['display', 'dl'].includes(p.split('=')[0])).join('&');
       // An encrypted display link: the full-app link must not carry the place
       // in the clear (B9), and the display options are inside the blob, so it
       // opens the app itself.
@@ -2878,7 +2929,7 @@ window.GeosonifyGeoHack = (function () {
         link.onclick = () => {
           try {
             const q = String(window.__gsDecrypted.query || '').replace(/^\?/, '')
-              .split('&').filter(p => p.split('=')[0] !== 'display').join('&');
+              .split('&').filter(p => !['display', 'dl'].includes(p.split('=')[0])).join('&');
             sessionStorage.setItem('gsContinue', '?' + q);
           } catch (e) {}
         };
@@ -3627,7 +3678,8 @@ var randominitiallocation = randominitiallocations[Math.floor((randominitialloca
       // ?display (or &display) renders a bare, embed-friendly map of the
       // shape in the URL: no chrome, no GPS prompt, shape fixed (pan/zoom
       // ok, not draggable). Opt-in extras: &gps (live dot), &area (land
-      // area for closed shapes), &export=gpx|kml|geojson (download button),
+      // area for closed shapes), &export=gpx|kml|geojson|tif|kmz|wld (download
+      // button; the last three are a picture's), &dl=<the same> (start it),
       // &zoom=N (absolute zoom, centred on shape), &context=N (auto-fit with
       // N× breathing room), &fixzoom (lock zoom interactions).
       readDisplayOptions(geosonifyAppQuery());
@@ -15498,6 +15550,16 @@ ${(() => { const c = exportAnnotations(); if (!c) return ''; const k = Geosonify
     })();
     // A picture put on, moved or taken off changes what links carry.
     window.addEventListener('geosonify:picture', () => { try { updateCompactOutputs(); } catch (e) {} syncPictureInAddressBar(); });
+    // The picture's files are offered only while there is a picture: in the
+    // share panel, and on a display link that asks for them.
+    let _pictureWas = null;
+    window.addEventListener('geosonify:picture', () => {
+      const now = viewerPictureNow();
+      if (now === _pictureWas) return;
+      _pictureWas = now;
+      try { refreshDisplayPanelFrame(); } catch (e) {}
+      if (window.DISPLAY_MODE && document.querySelector('.geosonify-viewer-tag')) { try { buildViewerTag(); } catch (e) {} }
+    });
     /*
       A link that holds only a picture (no place, no shape) is never rewritten
       by updateCompactOutputs, which only touches the address bar when there is

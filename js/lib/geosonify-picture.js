@@ -1,5 +1,5 @@
 /*
-  geosonify-picture.js v1.81 — a picture lined up on the Earth map, carried in the link
+  geosonify-picture.js v1.82 — a picture lined up on the Earth map, carried in the link
 
   WP3.10 (6 Dec 2026). Any picture on the web (an old plan, a scanned map, a
   drone photo) drawn on the map where it belongs, rotated and stretched, with
@@ -44,6 +44,11 @@
   of the picture it was made for, so originalSize() asks Wikimedia Commons for
   the original's size (the map shows a copy at most 2560 pixels wide). The
   app's KML export puts the picture's GroundOverlay beside the shape.
+
+  GeoTIFF (v1.82, 27 Dec): the ⤓ menu also saves the picture as one file with
+  its place inside it, for GIS (js/lib/geosonify-geotiff.js, loaded when first
+  used). A display link offers these files as buttons with export=tif, kmz or
+  wld, and starts one by itself with dl=tif (index.html, buildViewerTag).
 
   ⇆ on the bar (v1.6) compares the picture with the map under a divider. The
   divider slides a window over the picture (v1.81) rather than changing a
@@ -97,6 +102,8 @@
     parseGroundOverlay(text)  { href, pic, name, description, corners } or null
     toKml()                   GroundOverlay KML of the shown picture
     originalSize(pic)         Promise of [width, height] of the picture's own file
+    saveGeoTiff()             save the picture as a GeoTIFF (v1.82)
+    saveKml() / saveKmz()     save its GroundOverlay, alone or with the picture inside
     downloadWorldFile()       save a world file and .aux.xml for the shown picture
     b64Encode / b64Decode     the core profile's Base64 grid
     boxToCorners / cornersToBox
@@ -105,10 +112,11 @@
 (function (global) {
   'use strict';
 
-  var VERSION = 'v1.81';
+  var VERSION = 'v1.82';
   var MAX_STRIPS = 48;
   var A64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
   var LEVELS = 9;
+  var GEOTIFF_JS = 'js/lib/geosonify-geotiff.js?v=20261227';
   var COMMONS_WIDTH = 2560;           // a phone-sized copy; smaller originals come whole
   var M_PER_DEG = 111320;
   var D2R = Math.PI / 180;
@@ -373,7 +381,7 @@
     var swp = barSwipe = document.createElement('button');
     swp.type = 'button'; swp.textContent = '⇆'; swp.title = 'Compare: the picture on one side of a divider, the map on the other';
     var kml = barKml = document.createElement('button');
-    kml.type = 'button'; kml.textContent = '⤓'; kml.title = 'Save this alignment: KML for Google Earth, or a world file for GIS';
+    kml.type = 'button'; kml.textContent = '⤓'; kml.title = 'Save this alignment: GeoTIFF or a world file for GIS, or KML for Google Earth';
     kml.setAttribute('aria-haspopup', 'true');
     var x = document.createElement('button');
     x.type = 'button'; x.textContent = '✕'; x.title = 'Take the picture off';
@@ -398,7 +406,8 @@
     barMenu.className = 'gs-picture-menu';
     barMenu.setAttribute('style', 'position:absolute; right:40px; top:42px; display:none; flex-direction:column; gap:4px; padding:6px; ' +
       'border-radius:10px; background:#fff; box-shadow:0 2px 8px rgba(0,0,0,.3); z-index:1001;');
-    [['KML for Google Earth', function () { saveText(toKml(), fileBase() + '.kml', 'application/vnd.google-earth.kml+xml'); }],
+    [['GeoTIFF for GIS', function () { saveGeoTiff(); }],
+     ['KML for Google Earth', function () { saveKml(); }],
      ['KMZ, with the picture inside', function () { saveKmz(); }],
      ['World file for GIS', function () { downloadWorldFile(); }]].forEach(function (it) {
       var b = document.createElement('button');
@@ -751,6 +760,35 @@
         return true;
       });
     }).catch(function (e) { toast('Could not make the KMZ: ' + (e && e.message || e), 'error'); return false; });
+  }
+  function saveBlob(blob, name) {
+    var a = document.createElement('a');
+    a.href = URL.createObjectURL(blob); a.download = name;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(function () { URL.revokeObjectURL(a.href); }, 60000);
+  }
+  function saveKml() {
+    saveText(toKml(), fileBase() + '.kml', 'application/vnd.google-earth.kml+xml');
+  }
+  // The picture as a GeoTIFF (v1.82). One at a time: it can take a few seconds.
+  var _tiffBusy = false;
+  function saveGeoTiff() {
+    if (!state || _tiffBusy) return Promise.resolve(false);
+    if (!global.LazyLoad) { toast('Could not load the GeoTIFF writer', 'error'); return Promise.resolve(false); }
+    _tiffBusy = true;
+    var g = get(), name = fileBase() + '.tif';
+    toast('Making the GeoTIFF\u2026');
+    return global.LazyLoad.script(GEOTIFF_JS, { global: 'GeosonifyGeoTiff' }).then(function () {
+      return global.GeosonifyGeoTiff.fromPicture(g, (g.name || 'Picture') + (g.page ? '. Source, credit and licence: ' + g.page : ''));
+    }).then(function (r) {
+      saveBlob(new Blob([r.bytes], { type: 'image/tiff' }), name);
+      toast('GeoTIFF saved: ' + r.width + ' \u00d7 ' + r.height + ' pixels, ' + (r.bytes.length / 1048576).toFixed(1) + ' MB, WGS84' +
+        (r.reduced && r.original ? '. This is a reduced copy: for the full ' + r.original[0] + ' \u00d7 ' + r.original[1] + ' pixels, use the world file with the original' : ''));
+      return true;
+    }).catch(function (e) {
+      toast('Could not make the GeoTIFF (' + (e && e.message || e) + '). The world file works with the picture\u2019s own file instead.', 'error');
+      return false;
+    }).then(function (ok) { _tiffBusy = false; return ok; });
   }
   function toKml() {
     if (!state) return '';
@@ -1287,7 +1325,7 @@
   var API = {
     VERSION: VERSION, set: set, clear: clear, get: get, queryParams: queryParams, fromUrlParams: fromUrlParams,
     parseGroundOverlay: parseGroundOverlay, toKml: toKml, resolve: resolve, picFromUrl: picFromUrl,
-    originalSize: originalSize, downloadWorldFile: downloadWorldFile, groundOverlay: groundOverlay, fileName: fileName, saveKmz: saveKmz,
+    originalSize: originalSize, downloadWorldFile: downloadWorldFile, groundOverlay: groundOverlay, fileName: fileName, saveKmz: saveKmz, saveKml: saveKml, saveGeoTiff: saveGeoTiff,
     b64Encode: b64Encode, b64Decode: b64Decode, boxToCorners: boxToCorners, cornersToBox: cornersToBox, skewDeg: skewDeg,
     picfitValue: picfitValue, parsePicfit: parsePicfit,
     add: add, normalise: normaliseAddress, startAdjust: startAdjust, stopAdjust: stopAdjust, isAdjusting: function () { return adjusting; },
