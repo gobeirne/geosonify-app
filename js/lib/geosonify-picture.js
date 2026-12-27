@@ -1,5 +1,5 @@
 /*
-  geosonify-picture.js v1.82 — a picture lined up on the Earth map, carried in the link
+  geosonify-picture.js v1.83 — a picture lined up on the Earth map, carried in the link
 
   WP3.10 (6 Dec 2026). Any picture on the web (an old plan, a scanned map, a
   drone photo) drawn on the map where it belongs, rotated and stretched, with
@@ -112,7 +112,7 @@
 (function (global) {
   'use strict';
 
-  var VERSION = 'v1.82';
+  var VERSION = 'v1.83';
   var MAX_STRIPS = 48;
   var A64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
   var LEVELS = 9;
@@ -451,8 +451,9 @@
     barOp.value = String(Math.round(state.opacity * 100));
   }
 
-  function changed() {
-    try { if (global.dispatchEvent) global.dispatchEvent(new CustomEvent('geosonify:picture', { detail: get() })); } catch (e) {}
+  // fromLink: the picture arrived with a link; nobody has lined it up here.
+  function changed(fromLink) {
+    try { if (global.dispatchEvent) global.dispatchEvent(new CustomEvent('geosonify:picture', { detail: Object.assign({ fromLink: !!fromLink }, get()) })); } catch (e) {}
   }
 
   var _waitTimer = null;
@@ -608,7 +609,7 @@
     apply();
     var m = getMap();
     if (opts.fit && m) fitTo(m);
-    changed();
+    changed(!!opts.fitIf);
     return true;
   }
   function clear(quiet) {
@@ -920,6 +921,14 @@
     var map = state && state.map;
     if (!map || state.failed) return;
     adjusting = true;
+    // The map's own pin steps back: faint, and not in the way of a finger (v1.83).
+    if (!document.getElementById('gs-pic-adjust-css')) {
+      var css = document.createElement('style');
+      css.id = 'gs-pic-adjust-css';
+      css.textContent = '.gs-pic-adjusting .leaflet-marker-icon:not(.gs-picture-pin),.gs-pic-adjusting .leaflet-marker-shadow{pointer-events:none!important;opacity:.35!important;}';
+      document.head.appendChild(css);
+    }
+    map.getContainer().classList.add('gs-pic-adjusting');
     expandMap(map);
     ensurePanel(map); ensureHandles(map);
     // The map keeps all its own gestures (pan, wheel and pinch zoom): only a
@@ -962,7 +971,7 @@
     if (matching) stopMatch(true);
     endGesture();
     adjusting = false;
-    if (map) map.getContainer().removeEventListener('pointerdown', onDown, true);
+    if (map) { map.getContainer().removeEventListener('pointerdown', onDown, true); map.getContainer().classList.remove('gs-pic-adjusting'); }
     if (panel) panel.style.display = 'none';
     restoreMap(map);
     placeHandles(); placeSwipe();
