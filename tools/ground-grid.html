@@ -1,0 +1,353 @@
+<!DOCTYPE html>
+<html lang="en-NZ">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Grids on the ground — Geosonify</title>
+<meta name="description" content="Put any Geosonify grid on real ground with an iPhone, for talks and videos.">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<base href="../">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha384-sHL9NAb7lN7rfvG5lfHpm643Xkcjzp4jFvuavGOndn6pjVqS6ny56CAt3nsEVT4H" crossorigin="anonymous" />
+<style>
+:root{--teal:#325756;--ink:#111;--mut:#63666b;--line:#d5d8db;--bg:#eef0f0;--card:#fff;--field:#f3f4f5;--on:#325756;--onink:#fff;--warn:#8a4b00}
+@media (prefers-color-scheme:dark){:root{--teal:#9cc7c2;--ink:#f2f3f3;--mut:#a3a7ab;--line:#3a3d40;--bg:#0d0f0f;--card:#1b1d1e;--field:#292c2e;--on:#3f7a74;--warn:#f0b35a}}
+*{box-sizing:border-box} [hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;-webkit-text-size-adjust:100%}
+header{padding:16px 16px 10px;max-width:1240px;margin:auto}
+h1{font-size:22px;margin:0;color:var(--teal);text-wrap:balance} header p{margin:4px 0 0;color:var(--mut);font-size:15px;max-width:65ch}
+main{max-width:1240px;margin:auto;padding:0 12px 40px;display:grid;gap:12px}
+section{background:var(--card);border-radius:12px;padding:14px;min-width:0}
+h2{font-size:17px;margin:0 0 10px;color:var(--teal)}
+#stage{position:sticky;top:0;z-index:900;padding:8px;box-shadow:0 2px 10px #0003}
+#view{position:relative;height:34vh;min-height:190px;border-radius:8px;overflow:hidden;background:#768c63 center/cover;perspective:900px}
+#cv{position:absolute;left:50%;top:50%;width:150%;transform-origin:50% 50%}
+#badge{position:absolute;left:8px;top:8px;background:#000a;color:#fff;border-radius:6px;padding:3px 8px;font-size:13px;font-variant-numeric:tabular-nums;max-width:calc(100% - 16px)}
+.bar{display:flex;gap:8px;align-items:center;margin-top:8px} .bar input[type=range]{flex:1;min-width:0}
+button,select,input{font:inherit;color:inherit}
+button,.btn{min-height:44px;padding:8px 14px;border:1px solid var(--line);border-radius:9px;background:var(--field);cursor:pointer;text-decoration:none;color:var(--ink);display:inline-flex;align-items:center;justify-content:center;gap:6px}
+button.go,.btn.go{background:var(--on);color:var(--onink);border-color:var(--on);font-weight:600}
+button[aria-pressed=true]{background:var(--on);color:var(--onink);border-color:var(--on)}
+button:disabled{opacity:.5} :focus-visible{outline:3px solid #c582b2;outline-offset:1px}
+select,input[type=text],input[type=number]{min-height:44px;border:1px solid var(--line);border-radius:9px;background:var(--field);padding:8px 10px;width:100%;min-width:0}
+input[type=range]{accent-color:var(--on);min-height:36px;width:100%} input[type=checkbox]{width:22px;height:22px;accent-color:var(--on);flex:none}
+input[type=color]{width:100%;height:44px;padding:3px;border:1px solid var(--line);border-radius:9px;background:var(--field)}
+label.f{display:block;font-size:14px;color:var(--mut)} label.f>*{margin-top:3px;color:var(--ink);font-size:16px}
+label.c{display:flex;gap:10px;align-items:center;min-height:44px}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px} .row>*{flex:1 1 auto} .two{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px;margin-top:10px}
+.note{font-size:14px;color:var(--mut);margin:8px 0 0} .warn{color:var(--warn)}
+#map{height:320px;border-radius:9px;background:#889;z-index:0}
+#code{font:600 15px/1.4 ui-monospace,Menlo,monospace;overflow-wrap:anywhere}
+.step{display:grid;grid-template-columns:minmax(0,1fr) 84px 44px;gap:8px;align-items:center;margin-top:8px} .step button{padding:0} .step .k{grid-column:1/-1} .step.now select.l{border-color:var(--teal);box-shadow:0 0 0 1px var(--teal)}
+.fills{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:3px}
+output{font-variant-numeric:tabular-nums;color:var(--ink)}
+.pin{width:26px;height:26px;border-radius:50%;border:3px solid #fff;background:#c0392b;box-shadow:0 1px 5px #000a}.mv{background:#e08a00;border-radius:7px}.tw{background:#325756}
+#msg:empty{display:none}
+@media (min-width:900px){main{grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:start}#stage{grid-column:1/-1}#view{height:44vh}#map{height:420px}}
+@media (min-width:900px) and (max-height:700px){#view{height:36vh}}
+</style>
+</head>
+<body>
+<header><h1>Grids on the ground</h1>
+<p>Lay a Geosonify grid on real ground with an iPhone. Set it up here on any device, then open it on the phone, tap <em>View in AR</em> and record the screen.</p></header>
+<main>
+<section id="stage" aria-label="Preview">
+  <div id="view"><canvas id="cv"></canvas><div id="badge"></div></div>
+  <div class="bar"><button id="play" aria-label="Pause">❚❚</button><input type="range" id="seek" min="0" max="1" step="0.001" value="0" aria-label="Time"><button id="tilt" aria-pressed="false">From above</button></div>
+</section>
+
+<section><h2>1. Place</h2>
+  <div id="map"></div>
+  <p class="note" id="mapnote">Drag the red pin, or tap the map.</p>
+  <div class="row"><button id="gps">Use my location</button><button id="fly">Zoom to the cell</button></div>
+  <label class="f" style="margin-top:10px">Coordinates, or a code from the chosen grid<input type="text" id="where" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="-43.5554, 172.6508"></label>
+  <div class="row"><button id="go">Go there</button></div>
+  <p class="note">Start cell: <span id="code"></span></p>
+  <div class="row"><button id="slide" aria-pressed="false">Move the grid freely</button><button id="onpin">Centre the cell on the pin</button><button id="true">Back to true position</button></div>
+  <p class="note" id="truth"></p>
+  <label class="f" style="margin-top:10px">Turn the grid <output id="turnO"></output><input type="range" id="turn" min="-180" max="180" step="1"></label>
+  <label class="f">Direction you'll be facing <output id="facingO"></output><input type="range" id="facing" min="0" max="359" step="1"></label>
+  <div class="row"><button id="compass">Set from the phone's compass</button></div>
+  <p class="note">The file is turned so that north is right when you first place it while facing this way. You can still drag and twist it in AR.</p>
+</section>
+
+<section><h2>2. Grid and timeline</h2>
+  <label class="f">Grid<select id="grid"></select></label>
+  <p class="note" id="gridnote"></p>
+  <div class="two"><label class="f">Start at<select id="qStart"></select></label><label class="f">Then go down<select id="qDown"></select></label><label class="f">Seconds on each<input type="number" id="qSecs" min="0.5" max="60" step="0.5" value="4" inputmode="decimal"></label></div>
+  <label class="f" style="margin-top:10px">Codes shown<select id="qCode"></select></label>
+  <div id="passbox" hidden><label class="f" style="margin-top:10px">Passphrase<input type="text" id="pass" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" placeholder="a phrase just for the demo"></label>
+  <label class="c"><input type="checkbox" id="keepPass"> Keep it in saved setups and links</label>
+  <p class="note">Use a phrase made up for the demo: the film shows which code belongs to which place.</p></div>
+  <div class="row"><button id="qGo">Build the timeline</button></div>
+  <div id="steps" style="margin-top:14px"></div>
+  <div class="row"><button id="deeper">+ Deeper</button><button id="back">+ Back up</button><button id="retrace">+ Retrace to start</button><button id="swap">+ Same level, other codes</button></div>
+  <label class="f" style="margin-top:10px">Time for each split <output id="splitO"></output><input type="range" id="split" min="0.5" max="8" step="0.1"></label>
+  <label class="f">What splits<select id="scope"><option value="all">Every cell (when there's room)</option><option value="pin">Only the cell under the pin</option></select></label>
+  <p class="note" id="total"></p><p class="note warn" id="notes"></p>
+</section>
+
+<section><h2>3. Look</h2>
+  <label class="f">Palette<select id="preset"></select></label>
+  <div style="margin-top:10px"><span class="f" style="font-size:14px;color:var(--mut)">Cell colours</span><div class="fills"><input type="color" data-fill="0" aria-label="Cell colour 1"><input type="color" data-fill="1" aria-label="Cell colour 2"><input type="color" data-fill="2" aria-label="Cell colour 3"><input type="color" data-fill="3" aria-label="Cell colour 4"></div></div>
+  <label class="f" style="margin-top:10px">Cell opacity <output id="opacityO"></output><input type="range" id="opacity" min="0" max="1" step="0.05"></label>
+  <div class="two"><label class="f">Labels<input type="color" id="text"></label><label class="f">Lines<input type="color" id="line"></label><label class="f">Frame and north<input type="color" id="frame"></label><label class="f">Label edging<input type="color" id="halo"></label></div>
+  <label class="c"><input type="checkbox" id="haloOn"> Edge the labels</label>
+  <label class="f">Line thickness <output id="weightO"></output><input type="range" id="weight" min="0.4" max="4" step="0.1"></label>
+  <label class="c"><input type="checkbox" id="big"> Big label: what this level adds</label>
+  <label class="c"><input type="checkbox" id="small"> Whole code, where it fits</label>
+  <label class="c"><input type="checkbox" id="toMe"> Labels face me, not north</label>
+  <label class="c"><input type="checkbox" id="neighbours"> Outline the neighbouring cells</label>
+  <label class="c"><input type="checkbox" id="north"> North arrow</label>
+  <div class="two"><label class="f">Ground in the preview<select id="surface"><option value="#768c63">Grass</option><option value="#b9b6ae">Concrete</option><option value="#4b4d50">Asphalt</option><option value="#d8c397">Sand</option><option value="#7a5a41">Soil</option><option value="#eef2f5">Snow</option><option value="photo">A photo of mine…</option></select></label></div>
+  <input type="file" id="photo" accept="image/*" hidden>
+  <p class="note" id="contrast"></p>
+</section>
+
+<section><h2>4. Make it</h2>
+  <label class="f">Size in AR<select id="size"><option value="0">True size</option><option value="0.5">Model: start cell 50 cm wide</option><option value="1">Model: start cell 1 m wide</option><option value="2">Model: start cell 2 m wide</option><option value="3">Model: start cell 3 m wide</option></select></label>
+  <p class="note" id="space"></p>
+  <div class="row"><button class="go" id="make">Make the AR file</button></div>
+  <div class="row" id="made" hidden><a class="btn go" id="ar" rel="ar"><img alt="View in AR" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='110' height='24'%3E%3Ctext x='55' y='18' text-anchor='middle' font-family='-apple-system,sans-serif' font-size='17' font-weight='600' fill='white'%3EView in AR%3C/text%3E%3C/svg%3E" width="110" height="24"></a><a class="btn" id="save">Save the file</a></div>
+  <p class="note" id="msg" role="status"></p>
+  <div class="row"><button id="still">Still for slides (PNG)</button><button id="link">Copy a link to this setup</button></div>
+  <h2 style="margin-top:18px">Saved setups</h2>
+  <p class="note" style="margin-top:0">Kept on this device: one for each filming spot, say.</p>
+  <div class="row"><select id="saved" aria-label="Saved setups"></select></div>
+  <div class="row"><button id="keep">Save this one…</button><button id="open">Open</button><button id="drop">Delete</button></div>
+</section>
+</main>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha384-cxOPjt7s7Iz04uaHJceBmS+qpjv2JkIHNVcuOrM+YHwZOmJGBXI00mdUXEq65HTH" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/js-sha3@0.9.2/build/sha3.min.js" integrity="sha384-DaFxWWzLJu50I3CJgg5Y815YKGG53ztYzoBn0+rCqY28arlEklVZ9BmZxHnV3lhf" crossorigin="anonymous"></script>
+<script src="js/lib/geosonify-grids-data.js?v=20260109"></script>
+<script src="js/lib/geosonify-codec-engine_v11_8a.js?v=20261226a"></script>
+<script src="js/core/lazy-load.js?v=20261115j"></script>
+<script src="js/lib/gis-grids.js?v=20261225"></script>
+<script src="js/lib/geosonify-gis-pass.js?v=20261204"></script>
+<script src="js/lib/geosonify-gis-obf.js?v=20261223"></script>
+<script src="js/lib/geosonify-healpix.js?v=20261226"></script>
+<script src="js/lib/bip39-official-wordlists.js?v=20260929c"></script>
+<script src="js/lib/geosonify-hpwords.js?v=20261212"></script>
+<script src="js/lib/geosonify-ground-grid.js?v=20261227b"></script>
+<script>
+'use strict';
+const $ = id => document.getElementById(id), GG = GeosonifyGroundGrid, D2R = Math.PI / 180;
+const PALETTES = {
+  'Kererū (grass, concrete)': { fills: ['#17403f', '#2a6b69', '#1f5352', '#357570'], opacity: .8, text: '#ffffff', line: '#ffffff', frame: '#ff9e1a', halo: '#000000', haloOn: false },
+  'Pale (asphalt, soil)': { fills: ['#ffffff', '#dfe9ee', '#f3ecd9', '#cfe3dc'], opacity: .85, text: '#10262b', line: '#0f3b46', frame: '#ff7a00', halo: '#ffffff', haloOn: false },
+  'Strong (bright sun)': { fills: ['#000000', '#262626', '#101a33', '#33230a'], opacity: .92, text: '#ffe600', line: '#ffffff', frame: '#ff3b8d', halo: '#000000', haloOn: false },
+  'Four colours': { fills: ['#1b4f9c', '#a3372b', '#1d6b3c', '#7a3f96'], opacity: .8, text: '#ffffff', line: '#ffffff', frame: '#ffb000', halo: '#000000', haloOn: false },
+  'Snow and sand': { fills: ['#0b3a6b', '#14549a', '#0a2f55', '#2767ad'], opacity: .85, text: '#ffffff', line: '#0b3a6b', frame: '#d62828', halo: '#000000', haloOn: false },
+  'Lines and labels only': { fills: ['#17403f', '#2a6b69', '#1f5352', '#3d8580'], opacity: 0, text: '#ffffff', line: '#ffffff', frame: '#ff9e1a', halo: '#000000', haloOn: true }
+};
+const START = Object.assign({ grid: 'a', lat: -43.555393, lon: 172.650802, steps: [{ level: 9, secs: 3 }, { level: 10, secs: 5 }, { level: 11, secs: 5 }], split: 2.2, scope: 'all',
+  offE: 0, offN: 0, turn: 0, facing: 0, weight: 1, big: true, small: true, toMe: false, neighbours: true, north: true, size: 0, keepPass: false, pass: '', preset: Object.keys(PALETTES)[0] }, PALETTES[Object.keys(PALETTES)[0]]);
+let S = structuredClone(START), sc = null, atlas = null, pass = '', t0 = performance.now(), held = null, above = false, photo = null, surface = '#768c63', made = null, job = 0;
+
+function clean(o) {                                          // a setup from a link or storage: known keys, right types, sane sizes
+  const out = structuredClone(START); if (!o || typeof o !== 'object') return out;
+  for (const k of Object.keys(START)) if (typeof o[k] === typeof START[k] && !(typeof o[k] === 'number' && !isFinite(o[k]))) out[k] = o[k];
+  const hex = v => /^#[0-9a-f]{6}$/i.test(v);
+  out.fills = Array.isArray(o.fills) && o.fills.length === 4 && o.fills.every(hex) ? o.fills.slice() : START.fills.slice();
+  for (const k of ['text', 'line', 'frame', 'halo']) if (!hex(out[k])) out[k] = START[k];
+  const inR = (k, a, b) => out[k] = Math.min(b, Math.max(a, out[k]));
+  inR('opacity', 0, 1); inR('weight', .4, 4); inR('split', .5, 8); inR('lat', -89.9, 89.9); inR('lon', -180, 180); inR('size', 0, 3);
+  out.pass = out.keepPass ? out.pass.slice(0, 200) : '';
+  if (!GG.GRIDS[out.grid]) out.grid = 'a';
+  const g = GG.GRIDS[out.grid];
+  out.steps = (Array.isArray(o.steps) ? o.steps : START.steps).slice(0, 40).filter(s => s && Number.isInteger(s.level) && s.level >= g.min && s.level <= g.max && s.secs > 0).map(s => ({ level: s.level, secs: Math.min(60, s.secs), code: g.modes.includes(s.code) ? s.code : 0 }));
+  if (!out.steps.length) out.steps = [{ level: g.min, secs: 3 }];
+  return out;
+}
+const len = m => m >= 1000 ? (m / 1000).toFixed(m >= 1e4 ? 0 : 1) + ' km' : m >= 1 ? m.toFixed(m >= 10 ? 0 : 1) + ' m' : m >= .01 ? (m * 100).toFixed(m >= .1 ? 0 : 1) + ' cm' : (m * 1000).toFixed(1) + ' mm';
+const say = (m, bad) => { $('msg').textContent = m; $('msg').classList.toggle('warn', !!bad); };
+const look = () => ({ fills: S.fills, opacity: S.opacity, text: S.text, line: S.line, frame: S.frame, halo: S.haloOn ? S.halo : '', weight: S.weight, big: S.big, small: S.small,
+  turn: S.toMe ? (S.facing - S.turn) * D2R : 0 });
+
+// ── Building ──
+function soon() { clearTimeout(job); job = setTimeout(rebuild, 60); }
+async function rebuild() {
+  const g = GG.GRIDS[S.grid]; dropMade();
+  if (g.lib && !window.h3) { $('notes').textContent = 'Loading H3…'; try { await GISGrids.loadLibrary(g.lib); } catch (e) { $('notes').textContent = 'H3 could not be loaded.'; return; } fillLevels(); }
+  try {
+    GG.setPass(pass); sc = GG.build({ grid: S.grid, lat: S.lat, lon: S.lon, steps: S.steps, split: S.split, scope: S.scope, wide: S.size || 0, neighbours: S.neighbours, north: S.north });
+    if (atlas) for (const k in atlas) atlas[k].width = atlas[k].height = 0;
+    atlas = GG.atlases(sc, look(), .5); $('notes').textContent = sc.notes.join(' ');
+  } catch (e) { sc = null; $('notes').textContent = e.message; $('code').textContent = '—'; drawMap(); return; }
+  { const m = S.steps[0].code || 0; $('code').textContent = g.code(sc.root) + ' (' + g.levelName(sc.levels[0]) + ')' + (m ? ', shown as ' + g.code(GG.display(g, sc.root, m)) : ''); }
+  $('total').textContent = `Loops every ${sc.total.toFixed(1)} seconds, ${sc.count.toLocaleString()} cell${sc.count > 1 ? 's' : ''}.`;
+  const b = sc.box, w = Math.abs(b[2] - b[0]), h = Math.abs(b[3] - b[1]);
+  $('space').textContent = `Needs about ${len(w)} east–west by ${len(h)} north–south` + (S.neighbours ? ', neighbours included.' : '.') + (S.size ? ' This is a model, not true size.' : '') + (Math.max(w, h) > 40 ? ' That is a lot of ground for AR: start at a finer level, or make a model.' : '');
+  drawMap(); truth(); store();
+}
+function dropMade() { if (made) { URL.revokeObjectURL(made); made = null; } $('made').hidden = true; }
+function truth() {
+  const off = Math.hypot(S.offE, S.offN) > .005 || S.turn;
+  $('truth').textContent = off ? `The grid is ${len(Math.hypot(S.offE, S.offN))} from its true position` + (S.turn ? ` and turned ${S.turn}°` : '') + '. The codes still name the true place.' : 'The grid is where it truly belongs.';
+  $('truth').classList.toggle('warn', !!off);
+}
+// The passphrase leaves this page's memory only if the person ticks the box.
+const KINDS = ['Plain codes', 'Passphrase', 'Obfuscated', 'Passphrase + obfuscated'];
+const outward = () => Object.assign({}, S, { pass: S.keepPass ? pass : '' });
+function store() { try { localStorage.setItem('gsGroundGrid', JSON.stringify(outward())); } catch (e) {} }
+
+// ── Preview ──
+function paint(now) {
+  requestAnimationFrame(paint); if (!sc || !atlas) return;
+  const v = $('view'), cv = $('cv'), W = Math.round(v.clientWidth * 1.5), H = Math.round(v.clientHeight * (above ? 1 : 1.9)), q = Math.min(2, devicePixelRatio || 1);
+  const t = held != null ? held : ((now - t0) / 1000) % sc.total;
+  if (cv.width !== Math.round(W * q) || cv.height !== Math.round(H * q)) { cv.width = Math.round(W * q); cv.height = Math.round(H * q); cv.style.height = H + 'px'; }
+  cv.style.transform = above ? 'translate(-50%,-50%)' : 'translate(-50%,-50%) rotateX(56deg)';
+  const x = cv.getContext('2d'); x.setTransform(1, 0, 0, 1, 0, 0); x.clearRect(0, 0, cv.width, cv.height);
+  const a = (S.turn - S.facing) * D2R, C = Math.abs(Math.cos(a)), N = Math.abs(Math.sin(a)), r = sc.root.P, rw = Math.max(...r.map(p => Math.abs(p[0]))) * 2, rh = Math.max(...r.map(p => Math.abs(p[1]))) * 2;
+  const s = Math.min(v.clientWidth * .74 / (rw * C + rh * N), v.clientHeight * (above ? .74 : 1.05) / (rw * N + rh * C)) * q;
+  GG.draw(x, sc, atlas, look(), t, s, cv.width / 2, cv.height / 2, a);
+  if (held == null) $('seek').value = t / sc.total;
+  const i = Math.max(0, sc.marks.findIndex((m, i) => t < (sc.marks[i + 1] ? sc.marks[i + 1].from : Infinity))), m = sc.marks[i];
+  $('badge').textContent = `${t.toFixed(1)} s · ${sc.g.levelName(m.level)}` + (t > m.to + .01 ? ' → ' + sc.g.levelName(sc.marks[(i + 1) % sc.marks.length].level) : '') + (m.code ? ' · ' + KINDS[m.code].toLowerCase() : '');
+  document.querySelectorAll('.step').forEach((e, k) => e.classList.toggle('now', k === i));
+}
+function ground() { const v = $('view'); v.style.backgroundColor = surface; v.style.backgroundImage = photo ? `url(${photo.url})` : ''; contrast(); }
+function contrast() {
+  const rgb = h => [1, 3, 5].map(i => parseInt(h.substr(i, 2), 16)), L = c => { const [r, g, b] = c.map(v => (v /= 255) <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4); return .2126 * r + .7152 * g + .0722 * b; };
+  const ratio = (a, b) => { const x = L(a), y = L(b); return (Math.max(x, y) + .05) / (Math.min(x, y) + .05); }, under = rgb(surface);
+  const seen = S.fills.map(f => rgb(f).map((v, i) => v * S.opacity + under[i] * (1 - S.opacity)));
+  const lab = Math.min(...seen.map(f => ratio(rgb(S.text), f))), ln = ratio(rgb(S.line), under);
+  $('contrast').textContent = `Contrast on this ground: labels ${lab.toFixed(1)}:1, lines ${ln.toFixed(1)}:1.` + (lab < 4.5 && !S.haloOn ? ' Labels may be hard to read: try more opacity or edging.' : '') + (ln < 2 ? ' Lines may get lost here.' : '');
+  $('contrast').classList.toggle('warn', (lab < 4.5 && !S.haloOn) || ln < 2);
+}
+
+// ── Map ──
+const map = L.map('map', { maxZoom: 25, zoomSnap: .5 }).setView([S.lat, S.lon], 19);
+const LINZ = L.tileLayer('https://basemaps.linz.govt.nz/v1/tiles/aerial/WebMercatorQuad/{z}/{x}/{y}.webp?api=d01m8md2xa94em8zg2qhske3d4m', { maxNativeZoom: 22, maxZoom: 25, attribution: '© <a href="https://www.linz.govt.nz/linz-copyright">LINZ CC BY 4.0</a>' });
+const ESRI = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', { maxNativeZoom: 19, maxZoom: 25, attribution: 'Imagery © Esri, Maxar, Earthstar Geographics' });
+const OSM = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxNativeZoom: 19, maxZoom: 25, attribution: '© OpenStreetMap contributors' });
+L.control.layers({ 'Aerial, New Zealand (LINZ)': LINZ, 'Aerial, world (Esri)': ESRI, 'Streets': OSM }).addTo(map);
+const icon = c => L.divIcon({ className: '', html: `<div class="pin ${c}"></div>`, iconSize: [26, 26], iconAnchor: [13, 13] });
+const pin = L.marker([S.lat, S.lon], { draggable: true, icon: icon(''), title: 'Place', zIndexOffset: 500 }).addTo(map);
+const mover = L.marker([S.lat, S.lon], { draggable: true, icon: icon('mv'), title: 'Move the grid', zIndexOffset: 900 }), twister = L.marker([S.lat, S.lon], { draggable: true, icon: icon('tw'), title: 'Turn the grid', zIndexOffset: 800 });
+const layer = L.layerGroup().addTo(map); let sliding = false;
+const pose = p => { const a = S.turn * D2R; return [p[0] * Math.cos(a) + p[1] * Math.sin(a) + S.offE, -p[0] * Math.sin(a) + p[1] * Math.cos(a) + S.offN]; };
+function drawMap(live) {
+  layer.clearLayers(); if (!sc) return; const F = sc.frame, k = sc.factor, on = p => F.from(pose([p[0] / k, p[1] / k])), ring = c => c.P.map(on);
+  if (!live && sc.levels.length > 1) { const cs = sc.sets[sc.levels[1]]; if (cs.length <= 400) L.polygon(cs.map(c => [ring(c)]), { color: '#fff', weight: 1, opacity: .8, fill: false, interactive: false }).addTo(layer); }
+  if (sc.near.length) L.polygon(sc.near.map(c => [ring(c)]), { color: '#fff', weight: 2, fill: false, interactive: false }).addTo(layer);
+  L.polygon(ring(sc.root), { color: '#ff9e1a', weight: 4, fillColor: S.fills[0], fillOpacity: .25, interactive: false }).addTo(layer);
+  if (sliding) { if (live !== 'mv') mover.setLatLng(F.from(pose([0, 0]))); if (live !== 'tw') twister.setLatLng(F.from(pose([0, trueWide() * .95]))); }
+}
+const trueWide = () => sc.width / sc.factor;
+function place(lat, lon) { S.lat = Math.max(-89.9, Math.min(89.9, lat)); S.lon = ((lon + 540) % 360) - 180; S.offE = S.offN = 0; pin.setLatLng([S.lat, S.lon]); fillLevels(); soon(); }
+pin.on('dragend', () => { const p = pin.getLatLng(); place(p.lat, p.lng); });
+map.on('click', e => { if (!sliding) place(e.latlng.lat, e.latlng.lng); });
+mover.on('drag', () => { const p = mover.getLatLng(), m = sc.frame.to([p.lat, p.lng]); S.offE = m[0]; S.offN = m[1]; drawMap('mv'); truth(); }).on('dragend', () => { drawMap(); store(); });
+twister.on('drag', () => { const p = twister.getLatLng(), m = sc.frame.to([p.lat, p.lng]); S.turn = Math.round(Math.atan2(m[0] - S.offE, m[1] - S.offN) / D2R); show(); drawMap('tw'); truth(); }).on('dragend', soon);
+function fly() { if (!sc) return; map.fitBounds(L.latLngBounds(sc.root.P.map(p => sc.frame.from(pose([p[0] / sc.factor, p[1] / sc.factor])))).pad(1.2), { maxZoom: 23, animate: false }); }
+$('fly').onclick = fly;
+$('slide').onclick = () => { sliding = !sliding; $('slide').setAttribute('aria-pressed', sliding); [mover, twister].forEach(m => sliding ? m.addTo(map) : m.remove()); $('mapnote').textContent = sliding ? 'Drag the orange square to move the grid, and the teal dot to turn it.' : 'Drag the red pin, or tap the map.'; drawMap(); if (sliding) fly(); };
+$('onpin').onclick = () => { if (!sc) return; const m = sc.frame.to([S.lat, S.lon]); S.offE = m[0]; S.offN = m[1]; drawMap(); truth(); store(); };
+$('true').onclick = () => { S.offE = S.offN = S.turn = 0; show(); soon(); };
+$('gps').onclick = () => { if (!navigator.geolocation) return say('This browser can’t find your location.', 1); $('mapnote').textContent = 'Finding you…';
+  navigator.geolocation.getCurrentPosition(p => { place(p.coords.latitude, p.coords.longitude); map.setView([S.lat, S.lon], 20); $('mapnote').textContent = `Found you to within about ${Math.round(p.coords.accuracy)} m. Drag the pin to the exact spot.`; },
+    e => { $('mapnote').textContent = 'Couldn’t get your location: ' + e.message; }, { enableHighAccuracy: true, timeout: 20000 }); };
+$('go').onclick = () => { const s = $('where').value.trim(), m = /^\s*([-+]?\d+(?:\.\d+)?)\s*[, ]\s*([-+]?\d+(?:\.\d+)?)\s*$/.exec(s), g = GG.GRIDS[S.grid]; let r = null;
+  if (m && Math.abs(m[1]) <= 90 && Math.abs(m[2]) <= 180) r = { at: [+m[1], +m[2]] }; else if (s) { try { r = g.decode(s); } catch (e) {} }
+  if (!r) { $('mapnote').textContent = `That isn’t a latitude and longitude, or a code from this grid (${g.name}).`; return; }
+  if (r.level && r.level !== S.steps[0].level) { const d = r.level - S.steps[0].level; S.steps.forEach(x => x.level = Math.max(g.min, Math.min(g.max, x.level + d))); }
+  place(r.at[0], r.at[1]); setTimeout(() => { fly(); }, 200); $('mapnote').textContent = 'Moved there.'; };
+$('where').onkeydown = e => { if (e.key === 'Enter') $('go').click(); };
+$('compass').onclick = async () => { const E = window.DeviceOrientationEvent; if (!E) return $('mapnote').textContent = 'This device has no compass.';
+  try { if (E.requestPermission && await E.requestPermission() !== 'granted') return; } catch (e) { return; }
+  let got = false; const f = e => { const h = e.webkitCompassHeading != null ? e.webkitCompassHeading : e.absolute && e.alpha != null ? 360 - e.alpha : null; if (h == null || got) return; got = true; stop(); S.facing = Math.round(h) % 360; show(); soon(); };
+  const stop = () => ['deviceorientation', 'deviceorientationabsolute'].forEach(n => removeEventListener(n, f)); ['deviceorientation', 'deviceorientationabsolute'].forEach(n => addEventListener(n, f));
+  setTimeout(() => { if (!got) { stop(); $('mapnote').textContent = 'No compass reading. Set the direction by hand.'; } }, 3000); };
+
+// ── Controls ──
+function opts(sel, list, v) { sel.replaceChildren(...list.map(([a, b]) => new Option(b, a))); sel.value = v; }
+let sizes = [];
+function fillLevels() {
+  const g = GG.GRIDS[S.grid]; sizes = [];
+  if (!(g.lib && !window.h3)) for (let l = g.min; l <= g.max; l++) { let w = NaN; try { w = GG.widthOf(g, S.lat, S.lon, l); } catch (e) {} if (w < 5e4 && w > 1e-3) sizes.push([l, `${g.levelName(l)} · ${len(w)}`, w]); }
+  const near = sizes.reduce((a, b) => Math.abs(Math.log(b[2] / 3)) < Math.abs(Math.log(a[2] / 3)) ? b : a, sizes[0] || [g.min, '', 3])[0];
+  const q = +$('qStart').value; opts($('qStart'), sizes, sizes.some(s => s[0] === q) && $('qStart').dataset.g === S.grid ? q : near); $('qStart').dataset.g = S.grid; down();
+  // A timeline with no level usable here (the grid didn't cover the last place, say) starts afresh.
+  if (sizes.length && !S.steps.some(x => sizes.some(z => z[0] === x.level))) { $('qStart').value = near; down(); $('qDown').value = Math.min(2, $('qDown').options.length - 1); quick(); }
+  steps(); return near;
+}
+function down() { const n = sizes.filter(s => s[0] > +$('qStart').value).length, was = $('qDown').value || '2'; opts($('qDown'), Array.from({ length: Math.min(8, n) + 1 }, (_, i) => [i, i === 1 ? '1 level' : i + ' levels']), Math.min(+was, n, 8)); }
+function quick() { const a = +$('qStart').value, n = +$('qDown').value, s = Math.min(60, Math.max(.5, +$('qSecs').value || 4)); S.steps = Array.from({ length: n + 1 }, (_, i) => ({ level: a + i, secs: s, code: +$('qCode').value || 0 })); steps(); soon(); }
+function steps() {
+  $('steps').replaceChildren(...S.steps.map((s, i) => { const d = document.createElement('div'), a = document.createElement('select'), b = document.createElement('input'), x = document.createElement('button'); d.className = 'step';
+    opts(a, sizes.some(z => z[0] === s.level) || !sizes.length ? (sizes.length ? sizes : [[s.level, GG.GRIDS[S.grid].levelName(s.level)]]) : [[s.level, GG.GRIDS[S.grid].levelName(s.level)], ...sizes], s.level); a.setAttribute('aria-label', 'Level ' + (i + 1)); a.onchange = () => { s.level = +a.value; soon(); };
+    b.type = 'number'; b.min = .5; b.max = 60; b.step = .5; b.value = s.secs; b.inputMode = 'decimal'; b.setAttribute('aria-label', 'Seconds'); b.onchange = () => { s.secs = Math.min(60, Math.max(.5, +b.value || 1)); b.value = s.secs; soon(); };
+    x.textContent = '✕'; x.setAttribute('aria-label', 'Remove'); x.disabled = S.steps.length < 2; x.onclick = () => { S.steps.splice(i, 1); steps(); soon(); }; a.className = 'l'; d.append(a, b, x);
+    const ks = GG.GRIDS[S.grid].modes; if (ks.length > 1 && S.steps.some(z => z.code)) { const k = document.createElement('select'); k.className = 'k'; opts(k, ks.map(m => [m, KINDS[m]]), s.code || 0); k.setAttribute('aria-label', 'Codes at step ' + (i + 1)); k.onchange = () => { s.code = +k.value; kinds(); soon(); }; d.append(k); }
+    return d; }));
+  kinds();
+}
+// The kinds of code this grid has, and the passphrase box when one is used.
+function kinds() { const ks = GG.GRIDS[S.grid].modes, was = +$('qCode').value || 0, all = S.steps.every(s => (s.code || 0) === (S.steps[0].code || 0));
+  opts($('qCode'), ks.map(m => [m, KINDS[m]]).concat(all ? [] : [['', 'Mixed: set below']]), all ? S.steps[0].code || 0 : ''); $('qCode').disabled = ks.length < 2; $('passbox').hidden = !S.steps.some(s => s.code & 1); $('swap').hidden = ks.length < 2; }
+function push(d) { const g = GG.GRIDS[S.grid], l = S.steps[S.steps.length - 1], v = l.level + d; if (v < g.min || v > g.max) return; S.steps.push({ level: v, secs: l.secs, code: l.code || 0 }); steps(); soon(); }
+$('deeper').onclick = () => push(1); $('back').onclick = () => push(-1);
+$('retrace').onclick = () => { const L = S.steps.map(s => s.level), a = L[0]; for (let v = L[L.length - 1] - 1; v > a; v--) S.steps.push({ level: v, secs: Math.min(2, S.steps[0].secs), code: S.steps[0].code || 0 }); steps(); soon(); };
+$('swap').onclick = () => { const l = S.steps[S.steps.length - 1]; S.steps.push({ level: l.level, secs: l.secs, code: l.code ? 0 : 1 }); steps(); soon(); if (!l.code && !pass) $('pass').focus(); };
+$('qCode').onchange = () => { if ($('qCode').value === '') return; S.steps.forEach(s => s.code = +$('qCode').value); steps(); soon(); if (S.steps[0].code & 1 && !pass) $('pass').focus(); };
+let typing = 0; $('pass').oninput = () => { pass = $('pass').value; dropMade(); clearTimeout(typing); typing = setTimeout(soon, 350); };
+$('keepPass').onchange = () => { S.keepPass = $('keepPass').checked; store(); };
+$('qStart').onchange = down; $('qGo').onclick = quick;
+$('grid').onchange = async () => { S.grid = $('grid').value; const g = GG.GRIDS[S.grid]; dropMade(); gridNote();
+  if (g.lib && !window.h3) { $('notes').textContent = 'Loading H3…'; try { await GISGrids.loadLibrary(g.lib); } catch (e) { $('notes').textContent = 'H3 could not be loaded.'; return; } }
+  S.steps.forEach(s => { if (!g.modes.includes(s.code)) s.code = 0; }); kinds(); if ($('qCode').value === '') $('qCode').value = 0;
+  $('qStart').dataset.g = ''; const near = fillLevels(), a = S.steps.map(s => s.level); $('qDown').value = g.group === 'HEALPix' ? Math.min(5, $('qDown').options.length - 1) : Math.min(g.group === 'BIP39 words' || g.group === 'HEALPix words' ? 1 : 2, $('qDown').options.length - 1); quick(); };
+function gridNote() { const g = GG.GRIDS[S.grid]; $('gridnote').textContent = { utm: 1, nztm: 1, mga: 1 }[S.grid] ? 'These codes are rounded coordinates, so finer cells straddle the edges of coarser ones.' : S.grid === 'h3' ? 'H3’s hexagons only roughly fill their parent, so the edges won’t match.' : S.grid === 'hphex' ? 'A hex character covers two orders, so single steps are labelled 0–3.' : g.group === 'BIP39 words' || g.group === 'HEALPix words' ? 'Each step makes about 2,000 cells, so only one cell can split.' : ''; }
+const bind = (id, k, kind) => { const e = $(id); e.addEventListener(kind === 'range' || e.type === 'color' ? 'input' : 'change', () => { S[k] = e.type === 'checkbox' ? e.checked : kind === 'range' || kind === 'num' ? +e.value : e.value; outs(); contrast(); (k === 'line' || k === 'frame') ? (dropMade(), store(), drawMap()) : soon(); }); };
+bind('turn', 'turn', 'range'); bind('facing', 'facing', 'range'); bind('split', 'split', 'range'); bind('opacity', 'opacity', 'range'); bind('weight', 'weight', 'range'); bind('scope', 'scope'); bind('size', 'size', 'num');
+['text', 'line', 'frame', 'halo', 'haloOn', 'big', 'small', 'toMe', 'neighbours', 'north'].forEach(k => bind(k, k));
+document.querySelectorAll('[data-fill]').forEach(e => e.oninput = () => { S.fills[+e.dataset.fill] = e.value; contrast(); soon(); });
+$('preset').onchange = () => { const p = PALETTES[$('preset').value]; if (!p) return; Object.assign(S, structuredClone(p), { preset: $('preset').value }); show(); soon(); };
+const COMP = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
+function outs() { $('turnO').textContent = S.turn + '°'; $('facingO').textContent = S.facing + '° ' + COMP[Math.round(S.facing / 45) % 8]; $('splitO').textContent = S.split.toFixed(1) + ' s'; $('opacityO').textContent = Math.round(S.opacity * 100) + '%'; $('weightO').textContent = S.weight.toFixed(1) + '×'; }
+function show() { for (const k of ['turn', 'facing', 'split', 'opacity', 'weight', 'scope', 'size', 'text', 'line', 'frame', 'halo', 'preset', 'grid']) $(k).value = S[k]; for (const k of ['haloOn', 'big', 'small', 'toMe', 'neighbours', 'north', 'keepPass']) $(k).checked = S[k]; $('pass').value = pass; document.querySelectorAll('[data-fill]').forEach(e => e.value = S.fills[+e.dataset.fill]); outs(); contrast(); gridNote(); }
+$('surface').onchange = () => { if ($('surface').value === 'photo') return $('photo').click(); surface = $('surface').value; photo = null; ground(); };
+$('photo').onchange = async () => { const f = $('photo').files[0]; if (!f) return; const url = URL.createObjectURL(f), im = new Image(); im.src = url; try { await im.decode(); } catch (e) { return $('contrast').textContent = 'That picture couldn’t be read.'; }
+  const c = document.createElement('canvas'); c.width = c.height = 1; const x = c.getContext('2d'); x.drawImage(im, im.width * .25, im.height * .4, im.width * .5, im.height * .55, 0, 0, 1, 1); surface = '#' + [...x.getImageData(0, 0, 1, 1).data].slice(0, 3).map(v => v.toString(16).padStart(2, '0')).join(''); photo = { url }; ground(); };
+$('play').onclick = () => { if (held == null) { held = $('seek').value * sc.total; } else { t0 = performance.now() - held * 1000; held = null; } $('play').textContent = held == null ? '❚❚' : '▶'; $('play').setAttribute('aria-label', held == null ? 'Pause' : 'Play'); };
+$('seek').oninput = () => { if (sc) { held = $('seek').value * sc.total; $('play').textContent = '▶'; $('play').setAttribute('aria-label', 'Play'); } };
+$('tilt').onclick = () => { above = !above; $('tilt').setAttribute('aria-pressed', above); };
+
+// ── Making ──
+const fileName = () => 'geosonify-ground-' + S.grid + ['', '-pass', '-obf', '-pass-obf'][S.steps[0].code || 0] + '-' + (GG.GRIDS[S.grid].code(sc.root).normalize('NFKD').replace(/[^A-Za-z0-9-]+/g, '').slice(0, 40) || 'grid');
+$('make').onclick = async () => { clearTimeout(job); await rebuild(); if (!sc) return say('Fix the timeline first.', 1); $('make').disabled = true; say('Making it…'); await new Promise(r => setTimeout(r, 30));
+  try { const full = GG.build({ grid: S.grid, lat: S.lat, lon: S.lon, steps: S.steps, split: S.split, scope: S.scope, wide: S.size || 0, neighbours: S.neighbours, north: S.north });
+    const b = await GG.usdz(full, look(), { turn: S.turn, facing: S.facing }); made = URL.createObjectURL(b); const n = fileName() + '.usdz';
+    $('ar').href = made + '#allowsContentScaling=' + (S.size ? 1 : 0); $('ar').download = n; $('save').href = made; $('save').download = n; $('made').hidden = false;
+    const can = document.createElement('a').relList.supports('ar'); $('ar').hidden = !can; $('ar').style.display = can ? '' : 'none';
+    say(`Ready: ${(b.size / 1048576).toFixed(1)} MB.` + (can ? '' : ' Open this page on your iPhone to view it in AR, or save the file and send it there.')); window.__made = b;
+  } catch (e) { console.error(e); say('That didn’t work: ' + e.message, 1); } $('make').disabled = false; };
+$('still').onclick = () => { if (!sc) return; const c = document.createElement('canvas'), a = (S.turn - S.facing) * D2R, t = held != null ? held : $('seek').value * sc.total, A = GG.atlases(sc, look(), 1); let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9;
+  const pts = sc.fx.near.concat(sc.fx.frame, S.north ? sc.fx.north : []).flat(); pts.forEach(p => { const x = p[0] * Math.cos(a) + p[1] * Math.sin(a), y = p[0] * Math.sin(a) - p[1] * Math.cos(a); x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); });
+  const s = 3200 / Math.max(x1 - x0, y1 - y0); c.width = Math.ceil((x1 - x0) * s) + 20; c.height = Math.ceil((y1 - y0) * s) + 20; GG.draw(c.getContext('2d'), sc, A, look(), t, s, 10 - x0 * s, 10 - y0 * s, a);
+  c.toBlob(b => { const l = document.createElement('a'); l.href = URL.createObjectURL(b); l.download = fileName() + '.png'; l.click(); setTimeout(() => URL.revokeObjectURL(l.href), 6e4); atlas = null; atlas = GG.atlases(sc, look(), .5); say('Saved the moment showing in the preview, seen from above, on a clear background.'); }, 'image/png'); };
+const url = () => location.origin + location.pathname + '#s=' + encodeURIComponent(JSON.stringify(outward()));
+$('link').onclick = async () => { try { await navigator.clipboard.writeText(url()); say('Link copied. Open it on your iPhone to make the file there.' + (S.steps.some(s => s.code & 1) && !S.keepPass ? ' The passphrase isn\u2019t in it, so you\u2019ll type that again there.' : '')); } catch (e) { prompt('Copy this link', url()); } };
+const kept = () => { try { return JSON.parse(localStorage.getItem('gsGroundGridSaved')) || {}; } catch (e) { return {}; } }, keepAll = o => { try { localStorage.setItem('gsGroundGridSaved', JSON.stringify(o)); return true; } catch (e) { return false; } };
+const list = v => { const n = Object.keys(kept()).sort(); opts($('saved'), n.length ? n.map(x => [x, x]) : [['', 'None yet']], v || n[0] || ''); $('open').disabled = $('drop').disabled = !n.length; };
+$('keep').onclick = () => { const n = (prompt('Name this setup', $('saved').value || '') || '').trim(); if (!n) return; const o = kept(); o[n] = outward(); say(keepAll(o) ? `Saved as “${n}”.` : 'This browser won’t save it: copy a link instead.', 0); list(n); };
+$('open').onclick = () => { const o = kept()[$('saved').value]; if (o) { S = clean(o); restart(); say('Opened.'); } };
+$('drop').onclick = () => { const o = kept(), n = $('saved').value; if (o[n] && confirm(`Delete “${n}”?`)) { delete o[n]; keepAll(o); list(); } };
+
+function restart() { if (S.pass) pass = S.pass; S.pass = ''; show(); pin.setLatLng([S.lat, S.lon]); fillLevels(); const nz = S.lat < -33 && S.lat > -48.5 && S.lon > 165; [LINZ, ESRI, OSM].forEach(l => map.removeLayer(l)); (nz ? LINZ : ESRI).addTo(map); rebuild().then(fly); }
+(async () => {
+  let cards; try { cards = await (await fetch('packages/python/geosonify/src/geosonify/cards.json?v=20261227')).json(); } catch (e) { return say('The grid tables didn’t load. Check your connection and reload.', 1); }
+  GG.init(cards);
+  const groups = {}; Object.values(GG.GRIDS).forEach(g => (groups[g.group] = groups[g.group] || []).push(g));
+  $('grid').replaceChildren(...Object.entries(groups).map(([n, gs]) => { const o = document.createElement('optgroup'); o.label = n; gs.forEach(g => o.append(new Option(g.name, g.id))); return o; }));
+  $('preset').replaceChildren(...Object.keys(PALETTES).map(n => new Option(n, n)));
+  let from = null; const m = /^#s=(.+)$/.exec(location.hash);
+  try { from = JSON.parse(m ? decodeURIComponent(m[1]) : localStorage.getItem('gsGroundGrid')); } catch (e) {}
+  S = clean(from); list(); ground(); restart(); requestAnimationFrame(paint); window.__ready = true;
+})();
+addEventListener('hashchange', () => { const m = /^#s=(.+)$/.exec(location.hash); if (m) try { S = clean(JSON.parse(decodeURIComponent(m[1]))); restart(); } catch (e) {} });
+</script>
+</body>
+</html>
