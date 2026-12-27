@@ -168,7 +168,7 @@
 
     The Earth map draws the ACTIVE CARD's cell, at the card's own depth. The sky
     view was drawing a HEALPix cell at its own `order`, which starts at 16 and
-    has nothing to do with the card. Opening ?hphex=956250B00834 -- twelve hex
+    has nothing to do with the card. Opening ?hphex=95625281CB0C -- twelve hex
     characters, two levels each, so order 22 -- put a 1.56 m cell on the map and
     a 99.6 m cell in the sky. Six orders apart is 2^6 = 64x, which is the five to
     six manual zoom stops it took to reconcile them.

@@ -34,7 +34,7 @@ function boot() {
   w.showToast = function (m, s) { w.__toasts.push({ m: m, s: s }); };
   w.__toasts = [];
   // AppState stub with a pin
-  w.__coord = { lat: -43.5554, lon: 172.6509 };
+  w.__coord = { lat: -43.5240, lon: 172.5842 };
   w.AppState = { get: function (k) { return k === 'coordinate' ? w.__coord : null; },
                  set: function (k, v) { if (k === 'coordinate') w.__coord = v; },
                  subscribe: function () { return function () {}; } };

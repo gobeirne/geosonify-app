@@ -112,7 +112,7 @@ ok('standing on it, good fix -> well-supported',
 ok('80 m away with a 20 m fix -> compatible',
    S.assessVisit({ lat: -43.553650, lon: 172.652133, accuracy_m: 20 }, tgt).verdict === 'compatible');
 ok('300 m away -> not supported',
-   S.assessVisit({ lat: -43.555630, lon: 172.652133, accuracy_m: 10 }, tgt).verdict === 'not-supported');
+   S.assessVisit({ lat: -43.550234, lon: 172.652133, accuracy_m: 10 }, tgt).verdict === 'not-supported');
 ok('a fix coarser than R is TOO COARSE, not compatible',
    S.assessVisit({ lat: -43.552940, lon: 172.652140, accuracy_m: 150 }, tgt).verdict === 'fix-too-coarse');
 ok('unknown accuracy is stated, not assumed',

@@ -4,7 +4,7 @@
     node sky-figure.js <lat> <lon> [deepestOrder] [shallowestOrder] > figure.svg
 
   Example (Christchurch, orders 9-14):
-    node sky-figure.js -43.555444 172.650913 14 9 > figure.svg
+    node sky-figure.js -43.524055 172.584246 14 9 > figure.svg
 
   Scratch / demo tool, not part of the app. It exists to prove the geometry API
   works end to end and to make the truncation property visible: every quaternary

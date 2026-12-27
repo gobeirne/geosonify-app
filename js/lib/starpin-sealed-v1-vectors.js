@@ -84,7 +84,7 @@ var RECORD = {
   membership: null,
   event: { time_ms: 1786000000000, time_uncertainty_ms: null },
   fix: {
-    lat_1e7: -435554470, lon_1e7: 1726508430, datum: 'WGS84',
+    lat_1e7: -435240581, lon_1e7: 1725841763, datum: 'WGS84',
     accuracy_dm: 70, altitude_dm: null, altitude_accuracy_dm: null,
     time_ms: 1786000000000, source: 'web-geolocation'
   },

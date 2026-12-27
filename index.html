@@ -1409,7 +1409,7 @@ window.GeosonifyGeoHack = (function () {
 -->
 <script>
 (function () {
-  var PACK = ["js/lib/geosonify-sky-panel.js?v=20261212", "js/lib/geosonify-sky-renderer.js?v=20260731", "js/lib/geosonify-sky-shapes.js?v=20260731", "js/lib/geosonify-sky-aladin.js?v=20261206b", "js/lib/geosonify-sky-zoom.js?v=20260801", "js/lib/geosonify-sky-view.js?v=20261224s", "js/lib/geosonify-sky-lookup.js?v=20261115a", "js/lib/geosonify-sky-track.js?v=20260801"];
+  var PACK = ["js/lib/geosonify-sky-panel.js?v=20261228", "js/lib/geosonify-sky-renderer.js?v=20260731", "js/lib/geosonify-sky-shapes.js?v=20260731", "js/lib/geosonify-sky-aladin.js?v=20261206b", "js/lib/geosonify-sky-zoom.js?v=20260801", "js/lib/geosonify-sky-view.js?v=20261224s", "js/lib/geosonify-sky-lookup.js?v=20261115a", "js/lib/geosonify-sky-track.js?v=20260801"];
   var real = null, loading = null, queue = [];
   function load() {
     if (loading) return loading;
@@ -1560,7 +1560,7 @@ window.GeosonifyGeoHack = (function () {
 <script src="js/lib/geosonify-bip39-entry.js?v=20261115a"></script>
 <script src="js/lib/geosonify-hpwords-entry.js?v=20261212"></script>
 <!-- The FAQ and Examples text (70 KB) loads when its tab first opens (WP1.3). -->
-<script>window.GEOSONIFY_FAQ_SRC = 'js/lib/faq-data.js?v=20261227';</script>
+<script>window.GEOSONIFY_FAQ_SRC = 'js/lib/faq-data.js?v=20261228';</script>
 <script src="js/ui/faq-ui.js?v=20261224"></script>
 <script src="js/ui/tour.js?v=20261225"></script>
   <script>
@@ -1945,9 +1945,9 @@ window.GeosonifyGeoHack = (function () {
       or only their capitals, is valid in both and decodes to two unrelated
       places. Decided like this, on the first code of the input:
 
-        Thp9ljld9 (capital, then lower case)   Alphanumeric: a phone capitalised it
-        thp-9lj-ld9 (groups of three)          Alphanumeric: the card's own grouping
-        thp9ljld9 / THP9LJLD9                  the starred card, if it is one of the
+        Thp9dahrg (capital, then lower case)   Alphanumeric: a phone capitalised it
+        thp-9da-hrg (groups of three)          Alphanumeric: the card's own grouping
+        thp9dahrg / THP9DAHRG                  the starred card, if it is one of the
                                                 two; otherwise ask, naming both places
         anything with '_' or mixed case         Base64, as before
 
@@ -2288,7 +2288,7 @@ window.GeosonifyGeoHack = (function () {
 
       /*
         In the sky frame the SAME NUMBERS are a direction, not a place, and
-        should read that way. Showing "-43.555447, 172.650843" beside a card
+        should read that way. Showing "-43.524058, 172.584176" beside a card
         saying "11h 30m" is two readings of one number with nothing to say they
         are the same number.
 
@@ -5659,7 +5659,7 @@ var randominitiallocation = randominitiallocations[Math.floor((randominitialloca
           setTimeout(() => {
             let decoded = decodeURIComponent(code);
             
-            // A code whose only tildes are at the end ("-43.55529,172.650742~")
+            // A code whose only tildes are at the end ("-43.52390,172.584075~")
             // carries no shape: the encoder used to emit that for a path or
             // polygon with a single vertex. Read it as the point it is; an empty
             // shape payload has never decoded, so no working link changes.
@@ -5714,7 +5714,7 @@ var randominitiallocation = randominitiallocations[Math.floor((randominitialloca
             
             const hasTilde = tildeIdx > 0;
             let centroidCode = hasTilde ? decoded.substring(0, tildeIdx) : decoded;
-            // A grouped code pasted into a link by hand (?a=thp-9lj-ld9): strip
+            // A grouped code pasted into a link by hand (?a=thp-9da-hrg): strip
             // the hyphens once, here, so the decode, the precision inference and
             // the exact-point stamp below all see the bare code. Grouped grids
             // only (alphanumeric), whose alphabet has no '-'; base64 is untouched.

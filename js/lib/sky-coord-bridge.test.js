@@ -73,15 +73,15 @@ ok('it wrote a separate window property instead', w.currentCardCoord.lat === 10)
 head('pushCoordinate uses the path that works');
 w.GeosonifySkyView.open();
 var before = inline.renders();
-var pushed = w.GeosonifySkyView.pushCoordinate(-43.5554, 279.2347);   // Vega-ish
+var pushed = w.GeosonifySkyView.pushCoordinate(-43.5240, 279.2347);   // Vega-ish
 ok('reported success', pushed === true);
-ok('lexical variable updated', inline.read() !== null && Math.abs(inline.read().lat + 43.5554) < 1e-9,
+ok('lexical variable updated', inline.read() !== null && Math.abs(inline.read().lat + 43.5240) < 1e-9,
    JSON.stringify(inline.read()));
 ok('RA folded into [-180,180] for longitude', Math.abs(inline.read().lon - (279.2347 - 360)) < 1e-9,
    String(inline.read().lon));
 ok('cards were re-rendered', inline.renders() === before + 1,
    before + ' -> ' + inline.renders());
-ok('AppState kept coherent too', w.__appstate.coordinate.lat === -43.5554);
+ok('AppState kept coherent too', w.__appstate.coordinate.lat === -43.5240);
 
 head('RA below 180 is passed through unchanged');
 w.GeosonifySkyView.pushCoordinate(12.5, 172.65);

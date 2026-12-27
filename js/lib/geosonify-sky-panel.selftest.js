@@ -22,7 +22,7 @@ var pass = 0, fail = 0;
 function ok(n, c, d) { if (c) { pass++; console.log('  PASS  ' + n); } else { fail++; console.log('  FAIL  ' + n + (d ? '  -- ' + d : '')); } }
 function head(s) { console.log('\n' + s); }
 
-var LAT = -43.55548056777462, LON = 172.6509186643265;
+var LAT = -43.52409253946715, LON = 172.58424783450465;
 var WHEN = new Date('2026-07-30T09:00:00Z');
 
 head('1  compute() agrees with the HEALPix card encoder');
@@ -38,9 +38,9 @@ ok('orders 1-40 match HealpixGrids.nestIndex/nestPath', mismatch === 0, mismatch
 
 head('2  Appendix A');
 var r22 = Panel.compute(LAT, LON, 22, WHEN);
-ok('quaternary = f9.1112021100230000201202', r22.quaternary === 'f9.1112021100230000201202', r22.quaternary);
-ok('MOC = 22/164249493047394', r22.moc === '22/164249493047394', r22.moc);
-ok('NUNIQ = 234618237225054', r22.nuniq === '234618237225054', r22.nuniq);
+ok('quaternary = f9.1112021102200130230122', r22.quaternary === 'f9.1112021102200130230122', r22.quaternary);
+ok('MOC = 22/164249523571482', r22.moc === '22/164249523571482', r22.moc);
+ok('NUNIQ = 234618267749142', r22.nuniq === '234618267749142', r22.nuniq);
 ok('cell size = 50.3 mas', r22.cellSize === '50.3 mas', r22.cellSize);
 ok('flagged standard', r22.standard === true);
 ok('no fallback offered', r22.approx === undefined);

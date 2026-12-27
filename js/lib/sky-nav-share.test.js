@@ -60,10 +60,10 @@ w.GeosonifySkyView.close();
 ok('earth emits nothing at all', frameParams().length === 0, JSON.stringify(frameParams()));
 
 head('a sky link round-trips through the parser');
-var parsed = w.GeosonifySkyUrl.parse(new w.URLSearchParams('hphex=956250B00862&frame=icrs&epoch=J2000'));
+var parsed = w.GeosonifySkyUrl.parse(new w.URLSearchParams('hphex=95625281CB1A&frame=icrs&epoch=J2000'));
 ok('frame recovered', parsed.frame === 'icrs');
 ok('sphere recovered', parsed.sphere === 'sky');
-ok('an Earth link is still Earth', w.GeosonifySkyUrl.parse(new w.URLSearchParams('hphex=956250B00862')).frame === 'earth');
+ok('an Earth link is still Earth', w.GeosonifySkyUrl.parse(new w.URLSearchParams('hphex=95625281CB1A')).frame === 'earth');
 
 console.log('\n' + (fail === 0 ? 'ALL PASS' : fail + ' FAILED') + '  (' + pass + ' passed)');
 process.exit(fail === 0 ? 0 : 1);

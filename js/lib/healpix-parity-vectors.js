@@ -61,7 +61,7 @@ var TIE_PRONE_POINTS = [
   [41.81031489, 45], [-41.81031489, 135],   // near HEALPix face corners
   // The Appendix A vector. Exact at order 22 (it IS that cell's centre), and
   // therefore deliberately tie-prone at every deeper order.
-  [-43.55548056777462, 172.6509186643265]
+  [-43.52409253946715, 172.58424783450465]
 ];
 
 // Generic points: awkward magnitudes, but not degenerate. These MUST match the

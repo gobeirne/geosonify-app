@@ -156,9 +156,9 @@ ok('is drawn last (on top of the grid)', (function () {
 })());
 
 head('9  end to end: a real HEALPix cell into the overlay');
-r.setCenter(172.650913, -43.555444);
+r.setCenter(172.584246, -43.524055);
 r.setFovDeg(0.5);
-var deepIpix = HP.nestIndex(-43.555444, 172.650913, 16);
+var deepIpix = HP.nestIndex(-43.524055, 172.584246, 16);
 var chain = Sky.ancestry(16, deepIpix, { fromOrder: 8 });
 function boundaryOf(cell) {
   return Sky.cellBoundary(cell.order, cell.ipix, { step: 6, close: true, frame: 'sky' });

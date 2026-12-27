@@ -138,7 +138,7 @@ function selfTest() {
   // Office and the neighbouring pair (order 20)
   const off = HP1.deserHex('95625281C9E', 20);
   ok(hpEncode('hphex', off.f, off.digits, null) === 'A845ACC2A1E', 'office order 20 → A845ACC2A1E');
-  for (const [plain, want] of [['956250B0092', '4B882919386'], ['956250B0090', '4E4A16801D8']]) {
+  for (const [plain, want] of [['95625281C9E', 'A845ACC2A1E'], ['95625281C9C', '7CF987A2D5C']]) {
     const p = HP1.deserHex(plain, 20);
     ok(hpEncode('hphex', p.f, p.digits, null) === want, `${plain} → ${want}`);
   }

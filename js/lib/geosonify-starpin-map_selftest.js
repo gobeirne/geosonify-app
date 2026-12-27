@@ -189,7 +189,7 @@ lastErr = null; texts = 0;
 try {
   map.setFix(-43.552932, 172.652115, 6);
   map.setRoute({ stops: [{ lat: -43.5535, lon: 172.6530, kind: 'corner' },
-                         { lat: -43.5540, lon: 172.6510, kind: 'star' }], following: false });
+                         { lat: -43.5519, lon: 172.6532, kind: 'star' }], following: false });
   map.redraw();
 } catch (e) { lastErr = e; }
 ok('a route previews with numbered stops', !lastErr && texts >= 2, lastErr ? lastErr.message : String(texts));

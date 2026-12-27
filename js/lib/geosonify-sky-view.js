@@ -2765,7 +2765,7 @@
 
         The sky view's `order` defaulted to its own value (16) while the Earth
         map draws the active card's cell at the card's depth. Opening
-        ?hphex=956250B00834 -- order 22 -- meant a 1.56 m cell on the map beside a
+        ?hphex=95625281CB0C -- order 22 -- meant a 1.56 m cell on the map beside a
         99.6 m cell in the sky, 64x apart, which is the five or six manual zoom
         stops it took to reconcile them.
 

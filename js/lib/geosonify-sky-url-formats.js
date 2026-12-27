@@ -32,10 +32,10 @@
   So the four interoperability formats need INPUT parameters, not just a copy
   button:
 
-      ?moc=22/164249493047447          MOC order/ipix
-      ?nuniq=234618237225107           NUNIQ packing of the same
-      ?radec=11h30m36.2s -43d33m19.6s  sexagesimal or decimal, any spelling
-      ?desig=J113036.2-433319          IAU source designation
+      ?moc=22/164249523571503          MOC order/ipix
+      ?nuniq=234618267749163           NUNIQ packing of the same
+      ?radec=11h30m20.2s -43d31m26.6s  sexagesimal or decimal, any spelling
+      ?desig=J113020.2-433126          IAU source designation
 
   All four are ADDITIVE. None repurposes an existing name, which is the rule the
   query grammar lives by.
@@ -70,7 +70,7 @@
       nuniq   exact. same cell, different packing.
       radec   exact to the precision printed -- a point, correctly rounded.
       desig   NOT A POINT. The IAU format truncates by design, so
-              J113036.2-433319 names a BOX about 1.5" x 0.1", not a position.
+              J113020.2-433126 names a BOX about 1.5" x 0.1", not a position.
               Parsed as the box centre with `approximate: true` and the extent
               reported, because silently treating it as a point would claim a
               precision the format does not carry.

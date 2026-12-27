@@ -146,7 +146,7 @@ def main(path):
             try:
                 moc = MOC.from_string(v["moc"])
                 out = moc.serialize(format="str")
-                # mocpy may spell it "22/164249493047394" or with whitespace
+                # mocpy may spell it "22/164249523571482" or with whitespace
                 got = out.replace("\n", " ").strip()
                 want_order, want_ipix = v["moc"].split("/")
                 if want_order + "/" not in got or want_ipix not in got:

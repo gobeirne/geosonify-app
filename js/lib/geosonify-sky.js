@@ -444,8 +444,8 @@
       measured coordinate.
     truncate=true (designations): TRUNCATE. A designation names a box, and
       truncating is what keeps a short name a strict PREFIX of a longer one --
-      J113036.2-433319 refines to ...19.6, whereas rounding would give
-      ...-433320, which contradicts 19.6 rather than refining it. Same reason
+      J113020.2-433126 refines to ...26.6, whereas rounding would give
+      ...-433127, which contradicts 26.6 rather than refining it. Same reason
       the IAU specifies truncation for source designations, and the same
       graceful-truncation property the rest of Geosonify relies on.
   */
@@ -504,8 +504,8 @@
     return sign + pad2(p.a) + 'd ' + pad2(p.b) + 'm ' + s + 's';
   }
 
-  // Accepts "11h30m36.2s", "11 30 36.2", "11:30:36.2", "172.6509" (degrees),
-  // "172.6509deg". Returns degrees. isRA=true treats bare sexagesimal as hours.
+  // Accepts "11h30m20.2s", "11 30 20.2", "11:30:20.2", "172.5842" (degrees),
+  // "172.5842deg". Returns degrees. isRA=true treats bare sexagesimal as hours.
   function parseSexagesimal(str, isRA) {
     var s = String(str).trim()
       .replace(/[\u2212\u2013\u2014]/g, '-')
@@ -534,8 +534,8 @@
 
     A designation is an identifier for a box, and Geosonify's whole premise is
     that dropping precision yields a box that still CONTAINS the point. Rounding
-    breaks that: Dec -43 33 19.55" rounds to "...433320", naming a box the point
-    is not inside. Truncation gives "...433319", which contains it. This is also
+    breaks that: Dec -43 31 26.55" rounds to "...433127", naming a box the point
+    is not inside. Truncation gives "...433126", which contains it. This is also
     the IAU convention for coordinate-derived source names.
 
     No carry logic is needed, because truncation can never push a unit over 60.
@@ -609,15 +609,15 @@
     Parse a combined "RA Dec" string in any spelling a sky tool is likely to hand
     you. Returns { raDeg, decDeg, spelling }.
 
-      "11 30 36.219 -43 33 19.60"     six whitespace tokens, sexagesimal
-      "11:30:36.219 -43:33:19.60"     colon form
-      "11h30m36.219s -43d33m19.60s"   letter form
+      "11 30 20.219 -43 31 26.60"     six whitespace tokens, sexagesimal
+      "11:30:20.219 -43:31:26.60"     colon form
+      "11h30m20.219s -43d31m26.60s"   letter form
       "18 36 56.336 +38 47 01.28"     explicit + on the declination
-      "172.6509 -43.5554"             decimal degrees, both axes
-      "172.6509, -43.5554"            comma separated
+      "172.5842 -43.5240"             decimal degrees, both axes
+      "172.5842, -43.5240"            comma separated
 
     The hard part is knowing where RA stops and Dec starts, since a bare
-    "11 30 36 43 33 19" is ambiguous about sign. Rule: split on an explicit
+    "11 30 20 43 31 26" is ambiguous about sign. Rule: split on an explicit
     declination sign when there is one, otherwise split the token list in half.
     Six tokens -> 3 and 3. Two tokens -> decimal degrees unless they contain
     sexagesimal punctuation.

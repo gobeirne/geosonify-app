@@ -41,14 +41,14 @@ function run(query) {
 }
 
 console.log('no frame param (every URL in the wild)');
-var r = run('hphex=956250B00862');
+var r = run('hphex=95625281CB1A');
 ok('does not abort', !r.aborted);
 ok('records earth', r.stored && r.stored.value.key === 'earth', JSON.stringify(r.stored));
 ok('marked not explicit', r.stored.value.explicit === false);
 ok('no toast', r.toasts.length === 0, JSON.stringify(r.toasts));
 
 console.log('\nvalid sky frame');
-r = run('frame=icrs&hphex=956250B00862');
+r = run('frame=icrs&hphex=95625281CB1A');
 ok('does not abort', !r.aborted);
 ok('records icrs', r.stored.value.key === 'icrs');
 ok('sphere is sky', r.stored.value.sphere === 'sky');
@@ -56,14 +56,14 @@ ok('epoch defaulted to J2000', r.stored.value.epoch === 'J2000');
 ok('marked explicit', r.stored.value.explicit === true);
 
 console.log('\nunknown frame must ABORT, not fall back to earth');
-r = run('frame=mars&hphex=956250B00862');
+r = run('frame=mars&hphex=95625281CB1A');
 ok('aborts the decode', r.aborted);
 ok('error toast shown', r.toasts.length === 1 && r.toasts[0].style === 'error', JSON.stringify(r.toasts));
 ok('message names the valid frames', r.toasts[0].msg.indexOf('icrs') > 0, r.toasts[0].msg);
 ok('nothing stored', r.stored === null);
 
 console.log('\nwarnings surface without aborting');
-r = run('epoch=J2000&hphex=956250B00862');
+r = run('epoch=J2000&hphex=95625281CB1A');
 ok('does not abort', !r.aborted);
 ok('still earth', r.stored.value.key === 'earth');
 ok('epoch dropped', r.stored.value.epoch === null);

@@ -50,7 +50,7 @@ function ortho(ra0, dec0, scale) {
 }
 
 // A test cell and its ancestry. Order 6 is ~51 arcmin, big enough to see.
-var LAT = -43.555444, LON = 172.650913;
+var LAT = -43.524055, LON = 172.584246;
 var deepOrder = 34;
 var deepIpix = HP.nestIndex(LAT, LON, deepOrder);
 var chain = Sky.ancestry(deepOrder, deepIpix, { fromOrder: 2 });

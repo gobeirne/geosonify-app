@@ -5,10 +5,10 @@
   Earth-only, and 0 sky-only. Sky mode was a viewer borrowing Earth's
   vocabularies. These four are native.
 
-    sexagesimal   11h 30m 36.20s -43d 33m 19.61s   the readable one
-    designation   J113036.2-433319                 IAU source identifier
-    skymoc        22/164249493047447               MOC, for other tools
-    skynuniq      234618237225107                  NUNIQ packing of the same
+    sexagesimal   11h 30m 20.20s -43d 31m 26.61s   the readable one
+    designation   J113020.2-433126                 IAU source identifier
+    skymoc        22/164249523571503               MOC, for other tools
+    skynuniq      234618267749163                  NUNIQ packing of the same
 
   ALL FOUR ARE THE SAME CELL. Nothing new is encoded: each takes the HEALPix
   cell the app already has and says it a different way, which is the whole

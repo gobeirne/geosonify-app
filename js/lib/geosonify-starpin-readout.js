@@ -63,7 +63,7 @@ var GeosonifyStarpinReadout = (function () {
   // defaultIterations: hphex 22, hpquad 22, hp64 22 -- these are Geosonify's
   // figures and the app should not second-guess them. Starpin was passing a
   // flat order 14 to all of them, which is why the hex readout showed
-  // 956250B0 where Geosonify shows 956250B00897: the same point, eight orders
+  // 95625281 where Geosonify shows 95625281CB2F: the same point, eight orders
   // shallower, a cell about 250 times wider. A bare `order` here is now only a
   // fallback for schemes that do not declare one.
   function schemeOrder(key, fallback) {

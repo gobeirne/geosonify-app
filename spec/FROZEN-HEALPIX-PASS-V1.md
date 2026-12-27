@@ -237,8 +237,8 @@ The design stance above says the obfuscation layer "mirrors the host's
 obfuscation model". That was inaccurate. The host model (GeoCodec) shuffles the
 vocabulary **keyed by the final token** and then shifts; §5.3 copies only the
 shift. Neighbouring cells therefore receive identical shifts and keep
-identical-looking prefixes (plain `956250B0092`/`956250B0090` →
-`1B241676CFE`/`1B241676CFC`), which defeats the purpose of obfuscation.
+identical-looking prefixes (plain `95625281C9E`/`95625281C9C` →
+`1B2414478FA`/`1B2414478F8`), which defeats the purpose of obfuscation.
 
 From 2026-09-30:
 - new obfuscated HEALPix codes use **healpix-obf-v2** (`HEALPIX-OBF-V2.md`),

@@ -8,7 +8,7 @@
  * - Chinese BIP39 grids now use Chinese punctuation delimiters:
  *   Word delimiter: 、 (Chinese comma U+3001) [formerly ， (Chinese fullwidth comma U+FF0C)]
  *   Checksum delimiter: 。 (Chinese period U+3002)
- *   Example: 填、模、枪、衡。290
+ *   Example: 填、模、世、睛。672
  * - ASCII fallbacks supported for decoding: comma (,) and period (.)
  * - Fullscreen landscape mode now breaks CJK codes at delimiters
  * - Japanese uses middle dot (・ U+30FB), Korean uses hyphen (-)
@@ -189,7 +189,7 @@
       isEmoji: false,
       prefixLength: 4,
       delimiter: '、',  // Chinese dùnhào comma between words
-      checksumDelimiter: '。',  // Chinese period before checksum (e.g., 填、模、枪、衡。290)
+      checksumDelimiter: '。',  // Chinese period before checksum (e.g., 填、模、世、睛。672)
       link: 'https://github.com/bitcoin/bips/blob/master/bip-0039/chinese_simplified.txt'
     },
     bip39chinesetraditional: { 
@@ -200,7 +200,7 @@
       isEmoji: false,
       prefixLength: 4,
       delimiter: '、',  // Chinese dùnhào comma between words
-      checksumDelimiter: '。',  // Chinese period before checksum (e.g., 填、模、槍、衡。290)
+      checksumDelimiter: '。',  // Chinese period before checksum (e.g., 填、模、世、睛。672)
       link: 'https://github.com/bitcoin/bips/blob/master/bip-0039/chinese_traditional.txt'
     },
     base64: { 
@@ -2504,8 +2504,8 @@
       const lines = splitIntoBalancedLines(toks, per).map(t => ({ text: t.join(' '), html: esc(t.join(' ')) }));
       return { lines, maxVw: 12 };
     }
-    // 5. Long codes with separators but no spaces (22/164249493047447,
-    //    J113036.2-433319): break after a separator, keeping it on the line above.
+    // 5. Long codes with separators but no spaces (22/164249523571503,
+    //    J113020.2-433126): break after a separator, keeping it on the line above.
     if (code.length > (portrait ? 12 : 24)) {
       const parts = code.match(/[^/+\-]+[/+\-]?|[/+\-]/g) || [code];
       if (parts.length > 1) {
@@ -2718,9 +2718,9 @@
         different cell, silently.
 
         Measured for the four sky formats:
-            22/164249493047447   18 ch  ->  156vw   overflowed
-            234618237225107      15 ch  ->  130vw   overflowed
-            J113036.2-433319     16 ch  ->  139vw   overflowed
+            22/164249523571503   18 ch  ->  156vw   overflowed
+            234618267749163      15 ch  ->  130vw   overflowed
+            J113020.2-433126     16 ch  ->  139vw   overflowed
             11h 30m ... 19.61s   31 ch  ->   45vw   was already fine
 
         Shrinking to fit is applied to the LONGEST line after splitting, and only
@@ -4334,9 +4334,9 @@
         MOC, NUNIQ) can be encoded but have no URL parameter, so starring them
         fell through to raw mode and produced links that cannot be opened:
 
-            ?r=22/164249493046064
-            ?r=J113036.3-433319
-            ?r=11h 30m 36.310s -43d 33m 19.96s
+            ?r=22/164249523571720
+            ?r=J113020.3-433126
+            ?r=11h 30m 20.310s -43d 31m 26.96s
 
         Their job is to be COPIED OUT -- into SIMBAD, Aladin, a paper -- not to
         round-trip through Geosonify's own URL, which already carries the same

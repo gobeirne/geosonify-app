@@ -20,9 +20,9 @@ shift. Neighbouring cells therefore receive identical shifts and keep
 identical-looking prefixes:
 
 ```
-plain   956250B0092   956250B0090
-v1      1B241676CFE   1B241676CFC     ← only the end differs: not obfuscation
-v2      4B882919386   4E4A16801D8     ← everything before the end re-jumbled
+plain   95625281C9E   95625281C9C
+v1      1B2414478FA   1B2414478F8     ← only the end differs: not obfuscation
+v2      A845ACC2A1E   7CF987A2D5C     ← everything before the end re-jumbled
 ```
 
 healpix-pass-v1 obfuscation is **withdrawn for encoding** and **kept for

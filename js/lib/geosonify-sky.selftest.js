@@ -55,14 +55,14 @@ else {
 
 // ---- 2  the frozen Appendix A vector ------------------------------------
 head('2  Appendix A vector');
-var Q = 'f9.1112021100230000201202';
+var Q = 'f9.1112021102200130230122';
 var m = Sky.toMoc(Q);
 ok('order = 22', m.order === 22, String(m.order));
-ok('ipix = 164249493047394', m.ipix === 164249493047394n, m.ipix.toString());
-ok('MOC = 22/164249493047394', m.moc === '22/164249493047394', m.moc);
-ok('NUNIQ = 234618237225054', m.nuniq === 234618237225054n, m.nuniq.toString());
+ok('ipix = 164249523571482', m.ipix === 164249523571482n, m.ipix.toString());
+ok('MOC = 22/164249523571482', m.moc === '22/164249523571482', m.moc);
+ok('NUNIQ = 234618267749142', m.nuniq === 234618267749142n, m.nuniq.toString());
 ok('is standard MOC (order <= 29)', m.standard === true);
-var back = Sky.fromMoc('22/164249493047394');
+var back = Sky.fromMoc('22/164249523571482');
 ok('MOC -> quaternary round-trips', back.quaternary === Q, back.quaternary);
 
 // ---- 3  MOC round-trip well past the u64 ceiling ------------------------
@@ -99,10 +99,10 @@ head('5  Number safety: refuse, do not coerce');
 function throws(fn) { try { fn(); return false; } catch (e) { return true; } }
 ok('rejects non-integer Number', throws(function () { Sky.toBig(1.5); }));
 ok('rejects Number > MAX_SAFE_INTEGER', throws(function () { Sky.toBig(1e17); }));
-ok('accepts decimal string', Sky.toBig('164249493047394') === 164249493047394n);
+ok('accepts decimal string', Sky.toBig('164249523571482') === 164249523571482n);
 ok('accepts BigInt', Sky.toBig(7n) === 7n);
 ok('rejects ipix out of range for order', throws(function () { Sky.ipixToCell(2, 999n); }));
-ok('rejects quaternary digit 4', throws(function () { Sky.parseQuaternary('f9.1112021100230000201204'); }));
+ok('rejects quaternary digit 4', throws(function () { Sky.parseQuaternary('f9.1112021102200130230124'); }));
 ok('rejects face 12', throws(function () { Sky.parseQuaternary('f12.0123'); }));
 
 // ---- 6  bit-width proof ------------------------------------------------
@@ -152,11 +152,11 @@ ok('RA wraps 360 -> 0', Sky.formatRA(360) === '00h 00m 00.00s', Sky.formatRA(360
 ok('rejects |dec| > 90', throws(function () { Sky.formatDec(91); }));
 
 head('8b  designations truncate, never round');
-// Dec -43 33 19.55" must NOT become ...433320, which names a box the point is
+// Dec -43 31 26.55" must NOT become ...433127, which names a box the point is
 // outside. Containment is the whole point of a truncatable identifier.
-var dLat = -43.555431565421, dLon = 172.650929689407;
-ok('truncates seconds', Sky.designation(dLon, dLat) === 'J113036.2-433319', Sky.designation(dLon, dLat));
-ok('rounding opt-in still available', Sky.designation(dLon, dLat, { round: true }) === 'J113036.2-433320',
+var dLat = -43.524042676532, dLon = 172.584263022740;
+ok('truncates seconds', Sky.designation(dLon, dLat) === 'J113020.2-433126', Sky.designation(dLon, dLat));
+ok('rounding opt-in still available', Sky.designation(dLon, dLat, { round: true }) === 'J113020.2-433127',
    Sky.designation(dLon, dLat, { round: true }));
 var trWorst = 0;
 for (var q = 0; q < 20000; q++) {
@@ -174,12 +174,12 @@ for (var q = 0; q < 20000; q++) {
 ok('20,000 designations name a containing box', trWorst === 0, trWorst + ' escaped the box');
 
 head('8b  designations truncate, so short names stay prefixes of long ones');
-var dec = -(43 + 33 / 60 + 19.64 / 3600), ra = 172.65090833;
+var dec = -(43 + 31 / 60 + 26.64 / 3600), ra = 172.58424166;
 var d0 = Sky.designation(ra, dec, { raDecimals: 0, decDecimals: 0 });
 var d1 = Sky.designation(ra, dec, { raDecimals: 1, decDecimals: 1 });
 var d2 = Sky.designation(ra, dec, { raDecimals: 2, decDecimals: 2 });
-ok('19.64" truncates to 19, never rounds to 20', d0.indexOf('-433319') > 0, d0);
-ok('sexagesimal display still rounds to 19.6', Sky.formatDec(dec, { delimiter: 'spaces' }).indexOf('19.6') > 0,
+ok('26.64" truncates to 26, never rounds to 27', d0.indexOf('-433126') > 0, d0);
+ok('sexagesimal display still rounds to 26.6', Sky.formatDec(dec, { delimiter: 'spaces' }).indexOf('26.6') > 0,
    Sky.formatDec(dec, { delimiter: 'spaces' }));
 ok('RA part refines as a prefix', d1.split('-')[0].indexOf(d0.split('-')[0]) === 0, d0 + ' -> ' + d1);
 ok('Dec part refines as a prefix', ('-' + d1.split('-')[1]).indexOf('-' + d0.split('-')[1]) === 0, d0 + ' -> ' + d1);
@@ -188,7 +188,7 @@ ok('carry guard survives 59.999s', Sky.designation(15 * (11 + 59 / 60 + 59.999 /
    Sky.designation(15 * (11 + 59 / 60 + 59.999 / 3600), 0.5, { raDecimals: 0 }));
 
 head('8c  decimals scale with order');
-var dcTest = -(43 + 33 / 60 + 19.598 / 3600);
+var dcTest = -(43 + 31 / 60 + 26.598 / 3600);
 ok('order 12 needs no decimals', Sky.autoDecimals(12, dcTest).ra === 0);
 ok('order 22 needs 3 RA / 2 Dec', Sky.autoDecimals(22, dcTest).ra === 3 && Sky.autoDecimals(22, dcTest).dec === 2,
    JSON.stringify(Sky.autoDecimals(22, dcTest)));
@@ -202,39 +202,39 @@ ok('quantum is finer than half a cell at order 22', (function () {
 })());
 ok('capped at 7 and finite at the pole', Sky.autoDecimals(60, 89.9999).ra === 7);
 ok('order 22 reproduces Aladin to displayed precision',
-   Sky.formatRA(15 * (11 + 30 / 60 + 36.219 / 3600), { decimals: 3 }) === '11h 30m 36.219s',
-   Sky.formatRA(15 * (11 + 30 / 60 + 36.219 / 3600), { decimals: 3 }));
+   Sky.formatRA(15 * (11 + 30 / 60 + 20.219 / 3600), { decimals: 3 }) === '11h 30m 20.219s',
+   Sky.formatRA(15 * (11 + 30 / 60 + 20.219 / 3600), { decimals: 3 }));
 
 // ---- 9  parser spellings -----------------------------------------------
 head('9  parser accepts common spellings');
-// 11h 30m 36.22s is 172.65091666... deg -- two-decimal seconds carry only
+// 11h 30m 20.22s is 172.58425000... deg -- two-decimal seconds carry only
 // ~0.026 arcsec, so each case is compared against what its own text implies.
-var sexaTarget = 15 * (11 + 30 / 60 + 36.22 / 3600);
-var degTarget = 172.6509186643265;
-[['11h30m36.22s', true, sexaTarget], ['11 30 36.22', true, sexaTarget],
- ['11:30:36.22', true, sexaTarget], ['11h 30m 36.22s', true, sexaTarget],
- ['172.6509186643265', false, degTarget], ['172.6509186643265deg', false, degTarget],
- ['172.6509186643265 degrees', false, degTarget]].forEach(function (c) {
+var sexaTarget = 15 * (11 + 30 / 60 + 20.22 / 3600);
+var degTarget = 172.58424783450465;
+[['11h30m20.22s', true, sexaTarget], ['11 30 20.22', true, sexaTarget],
+ ['11:30:20.22', true, sexaTarget], ['11h 30m 20.22s', true, sexaTarget],
+ ['172.58424783450465', false, degTarget], ['172.58424783450465deg', false, degTarget],
+ ['172.58424783450465 degrees', false, degTarget]].forEach(function (c) {
   var got = Sky.parseSexagesimal(c[0], c[1]);
   ok('"' + c[0] + '"', near(got, c[2], 1e-9), got.toFixed(9));
 });
 ok('two-decimal seconds resolve to 0.03 arcsec of the exact value',
    Math.abs(sexaTarget - degTarget) * 3600 < 0.05,
    (Math.abs(sexaTarget - degTarget) * 3600).toFixed(3) + '"');
-ok('unicode minus in dec', near(Sky.parseSexagesimal('\u221243\u00b0 33\u2032 19.7\u2033', false), -43.5554722, 1e-5));
+ok('unicode minus in dec', near(Sky.parseSexagesimal('\u221243\u00b0 31\u2032 26.7\u2033', false), -43.5240833, 1e-5));
 
 // ---- 10  sidereal time vs astropy 8.0.1 --------------------------------
-head('10  sidereal time vs astropy (2026-07-30T09:00:00Z, lon 172.6509186643265)');
-var lat = -43.55548056777462, lon = 172.6509186643265;
+head('10  sidereal time vs astropy (2026-07-30T09:00:00Z, lon 172.58424783450465)');
+var lat = -43.52409253946715, lon = 172.58424783450465;
 var when = new Date('2026-07-30T09:00:00Z');
 var z = Sky.zenith(lat, lon, when);
-ok('LST = 17.044488 h (astropy apparent 17.044654)', near(z.lstHours, 17.044488, 2e-5), z.lstHours.toFixed(6));
-ok('zenith RA = 255.66732 deg', near(z.raDeg, 255.66732, 1e-4), z.raDeg.toFixed(5));
+ok('LST = 17.040043 h (astropy apparent 17.040209)', near(z.lstHours, 17.040043, 2e-5), z.lstHours.toFixed(6));
+ok('zenith RA = 255.60065 deg', near(z.raDeg, 255.60065, 1e-4), z.raDeg.toFixed(5));
 ok('zenith Dec = geodetic latitude exactly', z.decDeg === lat);
-var apparentRA = 255.66990;                        // astropy TETE
+var apparentRA = 255.60323;                        // astropy TETE
 ok('within 10 arcsec of apparent of-date RA', Math.abs(z.raDeg - apparentRA) * 3600 < 10,
    ((z.raDeg - apparentRA) * 3600).toFixed(1) + '"');
-var icrsRA = 255.18552, icrsDec = -43.51408;       // astropy ICRS
+var icrsRA = 255.11905, icrsDec = -43.48252;       // astropy ICRS
 var sep = Math.acos(Math.sin(lat / 57.29578) * Math.sin(icrsDec / 57.29578) +
           Math.cos(lat / 57.29578) * Math.cos(icrsDec / 57.29578) *
           Math.cos((z.raDeg - icrsRA) / 57.29578)) * 57.29578;

@@ -362,7 +362,7 @@
       'font-family:ui-monospace,monospace; border:1px solid var(--ios-separator,#C6C6C8); ' +
       'border-radius:6px; background:var(--ios-card,#fff); color:var(--ios-text,#000);');
     input.setAttribute('type', 'text');
-    input.setAttribute('placeholder', '11 30 36.2 -43 33 19.6');
+    input.setAttribute('placeholder', '11 30 20.2 -43 31 26.6');
     input.setAttribute('autocapitalize', 'off');
     input.setAttribute('autocorrect', 'off');
     input.setAttribute('spellcheck', 'false');

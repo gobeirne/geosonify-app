@@ -59,7 +59,7 @@ output{font-variant-numeric:tabular-nums;color:var(--ink)}
   <div id="map"></div>
   <p class="note" id="mapnote">Drag the red pin, or tap the map.</p>
   <div class="row"><button id="gps">Use my location</button><button id="fly">Zoom to the cell</button></div>
-  <label class="f" style="margin-top:10px">Coordinates, or a code from the chosen grid<input type="text" id="where" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="-43.5554, 172.6508"></label>
+  <label class="f" style="margin-top:10px">Coordinates, or a code from the chosen grid<input type="text" id="where" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="-43.5310, 172.6371"></label>
   <div class="row"><button id="go">Go there</button></div>
   <p class="note">Start cell: <span id="code"></span></p>
   <div class="row"><button id="slide" aria-pressed="false">Move the grid freely</button><button id="onpin">Centre the cell on the pin</button><button id="true">Back to true position</button></div>
@@ -140,7 +140,7 @@ const PALETTES = {
   'Snow and sand': { fills: ['#0b3a6b', '#14549a', '#0a2f55', '#2767ad'], opacity: .85, text: '#ffffff', line: '#0b3a6b', frame: '#d62828', halo: '#000000', haloOn: false },
   'Lines and labels only': { fills: ['#17403f', '#2a6b69', '#1f5352', '#3d8580'], opacity: 0, text: '#ffffff', line: '#ffffff', frame: '#ff9e1a', halo: '#000000', haloOn: true }
 };
-const START = Object.assign({ grid: 'a', lat: -43.555393, lon: 172.650802, steps: [{ level: 9, secs: 3 }, { level: 10, secs: 5 }, { level: 11, secs: 5 }], split: 2.2, scope: 'all',
+const START = Object.assign({ grid: 'a', lat: -43.531, lon: 172.6371, steps: [{ level: 9, secs: 3 }, { level: 10, secs: 5 }, { level: 11, secs: 5 }], split: 2.2, scope: 'all',
   offE: 0, offN: 0, turn: 0, facing: 0, weight: 1, big: true, small: true, toMe: false, neighbours: true, north: true, size: 0, keepPass: false, pass: '', preset: Object.keys(PALETTES)[0] }, PALETTES[Object.keys(PALETTES)[0]]);
 let S = structuredClone(START), sc = null, atlas = null, pass = '', t0 = performance.now(), held = null, above = false, photo = null, surface = '#768c63', made = null, job = 0;
 

@@ -18,7 +18,7 @@ function mem() {                       // a localStorage stand-in
            removeItem: function (k) { delete m[k]; } };
 }
 var TARGET = { starpin: 'starpin:gdr3:5382127323687128576' };
-var FIX = { lat: -43.5554470, lon: 172.6508430, accuracy_m: 7, source: 'web-geolocation' };
+var FIX = { lat: -43.5240581, lon: 172.5841763, accuracy_m: 7, source: 'web-geolocation' };
 
 head('1: records are immutable');
 var r = L.visit({ target: TARGET, fix: FIX });
@@ -61,7 +61,7 @@ ok('accepts manual', L.visit({ target: TARGET, fix: { lat: 1, lon: 2, source: 'm
 ok('missing accuracy is null, never zero', L.visit({ target: TARGET, fix: { lat: 1, lon: 2 } })
    .fix.accuracy_m === null);
 ok('datum is always stated', r.fix.datum === 'WGS84');
-ok('coordinates stored as integer 1e-7 degrees', r.fix.lat_1e7 === -435554470);
+ok('coordinates stored as integer 1e-7 degrees', r.fix.lat_1e7 === -435240581);
 ok('no float coordinates leak in', r.fix.lat === undefined);
 
 head('6: validation');
