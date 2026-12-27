@@ -1,5 +1,5 @@
 /*
-  geosonify-ground-grid.js  v0.2  — labelled grid cells for augmented reality
+  geosonify-ground-grid.js  v0.2.1  — labelled grid cells for augmented reality
   (27 Dec 2026). Used by tools/ground-grid.html only; the app doesn't load it.
 
   WHAT IT DOES. Takes a place, a grid and a timeline of levels, and makes a USDZ
@@ -36,6 +36,12 @@
   METRES. East and north of the start cell's centre on the WGS84 ellipsoid,
   with the scale there. Good to about a millimetre across tens of metres.
 
+  SEE-THROUGH PARTS. The file carries two pictures a level: levelN.png, the
+  colours, solid; and levelNa.png, how opaque each point is, as grey. With both
+  in one picture (v0.2) black labels vanished on the iPhone, as if its viewer
+  took opacity from the red channel, where black is 0. Grey reads the same in
+  every channel (28 Dec 2026).
+
   THE SCENE. Each level's cells are grouped into units that grow or shrink
   together. If a level would have more than MAX_ALL cells, only the cell under
   the pin splits, and the rest stay. scaleAt(keys, t) drives both the preview
@@ -43,7 +49,7 @@
 */
 (function (global) {
   'use strict';
-  var VERSION = 'v0.2', D2R = Math.PI / 180;
+  var VERSION = 'v0.2.1', D2R = Math.PI / 180;
   var MAX_ALL = 1600, MAX_ONE = 2100, FPS = 30, TINY = 0.0001;
 
   // ── Private codes ────────────────────────────────────────────────────
@@ -600,9 +606,10 @@
     plain('Line', look.line); plain('Frame', look.frame);
     sc.layers.forEach(function (Y) {
       var L = Y.id, p = '/Root/Materials/L' + L;
-      w('def Material "L' + L + '"\n{\ntoken outputs:surface.connect = <' + p + '/S.outputs:surface>\ndef Shader "S"\n{\nuniform token info:id = "UsdPreviewSurface"\ncolor3f inputs:diffuseColor = (0, 0, 0)\ncolor3f inputs:emissiveColor.connect = <' + p + '/T.outputs:rgb>\nfloat inputs:opacity.connect = <' + p + '/T.outputs:a>\nfloat inputs:roughness = 1\nfloat inputs:metallic = 0\ntoken outputs:surface\n}');
+      w('def Material "L' + L + '"\n{\ntoken outputs:surface.connect = <' + p + '/S.outputs:surface>\ndef Shader "S"\n{\nuniform token info:id = "UsdPreviewSurface"\ncolor3f inputs:diffuseColor = (0, 0, 0)\ncolor3f inputs:emissiveColor.connect = <' + p + '/T.outputs:rgb>\nfloat inputs:opacity.connect = <' + p + '/A.outputs:r>\nfloat inputs:roughness = 1\nfloat inputs:metallic = 0\ntoken outputs:surface\n}');
       w('def Shader "R"\n{\nuniform token info:id = "UsdPrimvarReader_float2"\nstring inputs:varname = "st"\nfloat2 outputs:result\n}');
-      w('def Shader "T"\n{\nuniform token info:id = "UsdUVTexture"\nasset inputs:file = @' + files[L].name + '@\nfloat2 inputs:st.connect = <' + p + '/R.outputs:result>\ntoken inputs:sourceColorSpace = "sRGB"\ntoken inputs:wrapS = "clamp"\ntoken inputs:wrapT = "clamp"\nfloat3 outputs:rgb\nfloat outputs:a\n}\n}');
+      w('def Shader "T"\n{\nuniform token info:id = "UsdUVTexture"\nasset inputs:file = @' + files[L].name + '@\nfloat2 inputs:st.connect = <' + p + '/R.outputs:result>\ntoken inputs:sourceColorSpace = "sRGB"\ntoken inputs:wrapS = "clamp"\ntoken inputs:wrapT = "clamp"\nfloat3 outputs:rgb\n}');
+      w('def Shader "A"\n{\nuniform token info:id = "UsdUVTexture"\nasset inputs:file = @' + files[L].alpha + '@\nfloat2 inputs:st.connect = <' + p + '/R.outputs:result>\ntoken inputs:sourceColorSpace = "raw"\ntoken inputs:wrapS = "clamp"\ntoken inputs:wrapT = "clamp"\nfloat outputs:r\n}\n}');
     });
     w('}');
     function mesh(name, mat, polys, y, o, uvs) {
@@ -663,13 +670,37 @@
     e.setUint32(0, 0x06054b50, true); e.setUint16(8, files.length, true); e.setUint16(10, files.length, true); e.setUint32(12, len, true); e.setUint32(16, at, true);
     return new Blob(parts.concat(dir, new Uint8Array(e.buffer)), { type: 'model/vnd.usdz+zip' });
   }
+  /* Splits a picture in two, a band at a time to spare a phone's memory: returns its
+     opacity as grey, and leaves its colours solid. Where it was clear it takes the
+     labels' own edge colour, so they get no fringe. */
+  function split(cv, edge) {
+    var W = cv.width, H = cv.height, g = document.createElement('canvas'); g.width = W; g.height = H;
+    var x = cv.getContext('2d'), y = g.getContext('2d'), e = [1, 3, 5].map(function (i) { return parseInt(edge.substr(i, 2), 16); });
+    for (var t = 0; t < H; t += 256) {
+      var h = Math.min(256, H - t), c = x.getImageData(0, t, W, h), a = y.createImageData(W, h), C = c.data, A = a.data;
+      for (var i = 0; i < C.length; i += 4) {
+        var o = C[i + 3];
+        A[i] = A[i + 1] = A[i + 2] = o; A[i + 3] = 255;
+        if (o < 24) { C[i] = e[0]; C[i + 1] = e[1]; C[i + 2] = e[2]; }
+        C[i + 3] = 255;
+      }
+      x.putImageData(c, 0, t); y.putImageData(a, 0, t);
+    }
+    return g;
+  }
+  function png(cv) {
+    return new Promise(function (ok, no) { cv.toBlob(function (b) { b ? ok(b) : no(new Error('This device ran out of room for the labels. Try fewer levels.')); }, 'image/png'); })
+      .then(function (b) { return b.arrayBuffer(); }).then(function (b) { cv.width = cv.height = 0; return new Uint8Array(b); });
+  }
   function usdz(sc, look, pose) {
     var cv = atlases(sc, look, 1), files = {}, list = [];
     return sc.layers.reduce(function (p, Y) {
       var L = Y.id;
-      return p.then(function () { return new Promise(function (ok, no) { cv[L].toBlob(function (b) { b ? ok(b) : no(new Error('This device ran out of room for the labels. Try fewer levels.')); }, 'image/png'); }); })
-        .then(function (b) { return b.arrayBuffer(); })
-        .then(function (b) { files[L] = { name: 'level' + L + '.png', w: cv[L].width, h: cv[L].height }; list.push({ name: files[L].name, data: new Uint8Array(b) }); cv[L].width = cv[L].height = 0; });
+      return p.then(function () {
+        files[L] = { name: 'level' + L + '.png', alpha: 'level' + L + 'a.png', w: cv[L].width, h: cv[L].height };
+        return png(split(cv[L], look.halo || look.text));
+      }).then(function (d) { list.push({ name: files[L].alpha, data: d }); return png(cv[L]); })
+        .then(function (d) { list.push({ name: files[L].name, data: d }); });
     }, Promise.resolve()).then(function () {
       return zip([{ name: 'model.usda', data: new TextEncoder().encode(usda(sc, look, pose, files)) }].concat(list));
     });
