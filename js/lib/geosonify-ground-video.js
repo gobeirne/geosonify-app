@@ -1,5 +1,5 @@
 /*
-  geosonify-ground-video.js  v0.1  — the ground grid as a video, for editing
+  geosonify-ground-video.js  v0.2  — the ground grid as a video, for editing
   (28 Dec 2026). Used by tools/ground-grid.html only; the app doesn't load it.
 
   WHAT IT DOES. Films a scene from geosonify-ground-grid.js from straight above,
@@ -7,6 +7,10 @@
     mp4   H.264 on a solid colour to key out. Encoded by the browser (WebCodecs)
           and wrapped here, so nothing is uploaded and no library is loaded.
     png   a zip of numbered PNG frames with a transparent background.
+
+  EVERY CELL IN VIEW. The AR file has to stay small, so past 1,600 cells it splits
+  only the cell under the pin. scene() works out where the camera will be, then
+  splits every cell that will be in the frame, up to a limit.
 
   THE CAMERA. Each step of the timeline may carry cam:
     'stay' where the step before left it (the first step: 'all')
@@ -20,7 +24,7 @@
 */
 (function (global) {
   'use strict';
-  var VERSION = 'v0.1', GG = global.GeosonifyGroundGrid;
+  var VERSION = 'v0.2', GG = global.GeosonifyGroundGrid;
   // Editors' rates as fractions: 29.97 is 30000/1001.
   var RATES = { '24': [24000, 1000], '25': [25000, 1000], '29.97': [30000, 1001], '30': [30000, 1000], '50': [50000, 1000], '59.94': [60000, 1001], '60': [60000, 1000] };
 
@@ -79,6 +83,41 @@
     return { at: at, views: views, moves: moves, all: all };
   }
 
+  /* The scene to film. b: what build() takes; o: as for camera(), with stop; cap: most
+     cells in a level. With 'only the cell under the pin' chosen, that is what splits. */
+  function scene(b, o, cap) {
+    var thin = GG.build(Object.assign({}, b, { scope: 'pin' })), look = { weight: o.weight || 1, opacity: 0, fills: [] };
+    if (b.scope === 'pin') return thin;
+    ready(thin, look, o);
+    var cam = camera(thin, b.steps, o), M = thin.marks, n = M.length, ca = Math.cos(o.a), sa = Math.sin(o.a), seen = {};
+    thin.levels.forEach(function (L) {                       // the views while each level shows
+      var S = seen[L] = [], last = null;
+      M.forEach(function (m, i) {
+        var next = M[(i + 1) % n], end = i + 1 < n ? next.from : thin.total;
+        if (m.level >= L) take(m.from, m.to, 1);
+        if (Math.max(m.level, next.level) >= L && !(o.stop && i === n - 1)) take(m.to, end, next.level < L ? 2 : 1);
+      });
+      function take(a, b, way) {
+        for (var k = 0, K = Math.max(1, Math.ceil((b - a) * 12)); k <= K; k++) {
+          var v = cam.at(Math.min(a + (b - a) * k / K, thin.total - 1e-6));
+          if (!last || last.v.x !== v.x || last.v.y !== v.y || last.v.s !== v.s || last.way !== way) S.push(last = { v: v, way: way, w: o.W / 2 / v.s, h: o.H / 2 / v.s });
+        }
+      }
+    });
+    function see(c, L) {
+      var r = Math.max.apply(null, c.P.map(function (p) { return Math.hypot(p[0] - c.m[0], p[1] - c.m[1]); })), best = 0;
+      for (var S = seen[L], i = 0; i < S.length; i++) {
+        var q = S[i], x = c.m[0] - q.v.x, y = c.m[1] - q.v.y;
+        if (Math.abs(x * ca + y * sa) < q.w + r && Math.abs(x * sa - y * ca) < q.h + r) { if (q.way === 1) return 1; best = 2; }
+      }
+      return best;
+    }
+    return GG.build(Object.assign({}, b, { film: { see: see, cap: cap || 150000 } }));
+  }
+  function ready(sc, look, o) {                              // sets sc.fx, which the camera reads
+    GG.draw(document.createElement('canvas').getContext('2d'), sc, { inks: GG.inks(sc, look), W: 1, H: 1 }, look, 0, 1e-6, 0, 0, o.a);
+  }
+
   /* Draws time t. back: a colour, or '' for transparent. */
   function shot(ctx, sc, inks, look, cam, t, W, H, a, back) {
     var v = cam.at(t), ca = Math.cos(a), sa = Math.sin(a);
@@ -105,9 +144,10 @@
   function runs(list) { var out = [], n = 0; list.forEach(function (v) { var l = out.length; if (l && out[l - 1] === v) out[l - 2]++; else { out.push(1, v); n++; } }); return [n, table(out)]; }
   /* S: samples in coding order { size, key, frame }; f: { W, H, rate, avcC, colour } */
   function mp4(S, data, f) {
+    var T = Math.floor(Date.now() / 1000) + 2082844800;       // now, on MP4's clock: seconds since 1904, UTC
     var scale = f.rate[0], d = f.rate[1], n = S.length, dur = n * d;
     var late = Math.max.apply(null, S.map(function (s, i) { return i - s.frame; }).concat(0));   // for encoders that reorder
-    var M = [0x10000, 0, 0, 0, 0x10000, 0, 0, 0, 0x40000000], T = 3873600000;                   // a fixed date: Oct 2026 on the 1904 clock
+    var M = [0x10000, 0, 0, 0, 0x10000, 0, 0, 0, 0x40000000];
     var C = f.colour, two = function (v) { return [v >> 8, v & 255]; };
     function moov(at) {
       var off = [], p = at; S.forEach(function (s) { off.push(Math.floor(p / 4294967296), p >>> 0); p += s.size; });
@@ -167,10 +207,10 @@
     var r = -1; for (var i = 0; i < b.length; i++) r = CRC[(r ^ b[i]) & 255] ^ (r >>> 8); return (r ^ -1) >>> 0;
   }
   function Zip() {
-    var parts = [], dir = [], at = 0, n = 0;
+    var parts = [], dir = [], at = 0, n = 0, d = new Date(), time = d.getHours() << 11 | d.getMinutes() << 5 | d.getSeconds() >> 1, day = d.getFullYear() - 1980 << 9 | d.getMonth() + 1 << 5 | d.getDate();
     function le() { var o = []; for (var i = 0; i < arguments.length; i += 2) for (var k = 0; k < arguments[i + 1]; k++) o.push(Math.floor(arguments[i] / Math.pow(256, k)) & 255); return new Uint8Array(o); }
     this.add = function (name, u8) {
-      var N = bytes(name), c = crc(u8), mid = bytes(le(10, 2, 0, 2, 0, 2, 0, 2, 0x5b9c, 2, c, 4, u8.length, 4, u8.length, 4, N.length, 2, 0, 2));
+      var N = bytes(name), c = crc(u8), mid = bytes(le(10, 2, 0, 2, 0, 2, time, 2, day, 2, c, 4, u8.length, 4, u8.length, 4, N.length, 2, 0, 2));
       if (at + u8.length > 4e9) throw new Error('The frames come to more than 4 GB. Choose a smaller size, fewer frames a second or a shorter timeline.');
       // each frame goes straight into a Blob, which the browser can keep on disk
       parts.push(new Blob([le(0x04034b50, 4), mid, N, u8]));
@@ -186,7 +226,7 @@
     var length = o.stop ? sc.marks[sc.marks.length - 1].to : sc.total, N = Math.max(1, Math.round(length * fps));
     var cv = document.createElement('canvas'); cv.width = o.W; cv.height = o.H;
     var ctx = cv.getContext('2d', { alpha: o.form === 'png' });
-    GG.draw(ctx, sc, { inks: inks, W: 1, H: 1 }, look, 0, 1e-6, 0, 0, o.a);   // sets sc.fx, which the camera reads
+    ready(sc, look, o);
     var cam = camera(sc, o.steps, o), blob, breath = performance.now();
     async function rest(i) {
       if (o.cancelled && o.cancelled()) { var e = new Error('Stopped.'); e.stopped = true; throw e; }
@@ -232,5 +272,5 @@
     return { blob: blob, frames: N, seconds: N / fps };
   }
 
-  global.GeosonifyGroundVideo = { VERSION: VERSION, RATES: RATES, camera: camera, shot: shot, make: make, apartness: apartness, under: under };
+  global.GeosonifyGroundVideo = { VERSION: VERSION, RATES: RATES, camera: camera, scene: scene, ready: ready, shot: shot, make: make, apartness: apartness, under: under };
 })(typeof window !== 'undefined' ? window : globalThis);

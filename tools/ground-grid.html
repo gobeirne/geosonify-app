@@ -152,8 +152,8 @@ output{font-variant-numeric:tabular-nums;color:var(--ink)}
 <script src="js/lib/geosonify-healpix.js?v=20261228b"></script>
 <script src="js/lib/bip39-official-wordlists.js?v=20260929c"></script>
 <script src="js/lib/geosonify-hpwords.js?v=20261212"></script>
-<script src="js/lib/geosonify-ground-grid.js?v=20261228b"></script>
-<script src="js/lib/geosonify-ground-video.js?v=20261228"></script>
+<script src="js/lib/geosonify-ground-grid.js?v=20261228c"></script>
+<script src="js/lib/geosonify-ground-video.js?v=20261228c"></script>
 <script>
 'use strict';
 const $ = id => document.getElementById(id), GG = GeosonifyGroundGrid, D2R = Math.PI / 180;
@@ -169,7 +169,7 @@ const CAMS = { stay: 'Stay put', all: 'Start cell and neighbours', start: 'Fill 
 const START = Object.assign({ grid: 'a', lat: -43.531, lon: 172.6371, steps: [{ level: 9, secs: 3 }, { level: 10, secs: 5 }, { level: 11, secs: 5 }], split: 2.2, scope: 'all',
   offE: 0, offN: 0, turn: 0, facing: 0, weight: 1, big: true, small: true, toMe: false, neighbours: true, north: true, size: 0, keepPass: false, pass: '', preset: Object.keys(PALETTES)[0],
   vForm: 'mp4', vBack: '#00ff00', vOwn: '#00b140', vCells: 'solid', vSize: '1920x1080', vFps: '30', camWhen: 'with', camSecs: 2, vStop: false }, PALETTES[Object.keys(PALETTES)[0]]);
-let inks = null, S = structuredClone(START), sc = null, atlas = null, pass = '', t0 = performance.now(), held = null, above = false, photo = null, surface = '#768c63', made = null, job = 0;
+let inks = null, vsc = null, S = structuredClone(START), sc = null, atlas = null, pass = '', t0 = performance.now(), held = null, above = false, photo = null, surface = '#768c63', made = null, job = 0;
 
 function clean(o) {                                          // a setup from a link or storage: known keys, right types, sane sizes
   const out = structuredClone(START); if (!o || typeof o !== 'object') return out;
@@ -201,7 +201,7 @@ async function rebuild() {
   try {
     GG.setPass(pass); sc = GG.build({ grid: S.grid, lat: S.lat, lon: S.lon, steps: S.steps, split: S.split, scope: S.scope, wide: S.size || 0, neighbours: S.neighbours, north: S.north });
     if (atlas) for (const k in atlas) atlas[k].width = atlas[k].height = 0;
-    atlas = GG.atlases(sc, look(), .5); inks = null; $('notes').textContent = sc.notes.join(' ');
+    atlas = GG.atlases(sc, look(), .5); inks = vsc = null; $('notes').textContent = sc.notes.join(' ') + (sc.notes.some(n => /under the pin splits/.test(n)) ? ' That is for AR: the video in section 5 splits every cell in view.' : '');
   } catch (e) { sc = null; $('notes').textContent = e.message; $('code').textContent = '—'; drawMap(); return; }
   { const m = S.steps[0].code || 0; $('code').textContent = g.code(sc.root) + ' (' + g.levelName(sc.levels[0]) + ')' + (m ? ', shown as ' + g.code(GG.display(g, sc.root, m)) : ''); }
   $('total').textContent = `Loops every ${sc.total.toFixed(1)} seconds, ${sc.count.toLocaleString()} cell${sc.count > 1 ? 's' : ''}.`;
@@ -364,16 +364,18 @@ $('still').onclick = () => { if (!sc) return; const c = document.createElement('
 // ── Video ──
 const GV = GeosonifyGroundVideo, vlook = () => Object.assign(look(), (S.vForm === 'mp4' || S.vCells === 'solid') && S.opacity > 0 ? { opacity: 1 } : {}), vback = () => S.vForm === 'png' ? '' : S.vBack === 'own' ? S.vOwn : S.vBack;
 const vsize = () => S.vSize.split('x').map(Number), vturn = () => (S.turn - S.facing) * D2R;
-let onscreen = false, vnext = 0, vcost = 0, vkey = '', making = null, vurl = null;
+const vbuild = () => ({ grid: S.grid, lat: S.lat, lon: S.lon, steps: structuredClone(S.steps), split: S.split, scope: S.scope, wide: S.size || 0, neighbours: S.neighbours, north: S.north });
+let onscreen = false, vnext = 0, vcost = 0, vkey = '', vwait = '', making = null, vurl = null;
 new IntersectionObserver(e => { onscreen = e[e.length - 1].isIntersecting; }).observe($('vcv'));
 function film(t, now) {                                      // the small preview, at a rate the device can manage
-  if (!onscreen || making || now < vnext || !sc.fx) return;
+  if (!onscreen || making || now < vnext) return;
   const [W, H] = vsize(), c = $('vcv'), k = Math.min(1, 960 / Math.max(W, H)), w = Math.round(W * k), h = Math.round(H * k), t1 = performance.now(), L = vlook();
-  const key = [S.big, S.small, L.turn].join(); if (!inks || key !== vkey) { inks = GG.inks(sc, L); vkey = key; }
   if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
   c.style.background = S.vForm === 'png' ? 'repeating-conic-gradient(#8a8a8a 0 25%,#b5b5b5 0 50%) 0 0/20px 20px' : '';
-  const cam = GV.camera(sc, S.steps, { W: w, H: h, a: vturn(), when: S.camWhen, secs: S.camSecs });
-  GV.shot(c.getContext('2d'), sc, inks, L, cam, S.vStop ? Math.min(t, sc.marks[sc.marks.length - 1].to) : t, w, h, vturn(), vback());
+  // The video's own scene, with fewer cells than the file gets so that it keeps moving.
+  const o = { W: w, H: h, a: vturn(), when: S.camWhen, secs: S.camSecs, stop: S.vStop, weight: S.weight }, key = JSON.stringify([o, S.steps, S.scope, S.big, S.small, L.turn]);
+  if (!vsc || key !== vkey) { if (key !== vwait) { vwait = key; vnext = now + 250; return; } vkey = key; vsc = GV.scene(vbuild(), o, 12000); inks = GG.inks(vsc, L, true); GV.ready(vsc, L, o); }
+  GV.shot(c.getContext('2d'), vsc, inks, L, GV.camera(vsc, S.steps, o), S.vStop ? Math.min(t, sc.marks[sc.marks.length - 1].to) : t, w, h, vturn(), vback());
   vcost = performance.now() - t1; vnext = now + (vcost > 12 ? vcost * 3 : 0);
 }
 function cams(guess) {
@@ -411,13 +413,15 @@ $('vmake').onclick = async () => {
     try { lock = await navigator.wakeLock.request('screen'); } catch (e) {}
     await new Promise(r => setTimeout(r, 30));
     // Its own scene and settings: changing the page meanwhile changes nothing here.
-    const own = GG.build({ grid: S.grid, lat: S.lat, lon: S.lon, steps: S.steps, split: S.split, scope: S.scope, wide: S.size || 0, neighbours: S.neighbours, north: S.north });
+    // (All but the passphrase, which labels are still made with, so that waits.)
+    $('pass').disabled = true;
+    const own = GV.scene(vbuild(), { W, H, a: vturn(), when: S.camWhen, secs: S.camSecs, stop: S.vStop, weight: S.weight });
     const name = fileName().replace('ground', 'video'), form = S.vForm, r = await GV.make(own, { form, W, H, fps: S.vFps, a: vturn(), back: vback(), look: structuredClone(vlook()), steps: structuredClone(S.steps), when: S.camWhen, secs: S.camSecs, stop: S.vStop, name,
       cancelled: () => me.stop, progress: (i, n) => { $('vbar').value = i / n; const e = (performance.now() - t1) / 1000, left = i > 5 ? e / i * (n - i) : 0; vsay(`Frame ${i.toLocaleString()} of ${n.toLocaleString()}` + (left > 3 ? `, about ${left > 90 ? Math.round(left / 60) + ' minutes' : Math.round(left) + ' seconds'} left` : '')); } });
     vurl = URL.createObjectURL(r.blob); $('vsave').href = vurl; $('vsave').download = name + (form === 'png' ? '-frames.zip' : '.mp4'); $('vsave').hidden = false; window.__video = r.blob;
-    vsay(`Ready: ${r.seconds.toFixed(1)} seconds, ${r.frames.toLocaleString()} frames, ${(r.blob.size / 1048576).toFixed(1)} MB.`);
+    vsay(`Ready: ${r.seconds.toFixed(1)} seconds, ${r.frames.toLocaleString()} frames, ${(r.blob.size / 1048576).toFixed(1)} MB.` + (own.notes.length ? ' ' + own.notes.join(' ') : ''));
   } catch (e) { if (!e.stopped) console.error(e); vsay(e.stopped ? 'Stopped.' : 'That didn’t work: ' + e.message, !e.stopped); }
-  if (lock) lock.release().catch(() => {}); making = null; $('vmake').disabled = false; $('vstop').hidden = $('vbar').hidden = true;
+  if (lock) lock.release().catch(() => {}); making = null; $('pass').disabled = $('vmake').disabled = false; $('vstop').hidden = $('vbar').hidden = true;
 };
 
 const url = () => location.origin + location.pathname + '#s=' + encodeURIComponent(JSON.stringify(outward()));
