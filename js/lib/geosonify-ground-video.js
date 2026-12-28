@@ -1,5 +1,5 @@
 /*
-  geosonify-ground-video.js  v0.2  — the ground grid as a video, for editing
+  geosonify-ground-video.js  v0.2.1  — the ground grid as a video, for editing
   (28 Dec 2026). Used by tools/ground-grid.html only; the app doesn't load it.
 
   WHAT IT DOES. Films a scene from geosonify-ground-grid.js from straight above,
@@ -20,11 +20,14 @@
   Between two views the frame's width changes by equal ratios, eased, and the point
   the two views share holds still on screen, so a dive neither swerves nor rushes.
 
+  Around a step that shows nothing the camera holds while the grid leaves, then is
+  already in the next step's place when it returns: the cut happens unseen.
+
   Frames are exact: frame i is time i / fps, whatever the computer's speed.
 */
 (function (global) {
   'use strict';
-  var VERSION = 'v0.2', GG = global.GeosonifyGroundGrid;
+  var VERSION = 'v0.2.1', GG = global.GeosonifyGroundGrid;
   // Editors' rates as fractions: 29.97 is 30000/1001.
   var RATES = { '24': [24000, 1000], '25': [25000, 1000], '29.97': [30000, 1001], '30': [30000, 1000], '50': [50000, 1000], '59.94': [60000, 1001], '60': [60000, 1000] };
 
@@ -49,6 +52,7 @@
     if (sc.o.north !== false && sc.fx) pts = pts.concat([].concat.apply([], sc.fx.north));
     var all = frame(pts, 0.94), last = all;
     var views = steps.map(function (s) {
+      if (s.none) return null;
       var c = s.cam || 'stay', cell = under(sc, s.level), v = last;
       if (c === 'all') v = all;
       else if (c === 'start') v = frame(sc.root.P, 0.86);
@@ -57,10 +61,12 @@
       else if (c === 'zoom') { v = frame(cell.P, 1); v.s = all.s * (s.zoom || 1); }
       return (last = v);
     });
+    for (var h = 2 * steps.length - 1; h >= 0; h--) if (!views[h % steps.length]) views[h % steps.length] = views[(h + 1) % steps.length];
     var M = sc.marks, n = M.length, moves = [];
     function same(a, b) { return Math.abs(a.s / b.s - 1) < 1e-6 && Math.hypot(a.x - b.x, a.y - b.y) * a.s < 0.01; }
     for (var i = 0; i < n; i++) {
       var j = (i + 1) % n, home = j === 0; if (same(views[i], views[j])) continue;
+      if (M[j].none) { if (!home) moves.push({ a: M[j].from, b: M[j].from, from: views[i], to: views[j] }); continue; }
       var a = M[i].to, b = home ? sc.total : M[j].from, when = o.when;
       if (home && when === 'after') when = 'with';           // the way back belongs to the end, not the opening
       if (when === 'with' && b - a < 0.05) when = home ? 'before' : 'after';   // no split here to go with
@@ -112,7 +118,11 @@
       }
       return best;
     }
-    return GG.build(Object.assign({}, b, { film: { see: see, cap: cap || 150000 } }));
+    function now(c, t) {
+      var v = cam.at(t % thin.total), r = Math.max.apply(null, c.P.map(function (p) { return Math.hypot(p[0] - c.m[0], p[1] - c.m[1]); })), x = c.m[0] - v.x, y = c.m[1] - v.y;
+      return Math.abs(x * ca + y * sa) < o.W / 2 / v.s + r && Math.abs(x * sa - y * ca) < o.H / 2 / v.s + r;
+    }
+    return GG.build(Object.assign({}, b, { film: { see: see, now: now, cap: cap || 150000 } }));
   }
   function ready(sc, look, o) {                              // sets sc.fx, which the camera reads
     GG.draw(document.createElement('canvas').getContext('2d'), sc, { inks: GG.inks(sc, look), W: 1, H: 1 }, look, 0, 1e-6, 0, 0, o.a);

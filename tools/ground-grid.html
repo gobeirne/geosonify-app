@@ -83,7 +83,8 @@ output{font-variant-numeric:tabular-nums;color:var(--ink)}
   <p class="note">Use a phrase made up for the demo: the film shows which code belongs to which place.</p></div>
   <div class="row"><button id="qGo">Build the timeline</button></div>
   <div id="steps" style="margin-top:14px"></div>
-  <div class="row"><button id="deeper">+ Deeper</button><button id="back">+ Back up</button><button id="retrace">+ Retrace to start</button><button id="swap">+ Same level, other codes</button></div>
+  <div class="row"><button id="deeper">+ Deeper</button><button id="back">+ Back up</button><button id="retrace">+ Retrace to start</button><button id="swap">+ Same level, other codes</button><button id="gone">+ Nothing</button></div>
+  <p class="note" id="gonenote" hidden>At “Nothing”, the whole grid sweeps away, stays gone for those seconds, then comes back. In AR, a timeline that starts with nothing begins at its next step instead, so there is something to place on the ground.</p>
   <label class="f" style="margin-top:10px">Time for each split <output id="splitO"></output><input type="range" id="split" min="0.5" max="8" step="0.1"></label>
   <label class="f">What splits<select id="scope"><option value="all">Every cell (when there's room)</option><option value="pin">Only the cell under the pin</option></select></label>
   <p class="note" id="total"></p><p class="note warn" id="notes"></p>
@@ -152,8 +153,8 @@ output{font-variant-numeric:tabular-nums;color:var(--ink)}
 <script src="js/lib/geosonify-healpix.js?v=20261228b"></script>
 <script src="js/lib/bip39-official-wordlists.js?v=20260929c"></script>
 <script src="js/lib/geosonify-hpwords.js?v=20261212"></script>
-<script src="js/lib/geosonify-ground-grid.js?v=20261228c"></script>
-<script src="js/lib/geosonify-ground-video.js?v=20261228c"></script>
+<script src="js/lib/geosonify-ground-grid.js?v=20261229"></script>
+<script src="js/lib/geosonify-ground-video.js?v=20261229"></script>
 <script>
 'use strict';
 const $ = id => document.getElementById(id), GG = GeosonifyGroundGrid, D2R = Math.PI / 180;
@@ -169,6 +170,8 @@ const CAMS = { stay: 'Stay put', all: 'Start cell and neighbours', start: 'Fill 
 const START = Object.assign({ grid: 'a', lat: -43.531, lon: 172.6371, steps: [{ level: 9, secs: 3 }, { level: 10, secs: 5 }, { level: 11, secs: 5 }], split: 2.2, scope: 'all',
   offE: 0, offN: 0, turn: 0, facing: 0, weight: 1, big: true, small: true, toMe: false, neighbours: true, north: true, size: 0, keepPass: false, pass: '', preset: Object.keys(PALETTES)[0],
   vForm: 'mp4', vBack: '#00ff00', vOwn: '#00b140', vCells: 'solid', vSize: '1920x1080', vFps: '30', camWhen: 'with', camSecs: 2, vStop: false }, PALETTES[Object.keys(PALETTES)[0]]);
+// Steps that show a level, and the first of them: the rest show nothing ({ none: 1, secs }).
+const real = () => S.steps.filter(s => !s.none), first = () => real()[0], lastReal = () => real().slice(-1)[0];
 let inks = null, vsc = null, S = structuredClone(START), sc = null, atlas = null, pass = '', t0 = performance.now(), held = null, above = false, photo = null, surface = '#768c63', made = null, job = 0;
 
 function clean(o) {                                          // a setup from a link or storage: known keys, right types, sane sizes
@@ -184,8 +187,8 @@ function clean(o) {                                          // a setup from a l
   if (!hex(out.vOwn)) out.vOwn = START.vOwn; inR('camSecs', .5, 20);
   if (!GG.GRIDS[out.grid]) out.grid = 'a';
   const g = GG.GRIDS[out.grid];
-  out.steps = (Array.isArray(o.steps) ? o.steps : START.steps).slice(0, 40).filter(s => s && Number.isInteger(s.level) && s.level >= g.min && s.level <= g.max && s.secs > 0).map(s => ({ level: s.level, secs: Math.min(60, s.secs), code: g.modes.includes(s.code) ? s.code : 0, ...(CAMS[s.cam] && s.cam !== 'stay' ? { cam: s.cam } : {}), ...(s.zoom > 0 && s.zoom <= 1e5 ? { zoom: +s.zoom } : {}) }));
-  if (!out.steps.length) out.steps = [{ level: g.min, secs: 3 }];
+  out.steps = (Array.isArray(o.steps) ? o.steps : START.steps).slice(0, 40).filter(s => s && s.secs > 0 && (s.none || (Number.isInteger(s.level) && s.level >= g.min && s.level <= g.max))).map(s => s.none ? { none: 1, secs: Math.min(60, s.secs) } : ({ level: s.level, secs: Math.min(60, s.secs), code: g.modes.includes(s.code) ? s.code : 0, ...(CAMS[s.cam] && s.cam !== 'stay' ? { cam: s.cam } : {}), ...(s.zoom > 0 && s.zoom <= 1e5 ? { zoom: +s.zoom } : {}) }));
+  if (out.steps.every(s => s.none)) out.steps = [{ level: g.min, secs: 3 }];
   return out;
 }
 const len = m => m >= 1000 ? (m / 1000).toFixed(m >= 1e4 ? 0 : 1) + ' km' : m >= 1 ? m.toFixed(m >= 10 ? 0 : 1) + ' m' : m >= .01 ? (m * 100).toFixed(m >= .1 ? 0 : 1) + ' cm' : (m * 1000).toFixed(1) + ' mm';
@@ -203,7 +206,7 @@ async function rebuild() {
     if (atlas) for (const k in atlas) atlas[k].width = atlas[k].height = 0;
     atlas = GG.atlases(sc, look(), .5); inks = vsc = null; $('notes').textContent = sc.notes.join(' ') + (sc.notes.some(n => /under the pin splits/.test(n)) ? ' That is for AR: the video in section 5 splits every cell in view.' : '');
   } catch (e) { sc = null; $('notes').textContent = e.message; $('code').textContent = '—'; drawMap(); return; }
-  { const m = S.steps[0].code || 0; $('code').textContent = g.code(sc.root) + ' (' + g.levelName(sc.levels[0]) + ')' + (m ? ', shown as ' + g.code(GG.display(g, sc.root, m)) : ''); }
+  { const m = first().code || 0; $('code').textContent = g.code(sc.root) + ' (' + g.levelName(sc.levels[0]) + ')' + (m ? ', shown as ' + g.code(GG.display(g, sc.root, m)) : ''); }
   $('total').textContent = `Loops every ${sc.total.toFixed(1)} seconds, ${sc.count.toLocaleString()} cell${sc.count > 1 ? 's' : ''}.`;
   const b = sc.box, w = Math.abs(b[2] - b[0]), h = Math.abs(b[3] - b[1]);
   $('space').textContent = `Needs about ${len(w)} east–west by ${len(h)} north–south` + (S.neighbours ? ', neighbours included.' : '.') + (S.size ? ' This is a model, not true size.' : '') + (Math.max(w, h) > 40 ? ' That is a lot of ground for AR: start at a finer level, or make a model.' : '');
@@ -234,7 +237,7 @@ function paint(now) {
   if (held == null) $('seek').value = t / sc.total;
   film(t, now);
   const i = Math.max(0, sc.marks.findIndex((m, i) => t < (sc.marks[i + 1] ? sc.marks[i + 1].from : Infinity))), m = sc.marks[i];
-  $('badge').textContent = `${t.toFixed(1)} s · ${sc.g.levelName(m.level)}` + (t > m.to + .01 ? ' → ' + sc.g.levelName(sc.marks[(i + 1) % sc.marks.length].level) : '') + (m.code ? ' · ' + KINDS[m.code].toLowerCase() : '');
+  const at = q => q.none ? 'nothing' : sc.g.levelName(q.level); $('badge').textContent = `${t.toFixed(1)} s · ${at(m)}` + (t > m.to + .01 ? ' → ' + at(sc.marks[(i + 1) % sc.marks.length]) : '') + (m.code ? ' · ' + KINDS[m.code].toLowerCase() : '');
   document.querySelectorAll('.step').forEach((e, k) => e.classList.toggle('now', k === i));
 }
 function ground() { const v = $('view'); v.style.backgroundColor = surface; v.style.backgroundImage = photo ? `url(${photo.url})` : ''; contrast(); }
@@ -282,7 +285,7 @@ $('gps').onclick = () => { if (!navigator.geolocation) return say('This browser 
 $('go').onclick = () => { const s = $('where').value.trim(), m = /^\s*([-+]?\d+(?:\.\d+)?)\s*[, ]\s*([-+]?\d+(?:\.\d+)?)\s*$/.exec(s), g = GG.GRIDS[S.grid]; let r = null;
   if (m && Math.abs(m[1]) <= 90 && Math.abs(m[2]) <= 180) r = { at: [+m[1], +m[2]] }; else if (s) { try { r = g.decode(s); } catch (e) {} }
   if (!r) { $('mapnote').textContent = `That isn’t a latitude and longitude, or a code from this grid (${g.name}).`; return; }
-  if (r.level && r.level !== S.steps[0].level) { const d = r.level - S.steps[0].level; S.steps.forEach(x => x.level = Math.max(g.min, Math.min(g.max, x.level + d))); }
+  if (r.level && r.level !== first().level) { const d = r.level - first().level; real().forEach(x => x.level = Math.max(g.min, Math.min(g.max, x.level + d))); }
   place(r.at[0], r.at[1]); setTimeout(() => { fly(); }, 200); $('mapnote').textContent = 'Moved there.'; };
 $('where').onkeydown = e => { if (e.key === 'Enter') $('go').click(); };
 $('compass').onclick = async () => { const E = window.DeviceOrientationEvent; if (!E) return $('mapnote').textContent = 'This device has no compass.';
@@ -309,27 +312,30 @@ const dive = () => CAM_ALL[$('camAll').value] ? { cam: $('camAll').value } : {};
 function quick() { const a = +$('qStart').value, n = +$('qDown').value, s = Math.min(60, Math.max(.5, +$('qSecs').value || 4)); S.steps = Array.from({ length: n + 1 }, (_, i) => ({ level: a + i, secs: s, code: +$('qCode').value || 0, ...dive() })); steps(); soon(); }
 function steps() {
   $('steps').replaceChildren(...S.steps.map((s, i) => { const d = document.createElement('div'), a = document.createElement('select'), b = document.createElement('input'), x = document.createElement('button'); d.className = 'step';
-    opts(a, sizes.some(z => z[0] === s.level) || !sizes.length ? (sizes.length ? sizes : [[s.level, GG.GRIDS[S.grid].levelName(s.level)]]) : [[s.level, GG.GRIDS[S.grid].levelName(s.level)], ...sizes], s.level); a.setAttribute('aria-label', 'Level ' + (i + 1)); a.onchange = () => { s.level = +a.value; cams(); soon(); };
+    const only = !s.none && real().length < 2, name = l => GG.GRIDS[S.grid].levelName(l);
+    opts(a, (s.none || sizes.some(z => z[0] === s.level) ? sizes : [[s.level, name(s.level)], ...sizes]).concat(only ? [] : [['none', 'Nothing']]), s.none ? 'none' : s.level); a.setAttribute('aria-label', 'Level ' + (i + 1));
+    a.onchange = () => { if (a.value === 'none') { for (const k of ['level', 'code', 'cam', 'zoom']) delete s[k]; s.none = 1; } else { if (s.none) { delete s.none; Object.assign(s, { code: first().code || 0, ...dive() }); } s.level = +a.value; } steps(); soon(); };
     b.type = 'number'; b.min = .5; b.max = 60; b.step = .5; b.value = s.secs; b.inputMode = 'decimal'; b.setAttribute('aria-label', 'Seconds'); b.onchange = () => { s.secs = Math.min(60, Math.max(.5, +b.value || 1)); b.value = s.secs; soon(); };
-    x.textContent = '✕'; x.setAttribute('aria-label', 'Remove'); x.disabled = S.steps.length < 2; x.onclick = () => { S.steps.splice(i, 1); steps(); soon(); }; a.className = 'l'; d.append(a, b, x);
-    const ks = GG.GRIDS[S.grid].modes; if (ks.length > 1 && S.steps.some(z => z.code)) { const k = document.createElement('select'); k.className = 'k'; opts(k, ks.map(m => [m, KINDS[m]]), s.code || 0); k.setAttribute('aria-label', 'Codes at step ' + (i + 1)); k.onchange = () => { s.code = +k.value; kinds(); soon(); }; d.append(k); }
+    x.textContent = '✕'; x.setAttribute('aria-label', 'Remove'); x.disabled = only; x.onclick = () => { S.steps.splice(i, 1); steps(); soon(); }; a.className = 'l'; d.append(a, b, x);
+    const ks = GG.GRIDS[S.grid].modes; if (ks.length > 1 && !s.none && S.steps.some(z => z.code)) { const k = document.createElement('select'); k.className = 'k'; opts(k, ks.map(m => [m, KINDS[m]]), s.code || 0); k.setAttribute('aria-label', 'Codes at step ' + (i + 1)); k.onchange = () => { s.code = +k.value; kinds(); soon(); }; d.append(k); }
     return d; }));
   kinds(); cams();
 }
 // The kinds of code this grid has, and the passphrase box when one is used.
-function kinds() { const ks = GG.GRIDS[S.grid].modes, was = +$('qCode').value || 0, all = S.steps.every(s => (s.code || 0) === (S.steps[0].code || 0));
-  opts($('qCode'), ks.map(m => [m, KINDS[m]]).concat(all ? [] : [['', 'Mixed: set below']]), all ? S.steps[0].code || 0 : ''); $('qCode').disabled = ks.length < 2; $('passbox').hidden = !S.steps.some(s => s.code & 1); $('swap').hidden = ks.length < 2; }
-function push(d) { const g = GG.GRIDS[S.grid], l = S.steps[S.steps.length - 1], v = l.level + d; if (v < g.min || v > g.max) return; S.steps.push({ level: v, secs: l.secs, code: l.code || 0, ...dive() }); steps(); soon(); }
+function kinds() { const ks = GG.GRIDS[S.grid].modes, was = +$('qCode').value || 0, all = real().every(s => (s.code || 0) === (first().code || 0));
+  opts($('qCode'), ks.map(m => [m, KINDS[m]]).concat(all ? [] : [['', 'Mixed: set below']]), all ? first().code || 0 : ''); $('gonenote').hidden = !S.steps.some(s => s.none); $('qCode').disabled = ks.length < 2; $('passbox').hidden = !S.steps.some(s => s.code & 1); $('swap').hidden = ks.length < 2; }
+function push(d) { const g = GG.GRIDS[S.grid], l = lastReal(), v = l.level + d; if (v < g.min || v > g.max) return; S.steps.push({ level: v, secs: l.secs, code: l.code || 0, ...dive() }); steps(); soon(); }
 $('deeper').onclick = () => push(1); $('back').onclick = () => push(-1);
-$('retrace').onclick = () => { const L = S.steps.map(s => s.level), a = L[0]; for (let v = L[L.length - 1] - 1; v > a; v--) S.steps.push({ level: v, secs: Math.min(2, S.steps[0].secs), code: S.steps[0].code || 0, ...dive() }); steps(); soon(); };
-$('swap').onclick = () => { const l = S.steps[S.steps.length - 1]; S.steps.push({ level: l.level, secs: l.secs, code: l.code ? 0 : 1, ...dive() }); steps(); soon(); if (!l.code && !pass) $('pass').focus(); };
-$('qCode').onchange = () => { if ($('qCode').value === '') return; S.steps.forEach(s => s.code = +$('qCode').value); steps(); soon(); if (S.steps[0].code & 1 && !pass) $('pass').focus(); };
+$('retrace').onclick = () => { const L = real().map(s => s.level), a = L[0]; for (let v = L[L.length - 1] - 1; v > a; v--) S.steps.push({ level: v, secs: Math.min(2, first().secs), code: first().code || 0, ...dive() }); steps(); soon(); };
+$('gone').onclick = () => { S.steps.push({ none: 1, secs: 3 }); steps(); soon(); };
+$('swap').onclick = () => { const l = lastReal(); S.steps.push({ level: l.level, secs: l.secs, code: l.code ? 0 : 1, ...dive() }); steps(); soon(); if (!l.code && !pass) $('pass').focus(); };
+$('qCode').onchange = () => { if ($('qCode').value === '') return; real().forEach(s => s.code = +$('qCode').value); steps(); soon(); if (first().code & 1 && !pass) $('pass').focus(); };
 let typing = 0; $('pass').oninput = () => { pass = $('pass').value; dropMade(); clearTimeout(typing); typing = setTimeout(soon, 350); };
 $('keepPass').onchange = () => { S.keepPass = $('keepPass').checked; store(); };
 $('qStart').onchange = down; $('qGo').onclick = quick;
 $('grid').onchange = async () => { S.grid = $('grid').value; const g = GG.GRIDS[S.grid]; dropMade(); gridNote();
   if (g.lib && !window.h3) { $('notes').textContent = 'Loading H3…'; try { await GISGrids.loadLibrary(g.lib); } catch (e) { $('notes').textContent = 'H3 could not be loaded.'; return; } }
-  S.steps.forEach(s => { if (!g.modes.includes(s.code)) s.code = 0; }); kinds(); if ($('qCode').value === '') $('qCode').value = 0;
+  real().forEach(s => { if (!g.modes.includes(s.code)) s.code = 0; }); kinds(); if ($('qCode').value === '') $('qCode').value = 0;
   $('qStart').dataset.g = ''; const near = fillLevels(), a = S.steps.map(s => s.level); $('qDown').value = g.group === 'HEALPix' ? Math.min(5, $('qDown').options.length - 1) : Math.min(g.group === 'BIP39 words' || g.group === 'HEALPix words' ? 1 : 2, $('qDown').options.length - 1); quick(); };
 function gridNote() { const g = GG.GRIDS[S.grid]; $('gridnote').textContent = { utm: 1, nztm: 1, mga: 1 }[S.grid] ? 'These codes are rounded coordinates, so finer cells straddle the edges of coarser ones.' : S.grid === 'h3' ? 'H3’s hexagons only roughly fill their parent, so the edges won’t match.' : S.grid === 'hphex' ? 'A hex character covers two orders, so single steps are labelled 0–3.' : g.group === 'BIP39 words' || g.group === 'HEALPix words' ? 'Each step makes about 2,000 cells, so only one cell can split.' : ''; }
 const bind = (id, k, kind) => { const e = $(id); e.addEventListener(kind === 'range' || e.type === 'color' ? 'input' : 'change', () => { S[k] = e.type === 'checkbox' ? e.checked : kind === 'range' || kind === 'num' ? +e.value : e.value; outs(); contrast(); (k === 'line' || k === 'frame') ? (dropMade(), store(), drawMap()) : soon(); }); };
@@ -348,9 +354,10 @@ $('seek').oninput = () => { if (sc) { held = $('seek').value * sc.total; $('play
 $('tilt').onclick = () => { above = !above; $('tilt').setAttribute('aria-pressed', above); };
 
 // ── Making ──
-const fileName = () => 'geosonify-ground-' + S.grid + ['', '-pass', '-obf', '-pass-obf'][S.steps[0].code || 0] + '-' + (GG.GRIDS[S.grid].code(sc.root).normalize('NFKD').replace(/[^A-Za-z0-9-]+/g, '').slice(0, 40) || 'grid');
+const fileName = () => 'geosonify-ground-' + S.grid + ['', '-pass', '-obf', '-pass-obf'][first().code || 0] + '-' + (GG.GRIDS[S.grid].code(sc.root).normalize('NFKD').replace(/[^A-Za-z0-9-]+/g, '').slice(0, 40) || 'grid');
 $('make').onclick = async () => { clearTimeout(job); await rebuild(); if (!sc) return say('Fix the timeline first.', 1); $('make').disabled = true; say('Making it…'); await new Promise(r => setTimeout(r, 30));
-  try { const full = GG.build({ grid: S.grid, lat: S.lat, lon: S.lon, steps: S.steps, split: S.split, scope: S.scope, wide: S.size || 0, neighbours: S.neighbours, north: S.north });
+  // Quick Look sizes and places what the file shows first, so that can't be nothing: the loop starts a step on.
+  try { const k = S.steps.findIndex(s => !s.none), full = GG.build({ grid: S.grid, lat: S.lat, lon: S.lon, steps: S.steps.slice(k).concat(S.steps.slice(0, k)), split: S.split, scope: S.scope, wide: S.size || 0, neighbours: S.neighbours, north: S.north });
     const b = await GG.usdz(full, look(), { turn: S.turn, facing: S.facing }); made = URL.createObjectURL(b); const n = fileName() + '.usdz';
     $('ar').href = made + '#allowsContentScaling=' + (S.size ? 1 : 0); $('ar').download = n; $('save').href = made; $('save').download = n; $('made').hidden = false;
     const can = document.createElement('a').relList.supports('ar'); $('ar').hidden = !can; $('ar').style.display = can ? '' : 'none';
@@ -379,19 +386,19 @@ function film(t, now) {                                      // the small previe
   vcost = performance.now() - t1; vnext = now + (vcost > 12 ? vcost * 3 : 0);
 }
 function cams(guess) {
-  const list = S.steps.map(s => s.cam || 'stay'), one = list.every(c => c === list[0]) && (CAM_ALL[list[0]] || list[0] === 'stay');
+  const list = real().map(s => s.cam || 'stay'), top = S.steps.indexOf(first()), one = list.every(c => c === list[0]) && (CAM_ALL[list[0]] || list[0] === 'stay');
   if (guess || (one && $('camAll').value !== 'own')) $('camAll').value = one ? list[0] : 'own';
   const own = $('camAll').value === 'own', still = list.every(c => c === 'stay');
-  $('cams').replaceChildren(...(own ? S.steps : []).map((s, i) => { const d = document.createElement('div'), n = document.createElement('span'), a = document.createElement('select'); d.className = 'cam';
+  $('cams').replaceChildren(...(own ? S.steps : []).map((s, i) => { if (s.none) return ''; const d = document.createElement('div'), n = document.createElement('span'), a = document.createElement('select'); d.className = 'cam';
     n.textContent = `${i + 1}. ${GG.GRIDS[S.grid].levelName(s.level)}`;
-    opts(a, Object.entries(CAMS).map(([k, v]) => [k, k === 'stay' && !i ? CAMS.all : v]).filter(([k]) => i || k !== 'all'), i || s.cam !== 'all' ? s.cam || 'stay' : 'stay'); a.setAttribute('aria-label', 'Camera at step ' + (i + 1));
+    opts(a, Object.entries(CAMS).map(([k, v]) => [k, k === 'stay' && i === top ? CAMS.all : v]).filter(([k]) => i !== top || k !== 'all'), i !== top || s.cam !== 'all' ? s.cam || 'stay' : 'stay'); a.setAttribute('aria-label', 'Camera at step ' + (i + 1));
     a.onchange = () => { if (a.value === 'stay') delete s.cam; else s.cam = a.value; if (s.cam === 'zoom' && !s.zoom) s.zoom = 4; cams(); store(); };
     d.append(n, a);
     if (s.cam === 'zoom') { const z = document.createElement('input'); z.type = 'number'; z.min = .1; z.max = 1e5; z.step = 'any'; z.value = s.zoom; z.inputMode = 'decimal'; z.setAttribute('aria-label', 'Times closer than the whole view'); z.onchange = () => { s.zoom = Math.min(1e5, Math.max(.1, +z.value || 1)); z.value = s.zoom; store(); }; d.append(z); }
     return d; }));
   $('movebox').hidden = still && !own; $('secbox').hidden = S.camWhen === 'with'; vnext = 0;
 }
-$('camAll').onchange = () => { const v = $('camAll').value; if (v !== 'own') S.steps.forEach(s => { if (v === 'stay') delete s.cam; else s.cam = v; }); cams(); store(); };
+$('camAll').onchange = () => { const v = $('camAll').value; if (v !== 'own') real().forEach(s => { if (v === 'stay') delete s.cam; else s.cam = v; }); cams(); store(); };
 function video() {                                           // which boxes show, and what to warn about
   const png = S.vForm === 'png', used = (S.opacity > 0 ? S.fills : []).concat(S.text, S.line, S.frame, S.haloOn ? S.halo : []), names = { '#00ff00': 'Green', '#0000ff': 'Blue', '#ff00ff': 'Magenta' };
   $('backbox').hidden = png; $('ownbox').hidden = png || S.vBack !== 'own'; $('cellbox').hidden = !png || !S.opacity; $('secbox').hidden = S.camWhen === 'with';

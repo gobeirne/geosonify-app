@@ -1,5 +1,5 @@
 /*
-  geosonify-ground-grid.js  v0.2.3  — labelled grid cells for augmented reality
+  geosonify-ground-grid.js  v0.2.4  — labelled grid cells for augmented reality
   (27 Dec 2026). Used by tools/ground-grid.html only; the app doesn't load it.
 
   WHAT IT DOES. Takes a place, a grid and a timeline of levels, and makes a USDZ
@@ -48,6 +48,10 @@
   larger: build() given film splits every cell the camera will see, not only the
   one under the pin, and each cell gives way to its own children.
 
+  NOTHING. A step { none: true, secs } empties the scene: the cells sweep out as
+  they do at any split, then the frame, neighbours and north arrow close up, and
+  all of it returns the same way. Inside, it is a level above every other (NONE).
+
   THE SCENE. Each level's cells are grouped into units that grow or shrink
   together. If a level would have more than MAX_ALL cells, only the cell under
   the pin splits, and the rest stay. scaleAt(keys, t) drives both the preview
@@ -55,8 +59,8 @@
 */
 (function (global) {
   'use strict';
-  var VERSION = 'v0.2.3', D2R = Math.PI / 180;
-  var MAX_ALL = 1600, MAX_ONE = 2100, FPS = 30, TINY = 0.0001;
+  var VERSION = 'v0.2.4', D2R = Math.PI / 180;
+  var MAX_ALL = 1600, MAX_ONE = 2100, FPS = 30, TINY = 0.0001, NONE = -1e6;
 
   // ── Private codes ────────────────────────────────────────────────────
   var PASS = '', memo = new Map(), shown = new Map();
@@ -345,16 +349,17 @@
   /* o: { grid, lat, lon, steps: [{ level, secs, code }], split: seconds, scope: 'all' | 'pin',
           factor: model size over true size, neighbours, north,
           film: for the video, { see(cell, L): 0 never in view while level L shows, 1 in view
-                on the way down, 2 only on the way back; cap: most cells in a level } } */
+                on the way down, 2 only on the way back; now(cell, t): in view at t; cap: most cells in a level } } */
   function build(o) {
     var g = GRIDS[o.grid], notes = [];
     if (!g) throw new Error('Choose a grid.');
-    if (!o.steps.length) throw new Error('Add a level to the timeline.');
-    o.steps.forEach(function (s) {
+    var steps = o.steps.map(function (s) { return s.none ? { none: true, level: NONE, code: 0, secs: s.secs } : s; }), shows = steps.filter(function (s) { return !s.none; });
+    if (!shows.length) throw new Error('Add a level to the timeline.');
+    shows.forEach(function (s) {
       if (g.modes.indexOf(s.code || 0) < 0) throw new Error(g.name + (g.modes.length > 1 ? ' has a passphrase form but no obfuscated one.' : ' is a public standard, so it has no passphrase or obfuscated form.'));
       if (s.code & 1 && !PASS) throw new Error('Type a passphrase to show passphrase codes.');
     });
-    var Ls = o.steps.map(function (s) { return s.level; }).filter(function (v, i, a) { return a.indexOf(v) === i; }).sort(function (a, b) { return a - b; });
+    var Ls = shows.map(function (s) { return s.level; }).filter(function (v, i, a) { return a.indexOf(v) === i; }).sort(function (a, b) { return a - b; });
     var root = g.at(o.lat, o.lon, Ls[0]);
     if (!root) throw new Error(g.name + ' doesn\u2019t cover this place.');
     g.hold = true;
@@ -461,8 +466,23 @@
     }
 
     // The timeline, then each unit's keys.
-    var t = 0, D = Math.max(0.4, o.split || 2), S = o.steps, many = S.some(function (s) { return s.level !== S[0].level || (s.code || 0) !== (S[0].code || 0); }), marks = S.map(function (s) { var m = { level: s.level, code: s.code || 0, from: t, to: t + s.secs }; t += s.secs + (many ? D : 0); return m; });
+    var t = 0, D = Math.max(0.4, o.split || 2), S = steps, many = S.some(function (s) { return s.level !== S[0].level || (s.code || 0) !== (S[0].code || 0); }), marks = S.map(function (s) { var m = { level: s.level, code: s.code || 0, from: t, to: t + s.secs }; if (s.none) m.none = true; t += s.secs + (many ? D : 0); return m; });
     var total = Math.max(t, 0.5);
+    /* Leaving for nothing, or coming back, in the video: the sweep runs over the cells in
+       view, so the wait is the length asked for, and a coarser cell's lines go with the
+       last of its cells and return with the first. */
+    var sweeps = S.map(function (s, i) {
+      var j = (i + 1) % S.length, away = !!S[j].none; if (!o.film || !s.none === !away) return null;
+      var L = away ? s.level : S[j].level, at = away ? marks[i].to : marks[j].from, when = new Map(), chain = new Map();
+      var leaves = units.filter(function (u) { return u.L === L || (u.L < L && !u.covered); }), lists = [[], []];
+      leaves.forEach(function (u) { lists[u.cells.some(function (c) { return o.film.now(c, at); }) ? 0 : 1].push(u); });
+      lists.forEach(function (l, off) { l.forEach(function (u, n) {
+        var f = n / Math.max(1, l.length - 1); when.set(u, f); if (off) return;
+        for (var c = u.cells[0].up; c; c = c.up) { var was = chain.get(c); if (was == null || (away ? f > was : f < was)) chain.set(c, f); }
+      }); });
+      units.forEach(function (u) { if (!when.has(u) && chain.has(u.cells[0])) when.set(u, chain.get(u.cells[0])); });
+      return when;
+    });
     units.forEach(function (u) {
       u.plates = {};
       S.forEach(function (s) {
@@ -477,17 +497,28 @@
       S.forEach(function (s, i) {
         var next = S[(i + 1) % S.length], a = vis(s), b = vis(next), at = marks[i].to;
         if (a === b) return;
-        var f = !b ? (u.g && next.level > s.level ? u.g[0] : u.f0) : next.level >= s.level ? u.f0 : u.g ? u.g[1] : u.f1, t0 = at + D * 0.7 * f;
+        var f = !b ? (u.g && next.level > s.level ? u.g[0] : u.f0) : next.level >= s.level ? u.f0 : u.g ? u.g[1] : u.f1;
+        if (sweeps[i] && sweeps[i].has(u)) f = sweeps[i].get(u);
+        var t0 = at + D * 0.7 * f;
         if (b) K.push([t0 + D * 0.04, TINY], [t0 + D * 0.3, 1]); else K.push([t0, 1], [t0 + D * 0.12, TINY]);
       });
       K.push([total, K[0][1]]); return K;
+    }
+    // The frame, neighbours and arrow: last out, first back.
+    var still = [[0, S[0].none ? TINY : 1]];
+    if (many && shows.length < S.length) {
+      S.forEach(function (s, i) {
+        var b = !S[(i + 1) % S.length].none, at = marks[i].to; if (!s.none === b) return;
+        if (b) still.push([at, TINY], [at + D * 0.22, 1]); else still.push([at + D * 0.78, 1], [at + D, TINY]);
+      });
+      still.push([total, still[0][1]]);
     }
     var W = Math.sqrt(Math.abs(area(sets[Ls[0]][0].P))), box = [1e9, 1e9, -1e9, -1e9];
     [sets[Ls[0]][0]].concat(near).forEach(function (c) { c.P.forEach(function (p) { box = [Math.min(box[0], p[0]), Math.min(box[1], p[1]), Math.max(box[2], p[0]), Math.max(box[3], p[1])]; }); });
     var layers = [];                                         // one picture for each level and kind of code shown
     Ls.forEach(function (L) { [0, 1, 2, 3].forEach(function (m) { if (units.some(function (u) { return u.L === L && u.plates[m]; })) layers.push({ id: L + (m ? '_' + m : ''), L: L, m: m, rank: Ls.indexOf(L) }); }); });
     if (g.heavy && Ls.length > 1 && S.some(function (s) { return s.code & 2; })) notes.push('Obfuscation never changes the last ' + (g.sep ? 'word' : 'symbol') + ', which is all that fits here, so the cells look the same as without it. A smaller grid such as Alphanumeric shows it better.');
-    return { g: g, o: o, layers: layers, anim: many, levels: Ls, sets: sets, root: sets[Ls[0]][0], near: near, units: units, marks: marks, total: total, factor: k,
+    return { g: g, o: o, layers: layers, anim: many, levels: Ls, sets: sets, root: sets[Ls[0]][0], near: near, units: units, still: still, marks: marks, total: total, factor: k,
              width: W, box: box, centre: c0, frame: F, notes: notes, count: Ls.reduce(function (a, L) { return a + sets[L].length; }, 0) };
   }
   function scaleAt(K, t) {
@@ -703,7 +734,9 @@
       w('uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]'); inner(); w('}');
     }
     var fx = fixed(sc, look.weight), H = Math.min(1, Math.max(0.15, sc.width / 2)) * 0.001, Z = [0, 0];
-    w('def Xform "Fixed"\n{'); mesh('Neighbours', 'Line', fx.near, 7 * H, Z); mesh('Frame', 'Frame', fx.frame, 15 * H, Z); if (sc.o.north !== false) mesh('North', 'Frame', fx.north, 12 * H, Z); w('}');
+    function kept() { mesh('Neighbours', 'Line', fx.near, 7 * H, Z); mesh('Frame', 'Frame', fx.frame, 15 * H, Z); if (sc.o.north !== false) mesh('North', 'Frame', fx.north, 12 * H, Z); }
+    if (sc.still.length > 1) { Z = sc.root.m; xform('Fixed', Z, sc.still, kept); }
+    else { w('def Xform "Fixed"\n{'); kept(); w('}'); }
     sc.units.forEach(function (u, i) {
       var r = u.rank;
       if (look.opacity > 0 || look.big || look.small) Object.keys(u.plates).forEach(function (md) { var id = u.L + (+md ? '_' + md : ''), at = files[id]; xform('Cells_' + i + '_' + md, u.o, u.plates[md], function () {
@@ -808,7 +841,10 @@
        then they hold at a share of the frame, the coarser levels a little heavier. */
     function wide(rank, metres) { return Math.min(metres, Math.min(cv.W, cv.H) * 0.0045 * look.weight * (1 + 0.35 * (sc.levels.length - 1 - rank)) / s); }
     function edges(cells, w, colour) { ctx.strokeStyle = colour; ctx.lineWidth = w; ctx.lineJoin = 'miter'; ctx.beginPath(); cells.forEach(function (c) { c.P.forEach(function (p, i) { i ? ctx.lineTo(p[0], -p[1]) : ctx.moveTo(p[0], -p[1]); }); ctx.closePath(); }); ctx.stroke(); }
-    if (ink) edges(sc.near, wide(0, lineWidth(sc.width, look.weight)), look.line); else polys(fx.near, look.line);
+    // The fixed parts close up about the start cell's middle when a step shows nothing.
+    var sv = scaleAt(sc.still, t), rm = sc.root.m;
+    function kept(paint) { if (sv < 0.01) return; ctx.save(); ctx.translate(rm[0], -rm[1]); ctx.scale(sv, sv); ctx.translate(-rm[0], rm[1]); paint(); ctx.restore(); }
+    kept(function () { if (ink) edges(sc.near, wide(0, lineWidth(sc.width, look.weight)), look.line); else polys(fx.near, look.line); });
     sc.units.forEach(function (u) {
       Object.keys(u.plates).forEach(function (md) {
       var v = scaleAt(u.plates[md], t); if (v < 0.01) return;
@@ -828,8 +864,10 @@
       if (!ink) u.lp = u.lw === look.weight ? u.lp : (u.lw = look.weight, outline(u.cells, full));
       ctx.save(); ctx.translate(u.o[0], -u.o[1]); ctx.scale(v, v); ctx.translate(-u.o[0], u.o[1]); if (ink) edges(u.cells, wide(r, full), look.line); else polys(u.lp, look.line); ctx.restore();
     });
+    kept(function () {
     if (ink) edges([sc.root], wide(-1, lineWidth(sc.width, look.weight) * 1.7), look.frame); else polys(fx.frame, look.frame);
     if (sc.o.north !== false) polys(fx.north, look.frame);
+    });
     ctx.restore();
   }
 
