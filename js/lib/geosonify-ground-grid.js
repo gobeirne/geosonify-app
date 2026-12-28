@@ -1,5 +1,5 @@
 /*
-  geosonify-ground-grid.js  v0.2.4  — labelled grid cells for augmented reality
+  geosonify-ground-grid.js  v0.4  — labelled grid cells for augmented reality
   (27 Dec 2026). Used by tools/ground-grid.html only; the app doesn't load it.
 
   WHAT IT DOES. Takes a place, a grid and a timeline of levels, and makes a USDZ
@@ -52,6 +52,23 @@
   they do at any split, then the frame, neighbours and north arrow close up, and
   all of it returns the same way. Inside, it is a level above every other (NONE).
 
+  ANY DEPTH. Doubles run out near a nanometre, so the video measures from the pin:
+  anchored() keeps the pin's digits at every level, worked out exactly from its
+  decimals, and names a cell by how many cells it lies from the pin's own. Its
+  corners in metres from the pin are then exact at any size. For the Geosonify,
+  music and BIP39 grids and HEALPix, down to the Planck length. The grids are laid
+  out flat at the pin's own scale, so distances far away are only rough.
+
+  FADING. The video's other style: instead of sweeping in, each level's cells fade in
+  over the last, all together, as the view closes in. Nothing is built ahead for it;
+  sc.cells(L, …) names whatever cells are in the frame. When the start level has few
+  enough cells to show the whole world, it does (sc.world).
+
+  HEALPIX'S MAP. The 12 base cells are equal diamonds on HEALPix's own flat map, where
+  neighbours run on from one to the next. Seen wide, scenes use that map; between
+  frames 6,000 and 600 km wide they ease into the cells' true shape at the pin
+  (sc.bend). Both are equal in area, and one is a plain shear of the other.
+
   THE SCENE. Each level's cells are grouped into units that grow or shrink
   together. If a level would have more than MAX_ALL cells, only the cell under
   the pin splits, and the rest stay. scaleAt(keys, t) drives both the preview
@@ -59,7 +76,7 @@
 */
 (function (global) {
   'use strict';
-  var VERSION = 'v0.2.4', D2R = Math.PI / 180;
+  var VERSION = 'v0.4', D2R = Math.PI / 180;
   var MAX_ALL = 1600, MAX_ONE = 2100, FPS = 30, TINY = 0.0001, NONE = -1e6;
 
   // ── Private codes ────────────────────────────────────────────────────
@@ -122,6 +139,72 @@
   }
   var same = { fwd: function (lat, lon) { return [lon, lat]; }, inv: function (u, v) { return [v, u]; } };
 
+  var PLANCK = 1.6e-35, anchors = 0;
+  // The first n digits, in this base, of (sign x + add) / whole: x as its decimals say.
+  function digitsOf(x, sign, add, whole, base, n) {
+    var m = /^(-?)(\d+)(?:\.(\d+))?(?:e([-+]\d+))?$/.exec(String(x)), f = m[3] || '', e = +(m[4] || 0) - f.length;
+    var num = BigInt(m[2] + f) * BigInt(m[1] ? -sign : sign), den = 1n; if (e > 0) num *= 10n ** BigInt(e); else den = 10n ** BigInt(-e);
+    num += BigInt(add) * den; den *= BigInt(whole); num = ((num % den) + den) % den;
+    var out = [], b = BigInt(base); for (var i = 0; i < n; i++) { num *= b; out.push(Number(num / den)); num %= den; } return out;
+  }
+  /* o: { side, x, y: the pin's digits across and along, e1, e2: metres east and north of a
+     whole unit each way, wrap: whether across goes round the world, name(cell, xs, ys),
+     face(a, b): which face lies a across and b along from the pin's own, or -1 }.
+     Cells run down e2 row by row. */
+  function anchored(o) {
+    var id = 'p' + (++anchors) + ':', n = o.side, N = o.x.length, fx = [], fy = [], X = 0, Y = 0;
+    for (var i = N; i >= 0; i--) { fx[i] = X; fy[i] = Y; if (i) { X = (o.x[i - 1] + X) / n; Y = (o.y[i - 1] + Y) / n; } }
+    function count(d, a, b) { var v = 0; for (; a < b; a++) v = v * n + d[a]; return v; }
+    function run(d, L, by) {                                  // the pin's digits moved on by so many cells
+      var out = new Array(L); for (var l = L - 1; l >= 0; l--) { var v = d[l] + by; by = Math.floor(v / n); out[l] = v - by * n; }
+      out.over = by; return out;                             // and how many whole faces that crossed
+    }
+    function face(L, i, j) { return o.face(run(o.x, L, i).over, run(o.y, L, j).over); }
+    // On the one copy of the world that has the pin in the middle?
+    function here(L, i, j) { var h = Math.pow(n, -L), a = (i - fx[L] + 0.5) * h, b = (j - fy[L] + 0.5) * h; return Math.abs(o.round(a, b)) <= 0.5 && face(L, i, j) >= 0; }
+    function world(L) { var m = Math.pow(n, L), out = [], r = o.reach.map(function (v) { return Math.ceil(v * m) + 1; }); for (var j = -r[1]; j <= r[1]; j++) for (var i = -r[0]; i <= r[0]; i++) if (here(L, i, j)) out.push(make(L, i, j)); return out; }
+    function make(L, i, j) {
+      var h = Math.pow(n, -L), c = { k: id + L + ':' + i + ':' + j, L: L, di: i, dj: j };
+      c.at = [[0, 0], [1, 0], [1, 1], [0, 1]].map(function (q) { var a = (i - fx[L] + q[0]) * h, b = (j - fy[L] + q[1]) * h; return [o.e1[0] * a + o.e2[0] * b, o.e1[1] * a + o.e2[1] * b]; });
+      return o.name(c, function () { return run(o.x, L, i); }, function () { return run(o.y, L, j); });
+    }
+    return {
+      at: function (L) { return make(L, 0, 0); },
+      sub: function (c, L) {
+        var m = Math.pow(n, L - c.L), a = c.di * m - count(o.x, c.L, L), b = c.dj * m - count(o.y, c.L, L), out = [];
+        if (m * m > MAX_ONE) return null;
+        for (var j = 0; j < m; j++) for (var i = 0; i < m; i++) out.push([i, j]);
+        if (o.nest) out.sort(function (p, q) { return z(p) - z(q); });   // HEALPix's own order
+        function z(p) { var v = 0; for (var h = m / 2; h >= 1; h /= 2) v = v * 4 + (p[0] & h ? 1 : 0) + (p[1] & h ? 2 : 0); return v; }
+        out = out.map(function (p) { return make(L, a + p[0], b + p[1]); });
+        return out;
+      },
+      near: function (L) { var out = []; for (var j = -1; j < 2; j++) for (var i = -1; i < 2; i++) if ((i || j) && face(L, i, j) >= 0) out.push(make(L, i, j)); return out; },
+      world: function (L) { return o.faces * Math.pow(n, 2 * L) <= 64 ? world(L) : null; },
+      // The cell of level K that holds this one.
+      up: function (c, K) { var m = Math.pow(n, c.L - K); return make(K, Math.floor((c.di + count(o.x, K, c.L)) / m), Math.floor((c.dj + count(o.y, K, c.L)) / m)); },
+      /* Every cell of level L in the box of corners Q (metres from the pin): all over the
+         world, or inside the pin's cell of level K. make2(L, i, j) makes or finds one. */
+      view: function (L, Q, K, make2, most) {
+        var m = Math.pow(n, L), D = o.e1[0] * o.e2[1] - o.e1[1] * o.e2[0], lo = [1 / 0, 1 / 0], hi = [-1 / 0, -1 / 0], out = [];
+        Q.forEach(function (q) { var a = (q[0] * o.e2[1] - q[1] * o.e2[0]) / D * m + fx[L], b = (q[1] * o.e1[0] - q[0] * o.e1[1]) / D * m + fy[L]; lo = [Math.min(lo[0], a), Math.min(lo[1], b)]; hi = [Math.max(hi[0], a), Math.max(hi[1], b)]; });
+        lo = lo.map(Math.floor); hi = hi.map(Math.floor);
+        if (K != null) { var w = Math.pow(n, L - K), x = -count(o.x, K, L), y = -count(o.y, K, L); lo = [Math.max(lo[0], x), Math.max(lo[1], y)]; hi = [Math.min(hi[0], x + w - 1), Math.min(hi[1], y + w - 1)]; }
+        else { lo = lo.map(function (v, k) { return Math.max(v, -Math.ceil(o.reach[k] * m) - 1); }); hi = hi.map(function (v, k) { return Math.min(v, Math.ceil(o.reach[k] * m) + 1); }); }
+        if ((hi[0] - lo[0] + 1) * (hi[1] - lo[1] + 1) > most) return null;
+        for (var j = lo[1]; j <= hi[1]; j++) for (var i = lo[0]; i <= hi[0]; i++) if (K != null || here(L, i, j)) out.push(make2(L, i, j));
+        return out;
+      },
+      make: make, plane: o.plane && function (P, Q) { var a = P - o.plane[0] - fx[0], b = Q - o.plane[1] - fy[0]; return [o.e1[0] * a + o.e2[0] * b, o.e1[1] * a + o.e2[1] * b]; },
+      bend: o.plane && (function () {                         // see HEALPIX'S MAP, above
+        var D = o.e1[0] * o.e2[1] - o.e1[1] * o.e2[0], c = Math.sqrt(Math.abs(D) / 2), B = [c * (o.e2[1] + o.e1[1]) / D, -c * (o.e2[0] + o.e1[0]) / D, c * (o.e2[1] - o.e1[1]) / D, c * (o.e1[0] - o.e2[0]) / D];
+        return function (wide) { var f = Math.max(0, Math.min(1, Math.log(wide / 6e5) / Math.LN10)); f = f * f * (3 - 2 * f); return B.map(function (b, i) { return b * f + (i % 3 ? 0 : 1 - f); }); };
+      })(),
+      width: function (L) { return Math.sqrt(Math.abs(o.e1[0] * o.e2[1] - o.e1[1] * o.e2[0])) * Math.pow(n, -L); }
+    };
+  }
+  function lazy(c, k, f) { Object.defineProperty(c, k, { configurable: true, enumerable: true, get: function () { var v = f(); Object.defineProperty(c, k, { value: v }); return v; } }); }
+
   function vocab(id, name, group, side, flat, o) {
     o = o || {};
     var show = o.show || function (t) { return t; }, sep = o.sep || '', max = Math.floor(Math.log(Math.pow(2, 50)) / Math.log(side));
@@ -135,6 +218,17 @@
     }
     var sorted = flat.map(function (t, i) { return [t.normalize('NFC'), i]; }).sort(function (a, b) { return b[0].length - a[0].length; });
     g.name = name; g.group = group; g.min = 1; g.max = max;
+    g.deep = Math.ceil(Math.log(3e7 / PLANCK) / Math.log(side));
+    g.anchor = function (lat, lon) {
+      var F = frameAt(lat, lon), a = F.to([lat, lon + 1])[0], b = F.to([lat + 1, lon])[1], N = g.deep + Math.ceil(40 / Math.log2(side));
+      return anchored({ side: side, x: digitsOf(lon, 1, 180, 360, side, N), y: digitsOf(lat, -1, 90, 180, side, N), e1: [360 * a, 0], e2: [0, -180 * b],
+        faces: 1, reach: [1, 1], round: function (a) { return a; }, face: function (a, b) { return b ? -1 : 0; }, name: function (c, xs, ys) {
+        lazy(c, 'ix', function () { var y = ys(); return xs().map(function (x, l) { return y[l] * side + x; }); });
+        // the same chequer as plane() gives: column plus row counted from the south
+        lazy(c, 's', function () { var p = 0, q = 1; c.ix.forEach(function (v) { p = (p * side + v % side + Math.floor(v / side)) % 2; q = q * side % 2; }); return (p + q + 1) % 2; });
+        return c;
+      } });
+    };
     g.levelName = function (L) { return 'level ' + L; };
     g.code = function (c) { return idx(c).map(function (i) { return flat[i]; }).join(sep); };
     g.words = function (c) { return idx(c).map(function (i) { return show(flat[i]); }); };
@@ -179,17 +273,31 @@
     function make(f, d) {
       var L = d.length, ns = H._core.order2nside(L), ip = H.pathToNest(f, d), c = H.nestCentre(ip, L);
       var ring = H.cellCorners(id, c[0], c[1], L, 1).slice(0, 4);
-      return { k: f + ':' + d.join(''), L: L, f: f, d: d, s: d[L - 1], ring: ring, c: c, ns: ns };
+      return { k: f + ':' + d.join(''), L: L, f: f, d: d, s: L ? d[L - 1] : f >> 2, ring: ring, c: c, ns: ns };
     }
     function hexed(c, dl) { return (id === 'hphex' && c.L % 2 === 0 && dl % 2 === 0) ? dl / 2 : (id === 'hp64' && c.L % 3 === 0 && dl % 3 === 0) ? dl / 3 : 0; }
-    add(id, { name: name, group: 'HEALPix', min: 1, max: 26, four: true, modes: [0, 1, 2, 3],
+    add(id, { name: name, group: 'HEALPix', min: 0, max: 26, deep: global.Decimal && global.GeoPrecision ? 138 : 26, four: true, modes: [0, 1, 2, 3],
+      anchor: function (lat, lon) {
+        var N = this.deep + (this.deep > 26 ? 45 : 0), p = H.nestPath(H.nestIndex(lat, lon, N), N), F = frameAt(lat, lon), K = 18, d = p.digits.slice(0, K);
+        var row = 1 - (p.f >> 2), col = p.f % 4, A0 = row + col + (row < 0 ? 1 : 0), at0 = [A0, row - A0];
+        function of(a, b) { var q = a + b; return q > 1 || q < -1 ? -1 : q === 1 ? (((a - 1) % 4) + 4) % 4 : (4 + 4 * -q) + ((a % 4) + 4) % 4; }
+        // how the face lies here, from the middles of four neighbouring order 19 cells
+        var m = [0, 1, 2].map(function (q) { return F.to(H.nestCentre(H.pathToNest(p.f, d.concat(q)), K + 1)); }), z = Math.pow(2, K + 1), e = function (q) { return [(m[q][0] - m[0][0]) * z, (m[q][1] - m[0][1]) * z]; };
+        return anchored({ side: 2, nest: true, x: p.digits.map(function (v) { return v & 1; }), y: p.digits.map(function (v) { return v >> 1; }), e1: e(1), e2: e(2),
+          // Faces lie on a lattice: north ones where a + b = 1, middle ones 0, south ones -1; four across and four back is once round.
+          faces: 12, reach: [4, 4], round: function (a, b) { return (a - b) / 8; }, face: function (a, b) { return of(at0[0] + a, at0[1] + b); }, plane: [at0[0] - 0.5, at0[1] - 0.5], name: function (c, xs, ys) {
+          var both = null, get = function () { return both || (both = [xs(), ys()]); };
+          lazy(c, 'f', function () { var q = get(); return of(at0[0] + q[0].over, at0[1] + q[1].over); });
+          lazy(c, 'd', function () { var q = get(); return Array.from(q[0], function (x, l) { return x + 2 * q[1][l]; }); }); lazy(c, 's', function () { return c.L ? c.d[c.L - 1] : c.f >> 2; }); return c;
+        } });
+      },
       disp: function (c, mode) {
         var o = options(mode), p = { f: c.f, digits: c.d };
         if (mode & 1) p = H._perm.permutePath(p.f, p.digits, o.pass, o.shuffleFn);
         if (mode & 2) p = H._perm.obfuscatePathV2(p.f, p.digits, 'encode', o.shuffleFn);
         return { f: p.f, d: p.digits };
       },
-      levelName: function (L) { return 'order ' + L; },
+      levelName: function (L) { return L ? 'order ' + L : 'base cell'; },
       at: function (lat, lon, L) { var p = H.nestPath(H.nestIndex(lat, lon, L), L); return make(p.f, p.digits); },
       sub: function (c, L) {
         var n = Math.pow(4, L - c.L), out = [];
@@ -341,6 +449,7 @@
     return true;
   }
   function widthOf(g, lat, lon, L) {
+    if (L > g.max) return g.anchor(lat, lon).width(L);
     var c = g.at(lat, lon, L); if (!c) return NaN;
     var F = frameAt(c.c[0], c.c[1]); return Math.sqrt(Math.abs(area(c.ring.map(F.to))));
   }
@@ -360,38 +469,43 @@
       if (s.code & 1 && !PASS) throw new Error('Type a passphrase to show passphrase codes.');
     });
     var Ls = shows.map(function (s) { return s.level; }).filter(function (v, i, a) { return a.indexOf(v) === i; }).sort(function (a, b) { return a - b; });
-    var root = g.at(o.lat, o.lon, Ls[0]);
+    var A = o.exact && g.anchor ? g.anchor(o.lat, o.lon) : null, pinned = function (L) { return A ? A.at(L) : g.at(o.lat, o.lon, L); };
+    if (!A && Ls[Ls.length - 1] > g.max) throw new Error('Only the video goes this deep.');
+    var root = pinned(Ls[0]);
     if (!root) throw new Error(g.name + ' doesn\u2019t cover this place.');
     g.hold = true;
     try {
-      var c0 = root.c, F = frameAt(c0[0], c0[1]), k = o.factor || 1;
-      if (o.wide) k = o.wide / widthOf(g, o.lat, o.lon, Ls[0]);
+      var c0 = o.exact ? [o.lat, o.lon] : root.c, F = frameAt(c0[0], c0[1]), k = o.factor || 1;
+      if (o.wide) k = o.wide / (A ? A.width(Ls[0]) : widthOf(g, o.lat, o.lon, Ls[0]));
       var prep = function (c, L, i) {
-        c.L = L; c.i0 = i; c.P = c.ring.map(function (q) { var p = F.to(q); return [p[0] * k, p[1] * k]; });
+        c.L = L; c.i0 = i; c.P = (c.at || c.ring.map(F.to)).map(function (p) { return [p[0] * k, p[1] * k]; });
         if (area(c.P) < 0) c.P.reverse();
         c.m = middle(c.P); return c;
       };
       var cut = null, sets = {}; sets[Ls[0]] = [prep(root, Ls[0], 0)];
       root.fill = 0; root.up = null;
       for (var n = 1; n < Ls.length; n++) {
-        var par = sets[Ls[n - 1]], L = Ls[n], one = g.sub(par[0], L), pin = o.scope === 'pin';
+        if (A && o.film && o.film.fade) { sets[Ls[n]] = [prep(pinned(Ls[n]), Ls[n], 0)]; continue; }   // cells() gives the rest
+        var par = sets[Ls[n - 1]], L = Ls[n], sub = function (c) { return A ? A.sub(c, L) : g.sub(c, L); }, one = sub(par[0]), pin = o.scope === 'pin';
         if (!one) throw new Error('Too many cells between ' + g.levelName(Ls[n - 1]) + ' and ' + g.levelName(L) + '. Add a level in between.');
         if (!pin && !o.film && one.length * par.length > MAX_ALL && par.length > 1) {
           pin = true; notes.push('From ' + g.levelName(Ls[n - 1]) + ' only the cell under the pin splits: splitting them all would make ' + (one.length * par.length).toLocaleString() + ' cells.');
         }
         var who = par;
         if (pin && par.length > 1) {
-          var key = g.at(o.lat, o.lon, Ls[n - 1]).k, hit = par.filter(function (c) { return c.k === key; })[0];
+          var key = pinned(Ls[n - 1]).k, hit = par.filter(function (c) { return c.k === key; })[0];
           if (!hit) { var q = F.to([o.lat, o.lon]); hit = par.slice().sort(function (a, b) { return Math.hypot(a.m[0] - q[0] * k, a.m[1] - q[1] * k) - Math.hypot(b.m[0] - q[0] * k, b.m[1] - q[1] * k); })[0]; }
           who = [hit];
         }
         var all = [], film = o.film && !pin;
         if (film) {
           who = par.length < 2 ? par : par.filter(function (p) { return (p.see = o.film.see(p, L)); });
-          var most = Math.max(1, Math.floor(o.film.cap / one.length));
+          // up to cap cells for those in view on the way down; those seen only on the way
+          // back share what is left of the smaller cap2
+          var ways = who.filter(function (p) { return p.see === 1; }).length, most = Math.max(1, Math.min(Math.floor(o.film.cap / one.length), Math.max(ways, Math.floor((o.film.cap2 || o.film.cap) / one.length))));
           if (who.length > most) {                           // keep those nearest the pin
             var z = F.to([o.lat, o.lon]).map(function (v) { return v * k; }), d2 = function (c) { return Math.hypot(c.m[0] - z[0], c.m[1] - z[1]); };
-            var onWay = who.filter(function (p) { return p.see === 1; }).length > most;
+            var onWay = ways > most;
             if (!cut || (onWay && !cut.onWay)) cut = { L: L, onWay: onWay };
             var keep = new Set(who.slice().sort(function (a, b) { return a.see - b.see || d2(a) - d2(b); }).slice(0, most)); who = who.filter(function (p) { return keep.has(p); });
           }
@@ -400,7 +514,7 @@
         }
         who.forEach(function (p) {
           p.covered = !film && who.length < par.length ? 'one' : 'all';
-          (p === par[0] ? one : g.sub(p, L)).forEach(function (c) { c.up = p; c.fill = g.four ? c.s : (c.s % 2) + 2 * (p.fill % 2); all.push(c); });
+          (p === par[0] ? one : sub(p)).forEach(function (c) { c.up = p; c.fill = g.four ? c.s : (c.s % 2) + 2 * (p.fill % 2); all.push(c); });
         });
         sets[L] = all.map(function (c, i) { return prep(c, L, i); });
       }
@@ -409,11 +523,12 @@
         'On the way back out, only the cells nearest the pin still show ' + g.levelName(cut.L) + (cut.L === Ls[Ls.length - 1] ? '.' : ' and finer.'));
 
       // Neighbours of the start cell: step a little out over every side and corner.
-      var near = [], seen = {}; seen[root.k] = 1;
+      var near = [], world = false, seen = {}; seen[root.k] = 1;
       if (o.neighbours !== false) {
         var R = sets[Ls[0]][0], out = [];
         R.P.forEach(function (p, i) { var b = R.P[(i + 1) % R.P.length]; out.push(p, [(p[0] + b[0]) / 2, (p[1] + b[1]) / 2]); });
-        out.forEach(function (p) {
+        if (A) { world = A.world(Ls[0]); near = (world ? world.filter(function (c) { return c.di || c.dj; }) : A.near(Ls[0])).map(function (c) { return prep(c, Ls[0], 0); }); world = !!world; }
+        else out.forEach(function (p) {
           var v = [R.m[0] + (p[0] - R.m[0]) * 1.08, R.m[1] + (p[1] - R.m[1]) * 1.08], ll = F.from([v[0] / k, v[1] / k]);
           var c = null; try { c = g.at(ll[0], ll[1], Ls[0]); } catch (e) {}
           if (c && !seen[c.k]) { seen[c.k] = 1; near.push(prep(c, Ls[0], 0)); }
@@ -518,7 +633,20 @@
     var layers = [];                                         // one picture for each level and kind of code shown
     Ls.forEach(function (L) { [0, 1, 2, 3].forEach(function (m) { if (units.some(function (u) { return u.L === L && u.plates[m]; })) layers.push({ id: L + (m ? '_' + m : ''), L: L, m: m, rank: Ls.indexOf(L) }); }); });
     if (g.heavy && Ls.length > 1 && S.some(function (s) { return s.code & 2; })) notes.push('Obfuscation never changes the last ' + (g.sep ? 'word' : 'symbol') + ', which is all that fits here, so the cells look the same as without it. A smaller grid such as Alphanumeric shows it better.');
-    return { g: g, o: o, layers: layers, anim: many, levels: Ls, sets: sets, root: sets[Ls[0]][0], near: near, units: units, still: still, marks: marks, total: total, factor: k,
+    // Cells wanted while fading: made when first seen, and kept while they may be again.
+    var made = new Map(), kept = 0;
+    function cellAt(L, i, j) {
+      if (L === Ls[0] && !i && !j) return root;
+      var M = made.get(L), k = i + ':' + j; if (!M) made.set(L, M = new Map()); var c = M.get(k); if (c) return c;
+      c = A.make(L, i, j); c.P = c.at.map(function (p) { return [p[0] * k0, p[1] * k0]; }); if (area(c.P) < 0) c.P.reverse(); c.m = middle(c.P);
+      var r = Ls.indexOf(L); c.fill = g.four ? c.s : c.s % 2 + (r > 0 ? 2 * (parity(A.up(c, Ls[r - 1])) % 2) : 0); M.set(k, c); kept++; return c;
+    }
+    function parity(p) { return cellAt(p.L, p.di, p.dj).s; }
+    var k0 = k, ready = A && {
+      cells: function (L, Q, most) { return A.view(L, Q.map(function (q) { return [q[0] / k0, q[1] / k0]; }), world ? null : Ls[0], cellAt, most); },
+      tidy: function (L) { if (kept > 9e4) made.forEach(function (M, l) { if (Math.abs(Ls.indexOf(l) - Ls.indexOf(L)) > 2) { kept -= M.size; made.delete(l); } }); }
+    };
+    return { g: g, o: o, cells: ready ? ready.cells : null, tidy: ready ? ready.tidy : null, world: world, plane: A && A.plane, bend: A && A.bend, under: function (L) { return A ? sets[L].filter(function (c) { return !c.di && !c.dj; })[0] : null; }, layers: layers, anim: many, levels: Ls, sets: sets, root: sets[Ls[0]][0], near: near, units: units, still: still, marks: marks, total: total, factor: k,
              width: W, box: box, centre: c0, frame: F, notes: notes, count: Ls.reduce(function (a, L) { return a + sets[L].length; }, 0) };
   }
   function scaleAt(K, t) {
@@ -585,17 +713,25 @@
     x.save(); x.font = FONT;
     if (!k.rank) {
       if (look.big || look.small) { add(best(x, P, m, pieces(sc, c, k.mode), side * 0.05, side * 0.3, a), side * 0.05); }
-      add(best(x, P, m, [[sc.g.levelName(k.L) + ['', ', passphrase', ', obfuscated', ', passphrase + obfuscated'][k.mode]]], -side * 0.3, side * 0.07, a), -side * 0.3);
+      if (!sc.world || c === sc.root) add(best(x, P, m, [[sc.g.levelName(k.L) + ['', ', passphrase', ', obfuscated', ', passphrase + obfuscated'][k.mode]]], -side * 0.3, side * 0.07, a), -side * 0.3);
     } else if (k.whole) add(best(x, P, m, pieces(sc, c, k.mode), 0, side * 0.45, a), 0);
     else {
       if (look.big) add(best(x, P, m, breaks(big.split(sc.g.gap || ' '), sc.g.gap || ' ', 3), solo ? 0 : side * 0.13, side * (solo ? 0.6 : 0.42), a), solo ? 0 : side * 0.13);
-      if (k.full) { var s = best(x, P, m, pieces(sc, c, k.mode), look.big ? -side * 0.2 : 0, side * (look.big ? 0.1 : 0.4), a); if (s.s * sharp > 7) add(s, look.big ? -side * 0.2 : 0); }
+      if (k.film && k.full && look.big) {
+        // A long code over several lines hangs from a fixed height, clear of the letter above.
+        var top = null; pieces(sc, c, k.mode).forEach(function (l) {
+          for (var z = side * 0.1, i = 0; i < 30; i++, z *= 0.93) { var up = -side * 0.14 - z * (0.45 + 0.56 * (l.length - 1)); if (l.length < 2) up = Math.min(up, -side * 0.2); if (fit(x, P, m, l, up, z, a) === z) break; }
+          if (i < 30 && (!top || z > top.s * 1.08)) top = { s: z, lines: l, up: up };
+        });
+        if (top) add(top, top.up);
+      } else if (k.full) { var s = best(x, P, m, pieces(sc, c, k.mode), look.big ? -side * 0.2 : 0, side * (look.big ? 0.1 : 0.4), a); if (s.s * sharp > 7) add(s, look.big ? -side * 0.2 : 0); }
     }
     x.restore(); return out;
   }
   // Draws one label, with the canvas set to metres and its origin at the cell's middle.
-  function letter(x, b, look) {
-    x.save(); x.rotate(look.turn || 0); x.scale(b.s / 100, b.s / 100);
+  // z: pixels a metre, for a canvas set to pixels.
+  function letter(x, b, look, z) {
+    z = b.s * (z || 1) / 100; x.save(); x.rotate(look.turn || 0); x.scale(z, z);
     x.font = FONT; x.textBaseline = 'middle';
     b.lines.forEach(function (l, i) {
       var yy = -b.up * 100 / b.s - ((b.lines.length - 1) / 2 - i) * 112 + 6;
@@ -608,10 +744,10 @@
      when first needed. Every cell carries its whole code here, however many there are;
      quick, for the small preview, leaves that out where obfuscation makes it slow. */
   function inks(sc, look, quick) {
-    var x = document.createElement('canvas').getContext('2d'), all = new Map(), how = {};
+    var x = document.createElement('canvas').getContext('2d'), all = new WeakMap(), how = {};
     sc.layers.forEach(function (Y) {
       var cs = sc.sets[Y.L], whole = Y.rank && Y.m & 2 && !sc.g.heavy && look.big, dl = Y.rank ? Y.L - sc.levels[Y.rank - 1] : 0;
-      var k = { L: Y.L, rank: Y.rank, mode: Y.m, whole: whole, full: !whole && look.small && (sc.o.film && !(quick && sc.g.heavy && Y.m & 2) || cs.length <= 256 || !Y.rank) };
+      var k = { L: Y.L, film: !!sc.o.film, rank: Y.rank, mode: Y.m, whole: whole, full: !whole && look.small && (sc.o.film && !(quick && sc.g.heavy && Y.m & 2) || cs.length <= 256 || !Y.rank) };
       how[Y.id] = function (c) {
         var ys = c.P.map(function (p) { return p[1]; }), h = Math.max.apply(null, ys) - Math.min.apply(null, ys);
         return labels(x, sc, look, c, Y.rank && !whole ? sc.g.tail(display(sc.g, c, Y.m), dl) : null, k, 512 / h);
@@ -810,67 +946,188 @@
 
   // ── Drawing, for the preview and stills ──────────────────────────────
   /* Draws the scene at time t: s pixels a metre, (cx, cy) where the start cell's
-     centre goes, a the turn in radians clockwise. cv: the pictures from atlases(), or
-     for the video { inks, W, H }: labels drawn as letters, cells out of the W by H frame
-     skipped. */
+     centre goes, a the turn in radians clockwise. */
   function draw(ctx, sc, cv, look, t, s, cx, cy, a) {
-    var ink = cv.inks, ca = Math.cos(a), sa = Math.sin(a), lowest = -1e9;
-    // Is a split under way between two levels at or below a cell's own? Then the cell is
-    // giving way to its children, about its own middle.
-    if (ink) sc.marks.forEach(function (m, i) { var n = sc.marks[(i + 1) % sc.marks.length], end = i + 1 < sc.marks.length ? n.from : sc.total; if (t >= m.to && t < end) lowest = Math.min(m.level, n.level); });
-    function off(x, y, r) { var X = cx + (x * ca + y * sa) * s, Y = cy + (x * sa - y * ca) * s; r = r * s + 2; return X < -r || Y < -r || X > cv.W + r || Y > cv.H + r; }
-    function cell(c, md, o, v) {
-      if (c.far == null) c.far = Math.max.apply(null, c.P.map(function (p) { return Math.hypot(p[0] - c.m[0], p[1] - c.m[1]); }));
-      if (off(o[0] + (c.m[0] - o[0]) * v, o[1] + (c.m[1] - o[1]) * v, c.far * v)) return;
-      ctx.save(); ctx.translate(c.m[0] - o[0], o[1] - c.m[1]);
-      if (look.opacity > 0) {
-        // solid cells lap over half a pixel, so nothing shows between them
-        ctx.beginPath(); c.P.forEach(function (p) { ctx.lineTo(p[0] - c.m[0], c.m[1] - p[1]); }); ctx.closePath();
-        ctx.globalAlpha = look.opacity; ctx.fillStyle = look.fills[c.fill % 4]; ctx.fill();
-        if (look.opacity === 1) { ctx.strokeStyle = ctx.fillStyle; ctx.lineWidth = 1 / (s * v); ctx.lineJoin = 'miter'; ctx.stroke(); }
-        ctx.globalAlpha = 1;
-      }
-      // Labels fade in between 2 and 4 pixels high, so none pops.
-      if (c.far * s * v > 3) ink.get(c, md).forEach(function (b) { var px = b.s * s * v; if (px <= 2) return; ctx.globalAlpha = Math.min(1, (px - 2) / 2); letter(ctx, b, look); });
-      ctx.restore();
-    }
     var fx = sc.fx && sc.fxw === look.weight ? sc.fx : (sc.fxw = look.weight, sc.fx = fixed(sc, look.weight));
     function polys(list, colour) { ctx.fillStyle = colour; ctx.beginPath(); list.forEach(function (P) { P.forEach(function (p, i) { i ? ctx.lineTo(p[0], -p[1]) : ctx.moveTo(p[0], -p[1]); }); ctx.closePath(); }); ctx.fill('nonzero'); }
     ctx.save(); ctx.translate(cx, cy); ctx.rotate(a); ctx.scale(s, s);
-    /* The video's lines are true to size until a zoom would make them cover the labels:
-       then they hold at a share of the frame, the coarser levels a little heavier. */
-    function wide(rank, metres) { return Math.min(metres, Math.min(cv.W, cv.H) * 0.0045 * look.weight * (1 + 0.35 * (sc.levels.length - 1 - rank)) / s); }
-    function edges(cells, w, colour) { ctx.strokeStyle = colour; ctx.lineWidth = w; ctx.lineJoin = 'miter'; ctx.beginPath(); cells.forEach(function (c) { c.P.forEach(function (p, i) { i ? ctx.lineTo(p[0], -p[1]) : ctx.moveTo(p[0], -p[1]); }); ctx.closePath(); }); ctx.stroke(); }
     // The fixed parts close up about the start cell's middle when a step shows nothing.
     var sv = scaleAt(sc.still, t), rm = sc.root.m;
     function kept(paint) { if (sv < 0.01) return; ctx.save(); ctx.translate(rm[0], -rm[1]); ctx.scale(sv, sv); ctx.translate(-rm[0], rm[1]); paint(); ctx.restore(); }
-    kept(function () { if (ink) edges(sc.near, wide(0, lineWidth(sc.width, look.weight)), look.line); else polys(fx.near, look.line); });
+    kept(function () { polys(fx.near, look.line); });
     sc.units.forEach(function (u) {
       Object.keys(u.plates).forEach(function (md) {
       var v = scaleAt(u.plates[md], t); if (v < 0.01) return;
-      var o = ink && u.o2 && lowest >= u.L ? u.o2 : u.o;
-      ctx.save(); ctx.translate(o[0], -o[1]); ctx.scale(v, v);
-      if (ink) u.cells.forEach(function (c) { cell(c, +md, o, v); });
-      else u.cells.forEach(function (c) { var T = c.tiles[md], b = T.box; ctx.drawImage(cv[u.L + (+md ? '_' + md : '')], T.u, T.v, T.px, T.px, c.m[0] - u.o[0] + b[0], -(c.m[1] - u.o[1]) - b[3], b[2] - b[0], b[3] - b[1]); });
+      ctx.save(); ctx.translate(u.o[0], -u.o[1]); ctx.scale(v, v);
+      u.cells.forEach(function (c) { var T = c.tiles[md], b = T.box; ctx.drawImage(cv[u.L + (+md ? '_' + md : '')], T.u, T.v, T.px, T.px, c.m[0] - u.o[0] + b[0], -(c.m[1] - u.o[1]) - b[3], b[2] - b[0], b[3] - b[1]); });
       ctx.restore(); });
     });
     for (var r = sc.levels.length - 1; r > 0; r--) sc.units.forEach(function (u) {
       if (u.rank !== r) return; var v = scaleAt(u.line, t); if (v < 0.01) return;
-      if (ink) {
-        if (u.far == null) u.far = u.cells.reduce(function (m, c) { return c.P.reduce(function (n, p) { return Math.max(n, Math.hypot(p[0] - u.o[0], p[1] - u.o[1])); }, m); }, 0) * 1.05;
-        if (off(u.o[0], u.o[1], u.far * v)) return;
-      }
       var full = lineWidth(Math.sqrt(area(u.cells[0].P)), look.weight);
-      if (!ink) u.lp = u.lw === look.weight ? u.lp : (u.lw = look.weight, outline(u.cells, full));
-      ctx.save(); ctx.translate(u.o[0], -u.o[1]); ctx.scale(v, v); ctx.translate(-u.o[0], u.o[1]); if (ink) edges(u.cells, wide(r, full), look.line); else polys(u.lp, look.line); ctx.restore();
+      u.lp = u.lw === look.weight ? u.lp : (u.lw = look.weight, outline(u.cells, full));
+      ctx.save(); ctx.translate(u.o[0], -u.o[1]); ctx.scale(v, v); ctx.translate(-u.o[0], u.o[1]); polys(u.lp, look.line); ctx.restore();
     });
     kept(function () {
-    if (ink) edges([sc.root], wide(-1, lineWidth(sc.width, look.weight) * 1.7), look.frame); else polys(fx.frame, look.frame);
+    polys(fx.frame, look.frame);
     if (sc.o.north !== false) polys(fx.north, look.frame);
     });
     ctx.restore();
   }
 
-  global.GeosonifyGroundGrid = { VERSION: VERSION, GRIDS: GRIDS, init: init, build: build, atlases: atlases, inks: inks, usdz: usdz, usda: usda, draw: draw, setPass: setPass, shuffle: shuffle, display: display, scaleAt: scaleAt,
+  /* The video's drawing. Everything is worked out here in pixels, in doubles, and cut to
+     the frame before the canvas sees it: a dive passes edges 1e40 pixels long.
+     v: { x, y: metres in the middle of the frame, s: pixels a metre }. */
+  function shoot(ctx, sc, ink, look, t, v, W, H, a, map, stage) {
+    var ca = Math.cos(a), sa = Math.sin(a), M = Math.min(W, H), lowest = -1e9, pad = 80;
+    if (sc.fxw !== look.weight || !sc.fx) { sc.fxw = look.weight; sc.fx = fixed(sc, look.weight); }
+    // Is a split under way between two levels at or below a cell's own? Then the cell is
+    // giving way to its children, about its own middle.
+    sc.marks.forEach(function (m, i) { var n = sc.marks[(i + 1) % sc.marks.length], end = i + 1 < sc.marks.length ? n.from : sc.total; if (t >= m.to && t < end) lowest = Math.min(m.level, n.level); });
+    var B = sc.bend ? sc.bend(W / v.s / sc.factor) : [1, 0, 0, 1], m0 = ca * B[0] + sa * B[2], m1 = ca * B[1] + sa * B[3], m2 = sa * B[0] - ca * B[2], m3 = sa * B[1] - ca * B[3];
+    var stretch = sc.bend ? Math.max(1, Math.hypot(B[0], B[1], B[2], B[3]) / Math.SQRT2 * 1.42) : 1;   // the most a length can grow in the bend
+    function pix(p, o, z) { var x = (z === 1 ? p[0] : o[0] + (p[0] - o[0]) * z) - v.x, y = (z === 1 ? p[1] : o[1] + (p[1] - o[1]) * z) - v.y;   // at full size o, which may be far off, would only cost digits
+      return [W / 2 + (m0 * x + m1 * y) * v.s, H / 2 + (m2 * x + m3 * y) * v.s]; }
+    function off(q, r) { return !(q[0] > -r && q[1] > -r && q[0] < W + r && q[1] < H + r); }
+    function far(c) { return stretch * raw(c); }
+    function raw(c) { return c.far == null ? (c.far = Math.max.apply(null, c.P.map(function (p) { return Math.hypot(p[0] - c.m[0], p[1] - c.m[1]); }))) : c.far; }
+    function wideOf(c) { return c.wd == null ? (c.wd = Math.sqrt(area(c.P))) : c.wd; }
+    function cut(Q) {                                         // a polygon, to a little beyond the frame
+      [[0, -pad, 1], [0, W + pad, -1], [1, -pad, 1], [1, H + pad, -1]].forEach(function (e) {
+        var k = e[0], out = []; Q.forEach(function (p, i) {
+          var q = Q[(i + 1) % Q.length], A = (p[k] - e[1]) * e[2] >= 0, B = (q[k] - e[1]) * e[2] >= 0; if (A) out.push(p);
+          if (A !== B) { var f = (e[1] - p[k]) / (q[k] - p[k]), w = [0, 0]; w[k] = e[1]; w[1 - k] = p[1 - k] + (q[1 - k] - p[1 - k]) * f; out.push(w); }
+        }); Q = out;
+      }); return Q;
+    }
+    function big(Q) { return Q.some(function (p) { return Math.abs(p[0]) > 2e4 || Math.abs(p[1]) > 2e4; }); }
+    function trace(Q) { Q.forEach(function (p, i) { i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1]); }); if (Q.length) ctx.closePath(); }
+    function side(p, q, g) {                                  // one edge of a huge cell, cut to the frame
+      var u0 = 0, u1 = 1, d = [q[0] - p[0], q[1] - p[1]], lo = [-g, -g], hi = [W + g, H + g];
+      for (var k = 0; k < 2; k++) {
+        if (d[k] === 0) { if (p[k] < lo[k] || p[k] > hi[k]) return; continue; }
+        var x = (lo[k] - p[k]) / d[k], y = (hi[k] - p[k]) / d[k]; u0 = Math.max(u0, Math.min(x, y)); u1 = Math.min(u1, Math.max(x, y));
+      }
+      if (u0 >= u1) return;
+      // from the nearer end each time, so a long edge keeps its place
+      var at = function (u) { return u < 0.5 ? [p[0] + d[0] * u, p[1] + d[1] * u] : [q[0] - d[0] * (1 - u), q[1] - d[1] * (1 - u)]; }, A = at(u0), B = at(u1);
+      ctx.moveTo(A[0], A[1]); ctx.lineTo(B[0], B[1]);
+    }
+    /* Lines are true to size in the middle range of sizes, and otherwise held to a share of
+       the frame, so that they neither vanish nor cover the labels. Coarser ones are a
+       little heavier. */
+    function thick(c, z, more) {
+      var w = wideOf(c) * v.s * z, k = wideOf(c) / sc.factor, real = 0.0125 * Math.sqrt(Math.min(50, Math.max(0.02, k))) * (k < 0.02 ? k / 0.02 : k > 50 ? k / 50 : 1) * sc.factor * v.s * z;
+      var most = M * 0.0045 * (1 + 0.35 * Math.min(3, Math.max(0, Math.log(w / (0.3 * M)) / Math.log(6)))) * (more || 1);
+      return look.weight * Math.min(0.08 * w, Math.max(M * 0.0012, Math.min(most, real * (more || 1))));
+    }
+    function edges(cells, o, z, colour, more) {
+      var any = false; ctx.beginPath();
+      cells.forEach(function (c) {
+        if (off(pix(c.m, o, z), far(c) * v.s * z + 10)) return; any = true;
+        var Q = c.P.map(function (p) { return pix(p, o, z); });
+        if (!big(Q)) trace(Q); else Q.forEach(function (p, i) { side(p, Q[(i + 1) % Q.length], pad); });
+      });
+      if (any) { ctx.strokeStyle = colour; ctx.lineWidth = thick(cells[0], z, more); ctx.lineJoin = 'miter'; ctx.stroke(); }
+    }
+    function plate(c, o, z, alpha) {
+      var Q = c.P.map(function (p) { return pix(p, o, z); }); if (big(Q)) Q = cut(Q);
+      ctx.globalAlpha = alpha; ctx.fillStyle = look.fills[c.fill % 4]; ctx.beginPath(); trace(Q); ctx.fill();
+      // solid cells lap over half a pixel, so nothing shows between them
+      if (alpha === 1) { ctx.strokeStyle = ctx.fillStyle; ctx.lineWidth = 1; ctx.lineJoin = 'miter'; ctx.stroke(); }
+      ctx.globalAlpha = 1; return Q;
+    }
+    // Labels fade in between 2 and 4 pixels high, so none pops.
+    function words(c, md, q, z, alpha) {
+      var R = raw(c) * v.s * z; if (R <= 3 || R >= 30 * M) return;
+      if (stage && sc.g.heavy && (md & 2)) { var lim = Math.max(16, 0.03 * M); if (R <= lim) return; alpha *= Math.min(1, (R / lim - 1) * 3); }   // slow to work out, so not while too small to read
+      ink.get(c, md).forEach(function (b) {
+        var px = b.s * v.s * z; if (px <= 2) return;
+        ctx.save(); ctx.translate(q[0], q[1]); ctx.rotate(a); ctx.globalAlpha = alpha * Math.min(1, (px - 2) / 2); letter(ctx, b, look, v.s * z); ctx.restore();
+      });
+    }
+    // Where the grid covers the whole world, the coast keeps to it.
+    function globe() { ctx.beginPath(); [sc.root].concat(sc.near).forEach(function (c) { var Q = c.P.map(function (p) { return pix(p, sc.root.m, 1); }); trace(big(Q) ? cut(Q) : Q); }); ctx.clip(); }
+    // Coastlines: land behind the grid, a tint of it on the cells, and the coast itself over them.
+    var V = { x: v.x, y: v.y, s: v.s, m: [m0, m1, m2, m3], W: W, H: H }, sea = map ? map.coast.strength(W / v.s / sc.factor) : 0;
+    function land(alpha, colour) { ctx.globalAlpha = sea * alpha; ctx.fillStyle = colour; ctx.beginPath(); map.coast.trace(ctx, sc, V, true); ctx.fill('evenodd'); if (alpha === 1) { ctx.strokeStyle = colour; ctx.lineWidth = 1; ctx.stroke(); } ctx.globalAlpha = 1; }
+    function coast() { ctx.save(); if (sc.world) globe(); ctx.globalAlpha = sea; ctx.strokeStyle = map.line; ctx.lineWidth = M * 0.0028; ctx.lineJoin = ctx.lineCap = 'round'; ctx.beginPath(); map.coast.trace(ctx, sc, V, false); ctx.stroke(); ctx.restore(); }
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    if (sea && map.land && !(sc.world && stage)) { ctx.save(); if (sc.world) globe(); land(1, map.land); ctx.restore(); }
+    if (stage) return reveal();
+    var sv = scaleAt(sc.still, t), rm = sc.root.m;
+    if (sea) coast();
+    if (sv >= 0.01) edges(sc.near.concat(), rm, sv, look.line);
+    // Level by level: cells, then any coast over them, then their labels.
+    sc.levels.forEach(function (L, rank) {
+      var shown = [], cover = [];
+      sc.units.forEach(function (u) {
+        if (u.rank !== rank) return;
+        Object.keys(u.plates).forEach(function (md) {
+          var z = scaleAt(u.plates[md], t); if (z < 0.01) return;
+          var o = u.o2 && lowest >= u.L ? u.o2 : u.o;
+          u.cells.forEach(function (c) {
+            var q = pix(c.m, o, z); if (off(q, far(c) * v.s * z + 2)) return;
+            if (look.opacity > 0) { var Q = plate(c, o, z, look.opacity); if (sea && map.land) cover.push(Q); }
+            if (sea) shown.push([c, +md, q, z]); else words(c, +md, q, z, 1);
+          });
+        });
+      });
+      if (!shown.length) return;
+      if (cover.length) { ctx.save(); ctx.beginPath(); cover.forEach(trace); ctx.clip(); land(0.3, map.line); ctx.restore(); }
+      coast(); shown.forEach(function (s) { words(s[0], s[1], s[2], s[3], 1); });
+    });
+    for (var r = sc.levels.length - 1; r > 0; r--) sc.units.forEach(function (u) {
+      if (u.rank !== r) return; var z = scaleAt(u.line, t); if (z >= 0.01) edges(u.cells, u.o, z, look.line);
+    });
+    if (sv >= 0.01) {
+      edges([sc.root], rm, sv, look.frame, 1.7);
+      if (sc.o.north !== false && !sc.world) { ctx.fillStyle = look.frame; ctx.beginPath(); sc.fx.north.forEach(function (P) { trace(cut(P.map(function (p) { return pix(p, rm, sv); }))); }); ctx.fill('nonzero'); }
+    }
+    return sv;
+
+    /* Fading. stage: { i, j: the steps we are between, e: how far, 0 to 1, views }. A finer
+       level goes over a coarser one that stays solid beneath it, so nothing shows through. */
+    function reveal() {
+      var S = sc.marks, p = S[stage.i], q = S[stage.j], ease = function (x) { x = Math.max(0, Math.min(1, x)); return x * x * (3 - 2 * x); }, e = ease(stage.e), Ls = sc.levels;
+      var there = (p.none ? 0 : 1) + ((q.none ? 0 : 1) - (p.none ? 0 : 1)) * e, from = p.none ? q : p, to = q.none ? p : q;
+      if (there <= 0 || (p.none && q.none)) return 0;
+      var hw = W / 2 / v.s, hh = H / 2 / v.s, D = m0 * m3 - m1 * m2, box = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(function (c) { var X = c[0] * hw, Y = c[1] * hh; return [v.x + (m3 * X - m1 * Y) / D, v.y + (m0 * Y - m2 * X) / D]; });
+      var wide = Ls.map(function (L) { return wideOf(sc.under(L) || sc.sets[L][0]); });
+      // How far in each level is. One whose cells are still specks waits, unless that is how its own step shows it.
+      var on = Ls.map(function (L, r) {
+        var x = (L <= from.level ? 1 : 0) + ((L <= to.level ? 1 : 0) - (L <= from.level ? 1 : 0)) * e; if (!r || !x) return x;
+        var w = wide[r] * v.s, hi = 0.028 * M, lo = 0.012 * M; S.forEach(function (m, i) { if (m.level === L) { var ws = wide[r] * stage.views[i].s; if (ws * 0.9 < hi) { hi = ws * 0.9; lo = hi / 2; } } });
+        return x * ease(Math.log(w / lo) / Math.log(hi / lo));
+      });
+      var top = 0; on.forEach(function (x, r) { if (x > 0.004) top = r; });
+      var first = top; while (first > 0 && on[first] < 0.998) first--;
+      // Where some cells never split, they stay, label and all, beside those that do.
+      var split = null; if (!sc.cells) { first = 0; split = sc.split || (sc.split = new Set([].concat.apply([], Ls.map(function (L) { return sc.sets[L].map(function (c) { return c.up; }); })))); }
+      var got = Ls.map(function (L, r) {
+        if (r > top) return []; if (sc.cells) return sc.cells(L, box, 7e4) || [];
+        return sc.sets[L].filter(function (c) { return !off(pix(c.m, c.m, 1), far(c) * v.s + 2); });
+      });
+      for (var r = first; r <= top; r++) if (look.opacity > 0) { got[r].forEach(function (c) { var al = look.opacity < 1 && r < top && (!split || split.has(c)) ? look.opacity * (1 - on[r + 1]) : look.opacity; if (al > 0) plate(c, c.m, 1, al * (r > first ? on[r] : 1)); }); }
+      if (sea) {
+        if (map.land && look.opacity > 0) { ctx.save(); if (sc.world && sc.cells) globe(); else { var Q = sc.root.P.map(function (p) { return pix(p, sc.root.m, 1); }); if (big(Q)) Q = cut(Q); ctx.beginPath(); trace(Q); ctx.clip(); } land(0.3, map.line); ctx.restore(); }
+        coast();
+      }
+      if (!sc.world || !sc.cells) edges(sc.near, sc.root.m, 1, look.line);
+      for (r = top; r >= 0; r--) { if (wide[r] * v.s > 300 * M && r < top) break; if (!r && !sc.world) break; ctx.globalAlpha = on[r]; edges(got[r], sc.root.m, 1, look.line); }
+      ctx.globalAlpha = sc.world ? 1 - (on[1] || 0) : 1; if (ctx.globalAlpha > 0.01) edges([sc.root], sc.root.m, 1, look.frame, 1.7); ctx.globalAlpha = 1;
+      if (sc.o.north !== false && !sc.world) { ctx.fillStyle = look.frame; ctx.beginPath(); sc.fx.north.forEach(function (P) { trace(cut(P.map(function (p) { return pix(p, sc.root.m, 1); }))); }); ctx.fill('nonzero'); }
+      for (r = first; r <= top; r++) {
+        // the coarser label leaves in the first part of the fade, the finer arrives in the last
+        var al2 = r > first ? ease((on[r] - 0.35) / 0.65) : 1, go = r < top ? 1 - ease(on[r + 1] / 0.6) : 1; if (al2 * (split ? 1 : go) < 0.01) continue;
+        var kinds = {}; if (from.level === Ls[r]) kinds[from.code] = 1; if (to.level === Ls[r]) { if (from.level === Ls[r] && from.code !== to.code) { kinds[from.code] = 1 - ease(e / 0.6); kinds[to.code] = ease((e - 0.35) / 0.65); } else kinds[to.code] = 1; }
+        if (!Object.keys(kinds).length) { var m = S.filter(function (m) { return m.level === Ls[r]; })[0]; kinds[m.code] = 1; }
+        Object.keys(kinds).forEach(function (k) { if (kinds[k] > 0.01) got[r].forEach(function (c) { var f = al2 * kinds[k] * (!split || split.has(c) ? go : 1); if (f > 0.01) words(c, +k, pix(c.m, c.m, 1), 1, f); }); });
+      }
+      if (sc.tidy) sc.tidy(Ls[top]); return there;
+    }
+  }
+
+  global.GeosonifyGroundGrid = { VERSION: VERSION, GRIDS: GRIDS, init: init, build: build, atlases: atlases, inks: inks, usdz: usdz, usda: usda, draw: draw, shoot: shoot, fixed: fixed, setPass: setPass, shuffle: shuffle, display: display, scaleAt: scaleAt,
     widthOf: widthOf, frameAt: frameAt, area: area, middle: middle };
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -1,5 +1,5 @@
 /*
-  geosonify-ground-video.js  v0.2.1  — the ground grid as a video, for editing
+  geosonify-ground-video.js  v0.4  — the ground grid as a video, for editing
   (28 Dec 2026). Used by tools/ground-grid.html only; the app doesn't load it.
 
   WHAT IT DOES. Films a scene from geosonify-ground-grid.js from straight above,
@@ -20,36 +20,50 @@
   Between two views the frame's width changes by equal ratios, eased, and the point
   the two views share holds still on screen, so a dive neither swerves nor rushes.
 
+  With when: 'glide' it never stops: one zoom at a steady rate from the first step to
+  the last, centred on the pin, passing each step's view in the middle of that step.
+
   Around a step that shows nothing the camera holds while the grid leaves, then is
   already in the next step's place when it returns: the cut happens unseen.
+
+  THE SCALE BAR. True at the pin. Its length is the largest 1, 2 or 5 times a power
+  of ten that fits, so in a zoom it grows and then steps down.
 
   Frames are exact: frame i is time i / fps, whatever the computer's speed.
 */
 (function (global) {
   'use strict';
-  var VERSION = 'v0.2.1', GG = global.GeosonifyGroundGrid;
+  var VERSION = 'v0.4', GG = global.GeosonifyGroundGrid;
   // Editors' rates as fractions: 29.97 is 30000/1001.
   var RATES = { '24': [24000, 1000], '25': [25000, 1000], '29.97': [30000, 1001], '30': [30000, 1000], '50': [50000, 1000], '59.94': [60000, 1001], '60': [60000, 1000] };
 
   // ── The camera ───────────────────────────────────────────────────────
   function under(sc, L) {                                    // the cell of level L under the pin
+    var own = sc.under(L); if (own) return own;
     var cs = sc.sets[L], g = sc.g, key = null, q = sc.frame.to([sc.o.lat, sc.o.lon]).map(function (v) { return v * sc.factor; });
     try { key = g.at(sc.o.lat, sc.o.lon, L).k; } catch (e) {}
     return cs.filter(function (c) { return c.k === key; })[0] ||
       cs.reduce(function (a, b) { return Math.hypot(b.m[0] - q[0], b.m[1] - q[1]) < Math.hypot(a.m[0] - q[0], a.m[1] - q[1]) ? b : a; });
   }
-  /* o: { W, H, a: turn in radians, when: 'with' | 'after' | 'before' the split, secs, weight }
+  /* o: { W, H, a: turn in radians, when: 'with' | 'after' | 'before' the split | 'glide', secs, weight }
      Returns at(t) → { x, y: metres in the middle of the frame, s: pixels a metre }. */
   function camera(sc, steps, o) {
     var ca = Math.cos(o.a), sa = Math.sin(o.a);
     function frame(pts, fill) {                              // the view that fits these points
+      if (!sc.bend) return fits(pts, fill);
+      // On HEALPix's map the shape depends on how wide the view is, so settle on both.
+      var f = null, B = sc.bend(1e8);
+      for (var i = 0; i < 12; i++) { f = fits(pts.map(function (p) { return [B[0] * p[0] + B[1] * p[1], B[2] * p[0] + B[3] * p[1]]; }), fill); var C = sc.bend(o.W / f.s / sc.factor), D = B[0] * B[3] - B[1] * B[2]; f = { x: (B[3] * f.x - B[1] * f.y) / D, y: (B[0] * f.y - B[2] * f.x) / D, s: f.s }; B = C; }
+      return f;
+    }
+    function fits(pts, fill) {
       var x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9;
       pts.forEach(function (p) { var x = p[0] * ca + p[1] * sa, y = p[0] * sa - p[1] * ca; x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); });
       var X = (x0 + x1) / 2, Y = (y0 + y1) / 2;
       return { x: X * ca + Y * sa, y: X * sa - Y * ca, s: Math.min(o.W / (x1 - x0), o.H / (y1 - y0)) * fill };
     }
     var pts = [sc.root].concat(sc.near).reduce(function (a, c) { return a.concat(c.P); }, []);
-    if (sc.o.north !== false && sc.fx) pts = pts.concat([].concat.apply([], sc.fx.north));
+    if (sc.o.north !== false && sc.fx && !sc.world) pts = pts.concat([].concat.apply([], sc.fx.north));
     var all = frame(pts, 0.94), last = all;
     var views = steps.map(function (s) {
       if (s.none) return null;
@@ -62,21 +76,43 @@
       return (last = v);
     });
     for (var h = 2 * steps.length - 1; h >= 0; h--) if (!views[h % steps.length]) views[h % steps.length] = views[(h + 1) % steps.length];
-    var M = sc.marks, n = M.length, moves = [];
+    var M = sc.marks, n = M.length, moves = [], glides = [];
+    if (o.when === 'glide') for (var g0 = 0; g0 < n; g0++) {   // each run of steps between nothings
+      if (M[g0].none) continue; var g1 = g0; while (g1 + 1 < n && !M[g1 + 1].none) g1++;
+      if (g1 > g0) glides.push(glide(g0, g1)); g0 = g1;
+    }
     function same(a, b) { return Math.abs(a.s / b.s - 1) < 1e-6 && Math.hypot(a.x - b.x, a.y - b.y) * a.s < 0.01; }
     for (var i = 0; i < n; i++) {
-      var j = (i + 1) % n, home = j === 0; if (same(views[i], views[j])) continue;
+      var j = (i + 1) % n, home = j === 0; if (!home && glides.length && !M[i].none && !M[j].none || same(views[i], views[j])) continue;
       if (M[j].none) { if (!home) moves.push({ a: M[j].from, b: M[j].from, from: views[i], to: views[j] }); continue; }
       var a = M[i].to, b = home ? sc.total : M[j].from, when = o.when;
-      if (home && when === 'after') when = 'with';           // the way back belongs to the end, not the opening
+      if (home && (when === 'after' || when === 'glide')) when = 'with';           // the way back belongs to the end, not the opening
       if (when === 'with' && b - a < 0.05) when = home ? 'before' : 'after';   // no split here to go with
       if (when === 'after') { a = M[j].from; b = a + Math.min(o.secs, (M[j].to - a) * 0.9); }
       if (when === 'before') { b = a; a = b - Math.min(o.secs, (b - M[i].from) * 0.9); }
       moves.push({ a: a, b: b, from: views[i], to: views[j] });
     }
     moves.sort(function (p, q) { return p.a - q.a; });
+    function glide(p, q) {
+      var K = [], pin = sc.frame.to([sc.o.lat, sc.o.lon]).map(function (v) { return v * sc.factor; });
+      for (var i = p; i <= q; i++) K.push([i === p ? M[i].to : i === q ? M[i].from : (M[i].from + M[i].to) / 2, Math.log(views[i].s)]);
+      var h = Math.min(Math.min.apply(null, K.slice(1).map(function (k, i) { return k[0] - K[i][0]; })) / 2, (M[p].to - M[p].from) / 2, (M[q].to - M[q].from) / 2), wide = K.reduce(function (a, k, i) { return k[1] < K[a][1] ? i : a; }, 0);
+      var top = views[p + wide], next = Math.min.apply(null, K.map(function (k) { return k[1]; }).filter(function (v) { return v > K[wide][1] + 1e-6; }));
+      function raw(t) { return GG.scaleAt(K, t); }
+      return { a: M[p].from, b: M[q].to, K: K, first: p, at: function (t) {
+        var l = 0, n = 12; for (var i = 0; i < n; i++) l += raw(t + h * ((i + 0.5) / n * 2 - 1)) / n;   // corners rounded off
+        // the widest view may sit off the pin: leave its middle as the zoom's own geometry would
+        var w = Math.exp(K[wide][1] - l), w1 = isFinite(next) ? Math.exp(K[wide][1] - next) : 0, f = Math.max(0, Math.min(1, (w - w1) / (1 - w1)));
+        return { x: pin[0] + (top.x - pin[0]) * f, y: pin[1] + (top.y - pin[1]) * f, s: Math.exp(l) };
+      } };
+    }
+    glides.forEach(function (g) { g.end = g.at(g.b); g.start = g.at(g.a); });
+    // The ends of a glide are where the moves around it begin and finish.
+    moves.forEach(function (m) { glides.forEach(function (g) { if (Math.abs(m.a - g.b) < 1e-6 || (m.a > g.b - 1e-6 && m.a < g.b + 1e-6)) m.from = g.end; if (Math.abs(m.b - sc.total) < 1e-6 && g.a === 0) m.to = g.start; }); });
     function at(t) {
+      for (var q = 0; q < glides.length; q++) if (t >= glides[q].a && t <= glides[q].b) return glides[q].at(t);
       var v = views[0];
+      glides.forEach(function (g) { if (t > g.b) v = g.end; });
       for (var i = 0; i < moves.length; i++) {
         var m = moves[i]; if (t < m.a) break;
         v = m.to; if (t >= m.b) continue;
@@ -86,16 +122,34 @@
       }
       return v;
     }
-    return { at: at, views: views, moves: moves, all: all };
+    /* Which two steps t lies between, and how far on: by zoom where the camera is moving
+       from one to the other, so detail comes as the view closes in, and otherwise by time. */
+    function stage(t) {
+      for (var q = 0; q < glides.length; q++) if (t >= glides[q].a && t <= glides[q].b) {
+        var K = glides[q].K, k = 0; while (k < K.length - 2 && t >= K[k + 1][0]) k++;
+        var a = K[k], b = K[k + 1]; return { i: glides[q].first + k, j: glides[q].first + k + 1, views: views, e: Math.abs(b[1] - a[1]) > 0.05 ? (Math.log(at(t).s) - a[1]) / (b[1] - a[1]) : (t - a[0]) / (b[0] - a[0]) };
+      }
+      for (var i = 0; i < n; i++) {
+        if (t <= M[i].to) return { i: i, j: i, e: 0, views: views };
+        var j = (i + 1) % n, end = i + 1 < n ? M[j].from : sc.total; if (t >= end) continue;
+        var s0 = Math.log(at(M[i].to).s), s1 = Math.log(at(end - 1e-6).s), z = Math.abs(s1 - s0) > 0.05 && !M[i].none && !M[j].none;
+        return { i: i, j: j, views: views, e: z ? (Math.log(at(t).s) - s0) / (s1 - s0) : (t - M[i].to) / (end - M[i].to) };
+      }
+      return { i: 0, j: 0, e: 0, views: views };
+    }
+    return { at: at, stage: stage, views: views, moves: moves, all: all };
   }
 
   /* The scene to film. b: what build() takes; o: as for camera(), with stop; cap: most
      cells in a level. With 'only the cell under the pin' chosen, that is what splits. */
   function scene(b, o, cap) {
-    var thin = GG.build(Object.assign({}, b, { scope: 'pin' })), look = { weight: o.weight || 1, opacity: 0, fills: [] };
-    if (b.scope === 'pin') return thin;
+    b = Object.assign({}, b, { exact: true });
+    // Fading needs no cells made ahead, where the grid can name what is in view.
+    if (o.fade && b.scope !== 'pin' && GG.GRIDS[b.grid].anchor) return GG.build(Object.assign({}, b, { scope: 'pin', film: { see: function () { return 1; }, now: function () { return true; }, cap: 1, fade: true } }));
+    var thin = GG.build(Object.assign({}, b, { scope: 'pin' })), look = { weight: o.weight || 1 };
+    if (b.scope === 'pin') { thin.cells = null; return thin; }
     ready(thin, look, o);
-    var cam = camera(thin, b.steps, o), M = thin.marks, n = M.length, ca = Math.cos(o.a), sa = Math.sin(o.a), seen = {};
+    var cam = camera(thin, b.steps, o), M = thin.marks, n = M.length, ca = Math.cos(o.a), sa = Math.sin(o.a), seen = {}, grow = thin.bend ? 2 : 1;
     thin.levels.forEach(function (L) {                       // the views while each level shows
       var S = seen[L] = [], last = null;
       M.forEach(function (m, i) {
@@ -104,7 +158,8 @@
         if (Math.max(m.level, next.level) >= L && !(o.stop && i === n - 1)) take(m.to, end, next.level < L ? 2 : 1);
       });
       function take(a, b, way) {
-        for (var k = 0, K = Math.max(1, Math.ceil((b - a) * 12)); k <= K; k++) {
+        var z = Math.abs(Math.log(cam.at(Math.min(b, thin.total - 1e-6)).s / cam.at(a).s));
+        for (var k = 0, K = Math.max(1, Math.ceil((b - a) * 12), Math.ceil(z * 4)); k <= K; k++) {
           var v = cam.at(Math.min(a + (b - a) * k / K, thin.total - 1e-6));
           if (!last || last.v.x !== v.x || last.v.y !== v.y || last.v.s !== v.s || last.way !== way) S.push(last = { v: v, way: way, w: o.W / 2 / v.s, h: o.H / 2 / v.s });
         }
@@ -114,27 +169,67 @@
       var r = Math.max.apply(null, c.P.map(function (p) { return Math.hypot(p[0] - c.m[0], p[1] - c.m[1]); })), best = 0;
       for (var S = seen[L], i = 0; i < S.length; i++) {
         var q = S[i], x = c.m[0] - q.v.x, y = c.m[1] - q.v.y;
-        if (Math.abs(x * ca + y * sa) < q.w + r && Math.abs(x * sa - y * ca) < q.h + r) { if (q.way === 1) return 1; best = 2; }
+        if (thin.bend) { var B = thin.bend(q.w * 2 / thin.factor), X = B[0] * x + B[1] * y; y = B[2] * x + B[3] * y; x = X; }
+        if (Math.abs(x * ca + y * sa) < q.w + r * grow && Math.abs(x * sa - y * ca) < q.h + r * grow) { if (q.way === 1) return 1; best = 2; }
       }
       return best;
     }
     function now(c, t) {
-      var v = cam.at(t % thin.total), r = Math.max.apply(null, c.P.map(function (p) { return Math.hypot(p[0] - c.m[0], p[1] - c.m[1]); })), x = c.m[0] - v.x, y = c.m[1] - v.y;
+      var v = cam.at(t % thin.total), r = grow * Math.max.apply(null, c.P.map(function (p) { return Math.hypot(p[0] - c.m[0], p[1] - c.m[1]); })), x = c.m[0] - v.x, y = c.m[1] - v.y;
+      if (thin.bend) { var B = thin.bend(o.W / v.s / thin.factor), X = B[0] * x + B[1] * y; y = B[2] * x + B[3] * y; x = X; }
       return Math.abs(x * ca + y * sa) < o.W / 2 / v.s + r && Math.abs(x * sa - y * ca) < o.H / 2 / v.s + r;
     }
-    return GG.build(Object.assign({}, b, { film: { see: see, now: now, cap: cap || 150000 } }));
+    return GG.build(Object.assign({}, b, { film: { see: see, now: now, cap: cap || 150000, cap2: thin.levels.length < 6 ? cap || 150000 : (cap || 150000) * 1.6 / thin.levels.length } }));
   }
   function ready(sc, look, o) {                              // sets sc.fx, which the camera reads
-    GG.draw(document.createElement('canvas').getContext('2d'), sc, { inks: GG.inks(sc, look), W: 1, H: 1 }, look, 0, 1e-6, 0, 0, o.a);
+    sc.fxw = look.weight; sc.fx = GG.fixed(sc, look.weight);
   }
 
-  /* Draws time t. back: a colour, or '' for transparent. */
-  function shot(ctx, sc, inks, look, cam, t, W, H, a, back) {
-    var v = cam.at(t), ca = Math.cos(a), sa = Math.sin(a);
+  // ── The scale bar ────────────────────────────────────────────────────
+  var UNITS = [[1e3, 'km'], [1, 'm'], [1e-2, 'cm'], [1e-3, 'mm'], [1e-6, '\u00b5m'], [1e-9, 'nm'], [1e-12, 'pm'], [1e-15, 'fm'], [1e-18, 'am'], [1e-21, 'zm'], [1e-24, 'ym'], [1e-27, 'rm'], [1e-30, 'qm']];
+  function power(m) {                                        // 2 × 10⁻¹² m
+    var e = Math.floor(Math.log10(m) + 1e-9), k = Math.round(m / Math.pow(10, e) * 10) / 10, up = String(e).replace('-', '\u207b').replace(/\d/g, function (d) { return '\u2070\u00b9\u00b2\u00b3\u2074\u2075\u2076\u2077\u2078\u2079'[d]; });
+    return (k === 1 ? '' : k + ' \u00d7 ') + '10' + up + ' m';
+  }
+  // A length in words. digits: how many figures to keep.
+  function size(m, digits) {
+    var u = UNITS.filter(function (u) { return m >= u[0] * 0.9999; })[0];
+    if (!u) return power(m);
+    return (+(m / u[0]).toPrecision(digits || 2)).toLocaleString('en') + ' ' + u[1];
+  }
+  // grow: 0 to 1, as the grid comes and goes.
+  function bar(ctx, s, W, H, look, grow) {
+    var M = Math.min(W, H), most = Math.max(W * 0.2, M * 0.28) / s, e = Math.pow(10, Math.floor(Math.log10(most))), m = [5, 2, 1].filter(function (k) { return k * e <= most * 1.0001; })[0] * e;
+    var w = m * s, x = W * 0.045, y = H - M * 0.055, h = M * 0.011, f = M * 0.036, pale = lum(look.text) > 0.35, dark = pale ? '#101418' : '#ffffff';
+    ctx.save(); ctx.setTransform(grow, 0, 0, grow, x * (1 - grow), y * (1 - grow)); ctx.lineJoin = 'round'; ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
+    ctx.font = '700 ' + f + 'px -apple-system, "SF Pro Display", Inter, "Segoe UI", Roboto, "Noto Sans", sans-serif';
+    var words = size(m) + (m < 0.9e-3 && m > 0.9e-30 ? '  (' + power(m) + ')' : ''), g = M * 0.02;
+    // a solid plate behind, wide enough for any length, so it reads over the cells and keys cleanly
+    ctx.fillStyle = dark; ctx.beginPath(); var X = x - g, Y = y - f * 1.75 - g * 0.6, P = Math.max(most * s, f * 9.8) + 2 * g, Q = f * 1.75 + g * 1.6, c = g * 0.7;
+    ctx.moveTo(X + c, Y); ctx.arcTo(X + P, Y, X + P, Y + Q, c); ctx.arcTo(X + P, Y + Q, X, Y + Q, c); ctx.arcTo(X, Y + Q, X, Y, c); ctx.arcTo(X, Y, X + P, Y, c); ctx.fill();
+    ctx.strokeStyle = ctx.fillStyle = look.text; ctx.lineWidth = h * 0.5; ctx.lineCap = 'square';
+    ctx.beginPath(); ctx.moveTo(x, y - h * 1.3); ctx.lineTo(x, y); ctx.lineTo(x + w, y); ctx.lineTo(x + w, y - h * 1.3); ctx.stroke();
+    ctx.fillText(words, x, y - h * 2.2);
+    ctx.restore(); return m;
+  }
+  function lum(h) { return [0.2126, 0.7152, 0.0722].reduce(function (a, k, i) { return a + k * Math.pow(parseInt(h.substr(1 + 2 * i, 2), 16) / 255, 2.2); }, 0); }
+
+  /* Draws time t. back: a colour, or '' for transparent. x: { scale: with a scale bar, fade:
+     levels fade in rather than sweep, map: { coast: GeosonifyGroundCoast, line, land: colours,
+     land '' for coastlines alone } }. */
+  function shot(ctx, sc, inks, look, cam, t, W, H, a, back, x) {
+    x = x || {};
+    var v = cam.at(t);
     ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, W, H);
     if (back) { ctx.fillStyle = back; ctx.fillRect(0, 0, W, H); }
     if ('textRendering' in ctx) ctx.textRendering = 'geometricPrecision';   // letters glide, not jitter
-    GG.draw(ctx, sc, { inks: inks, W: W, H: H }, look, t, v.s, W / 2 - (v.x * ca + v.y * sa) * v.s, H / 2 - (v.x * sa - v.y * ca) * v.s, a);
+    var there = GG.shoot(ctx, sc, inks, look, t, v, W, H, a, x.map, x.fade ? cam.stage(t) : null);
+    if (x.fade && there < 1) {                               // the whole picture leaves together
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      if (back) { ctx.globalAlpha = 1 - there; ctx.fillStyle = back; } else { ctx.globalCompositeOperation = 'destination-in'; ctx.globalAlpha = there; }
+      ctx.fillRect(0, 0, W, H); ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
+    }
+    if (x.scale && there > 0.01) bar(ctx, v.s * sc.factor, W, H, look, x.fade ? 1 : there);
   }
 
   // ── The background to key out ────────────────────────────────────────
@@ -245,7 +340,7 @@
     if (o.form === 'png') {
       var zip = new Zip(), wide = String(N).length < 4 ? 4 : String(N).length;
       for (var i = 0; i < N; i++) {
-        await rest(i); shot(ctx, sc, inks, look, cam, i / fps, o.W, o.H, o.a, '');
+        await rest(i); shot(ctx, sc, inks, look, cam, i / fps, o.W, o.H, o.a, '', o);
         var b = await new Promise(function (r) { cv.toBlob(r, 'image/png'); });
         if (!b) throw new Error('This device ran out of room for the frames. Try a smaller size.');
         zip.add(o.name + '/' + o.name + '_' + String(i + 1).padStart(wide, '0') + '.png', new Uint8Array(await b.arrayBuffer()));
@@ -266,7 +361,7 @@
       try {
         for (var j = 0; j < N; j++) {
           await rest(j); if (broke) throw broke;
-          shot(ctx, sc, inks, look, cam, j / fps, o.W, o.H, o.a, o.back);
+          shot(ctx, sc, inks, look, cam, j / fps, o.W, o.H, o.a, o.back, o);
           toYUV(ctx.getImageData(0, 0, o.W, o.H).data, o.W, o.H, yuv);
           var f = new VideoFrame(yuv, { format: 'I420', codedWidth: o.W, codedHeight: o.H, timestamp: Math.round(j / fps * 1e6), duration: Math.round(1e6 / fps),
             colorSpace: { primaries: 'bt709', transfer: 'bt709', matrix: 'bt709', fullRange: false } });
@@ -282,5 +377,5 @@
     return { blob: blob, frames: N, seconds: N / fps };
   }
 
-  global.GeosonifyGroundVideo = { VERSION: VERSION, RATES: RATES, camera: camera, scene: scene, ready: ready, shot: shot, make: make, apartness: apartness, under: under };
+  global.GeosonifyGroundVideo = { VERSION: VERSION, RATES: RATES, camera: camera, scene: scene, ready: ready, size: size, shot: shot, make: make, apartness: apartness, under: under };
 })(typeof window !== 'undefined' ? window : globalThis);
