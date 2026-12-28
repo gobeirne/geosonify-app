@@ -1,5 +1,5 @@
 /*
-  geosonify-ground-coast.js  v0.1  — coastlines under and over the ground grid's video
+  geosonify-ground-coast.js  v0.2  — coastlines under and over the ground grid's video
   (29 Dec 2026). Used by tools/ground-grid.html only.
 
   Data: tools/coastline-10m.bin, from Natural Earth's 1:10m land (public domain); made by
@@ -44,15 +44,33 @@
   }
   var MID = Math.asin(2 / 3) / D, BOXES = [[-900, 900, -MID, MID]];
   [-360, -270, -180, -90, 0, 90, 180, 270].forEach(function (l) { BOXES.push([l, l + 90, MID, 91], [l, l + 90, -91, -MID]); });
+  // Does this edge run along the side of its box?
+  function along(b, x, y, X, Y) { return [0, 1, 2, 3].some(function (e) { return e < 2 ? Math.abs(x - b[e]) < 1e-9 && Math.abs(X - b[e]) < 1e-9 : Math.abs(y - b[e]) < 1e-9 && Math.abs(Y - b[e]) < 1e-9; }); }
+  /* Where the scene puts a longitude and latitude: { cut: whether shapes must first be cut to
+     the boxes, boxes: [{ box: [west, east, south, north], put(lon, lat) → scene metres }],
+     turn: metres from one copy of the world to the next }. */
+  function layout(sc) {
+    if (sc.layout) return sc.layout;
+    var k = sc.factor, hp = sc.plane;
+    if (!hp) {
+      var l0 = sc.centre[1], la = sc.centre[0], kx = sc.frame.to([la, l0 + 1])[0] * k, ky = sc.frame.to([la + 1, l0])[1] * k;
+      return (sc.layout = { cut: false, turn: [360 * kx, 0], boxes: [{ box: [-900, 900, -91, 91], put: function (x, y) { return [(x - l0) * kx, (y - la) * ky]; } }] });
+    }
+    var a0 = hp(0, 0), a1 = hp(4, -4);
+    return (sc.layout = { cut: true, turn: [(a1[0] - a0[0]) * k, (a1[1] - a0[1]) * k], boxes: BOXES.map(function (b, n) { return { box: b, put: function (x, y) {
+      var z = Math.sin(y * D), t = x * D, u; if (!n) u = 3 * Math.PI / 8 * z; else { var s = 2 - Math.sqrt(3 * (1 - Math.abs(z))); t -= (s - 1) * (t - (b[0] + 45) * D); u = Math.PI / 4 * s * (z < 0 ? -1 : 1); }
+      var p = hp((t + u) / (Math.PI / 2), (u - t) / (Math.PI / 2)); return [p[0] * k, p[1] * k];
+    } }; }) });
+  }
   /* The land in a scene's metres, once for each scene: pieces { X, Y, cut: 1 where the edge
      to the next point is the data's or a gore's edge and not a coast, box, runs }. */
   function lay(sc) {
     if (sc.coast) return sc.coast;
-    var k = sc.factor, hp = sc.plane, out = [];
+    var out = [];
     function piece(r, put, seam) {
       var n = r.length / 2; if (n < 3) return;
       var P = { X: new Float64Array(n), Y: new Float64Array(n), cut: new Uint8Array(n), box: [1e99, 1e99, -1e99, -1e99], runs: [] };
-      for (var i = 0; i < n; i++) { var p = put(r[2 * i], r[2 * i + 1]), j = (i + 1) % n; P.X[i] = p[0] * k; P.Y[i] = p[1] * k; P.cut[i] = seam(r[2 * i], r[2 * i + 1], r[2 * j], r[2 * j + 1]) ? 1 : 0; }
+      for (var i = 0; i < n; i++) { var p = put(r[2 * i], r[2 * i + 1]), j = (i + 1) % n; P.X[i] = p[0]; P.Y[i] = p[1]; P.cut[i] = seam(r[2 * i], r[2 * i + 1], r[2 * j], r[2 * j + 1]) ? 1 : 0; }
       for (var a = 0; a < n; a += 48) {                      // short runs, so what is out of view is passed over
         var b = Math.min(n, a + 48), B = [1e99, 1e99, -1e99, -1e99];
         for (var q = a; q <= b; q++) { var m = q % n; B = [Math.min(B[0], P.X[m]), Math.min(B[1], P.Y[m]), Math.max(B[2], P.X[m]), Math.max(B[3], P.Y[m])]; }
@@ -61,24 +79,16 @@
       out.push(P);
     }
     function dataEdge(x, y, X, Y) { return (Math.abs(x - X) < 1e-9 && Math.abs(Y - y) > 3) || (y < -89.9 && Y < -89.9); }
-    if (!hp) {
-      var l0 = sc.centre[1], la = sc.centre[0], kx = sc.frame.to([la, l0 + 1])[0], ky = sc.frame.to([la + 1, l0])[1];
-      rings.forEach(function (r) { piece(r, function (x, y) { return [(x - l0) * kx, (y - la) * ky]; }, dataEdge); });
-      sc.coast = { list: out, turn: [360 * kx * k, 0] };
-    } else {
-      rings.forEach(function (r) {
-        var x0 = 999, x1 = -999, y0 = 99, y1 = -99; for (var i = 0; i < r.length; i += 2) { x0 = Math.min(x0, r[i]); x1 = Math.max(x1, r[i]); y0 = Math.min(y0, r[i + 1]); y1 = Math.max(y1, r[i + 1]); }
-        BOXES.forEach(function (b, n) {
-          if (x1 < b[0] || x0 > b[1] || y1 < b[2] || y0 > b[3]) return;
-          var whole = x0 >= b[0] && x1 <= b[1] && y0 >= b[2] && y1 <= b[3], near = function (a, c) { return Math.abs(a - c) < 1e-9; };
-          piece(whole ? r : clip(r, b), function (x, y) {
-            var z = Math.sin(y * D), t = x * D, u; if (!n) u = 3 * Math.PI / 8 * z; else { var s = 2 - Math.sqrt(3 * (1 - Math.abs(z))); t -= (s - 1) * (t - (b[0] + 45) * D); u = Math.PI / 4 * s * (z < 0 ? -1 : 1); }
-            return hp((t + u) / (Math.PI / 2), (u - t) / (Math.PI / 2));
-          }, function (x, y, X, Y) { return dataEdge(x, y, X, Y) || [0, 1, 2, 3].some(function (e) { return e < 2 ? near(x, b[e]) && near(X, b[e]) : near(y, b[e]) && near(Y, b[e]); }); });
-        });
+    var Y = layout(sc);
+    rings.forEach(function (r) {
+      if (!Y.cut) return piece(r, Y.boxes[0].put, dataEdge);
+      var x0 = 999, x1 = -999, y0 = 99, y1 = -99; for (var i = 0; i < r.length; i += 2) { x0 = Math.min(x0, r[i]); x1 = Math.max(x1, r[i]); y0 = Math.min(y0, r[i + 1]); y1 = Math.max(y1, r[i + 1]); }
+      Y.boxes.forEach(function (o) {
+        var b = o.box; if (x1 < b[0] || x0 > b[1] || y1 < b[2] || y0 > b[3]) return;
+        piece(x0 >= b[0] && x1 <= b[1] && y0 >= b[2] && y1 <= b[3] ? r : clip(r, b), o.put, function (x, y, X, Y) { return dataEdge(x, y, X, Y) || along(b, x, y, X, Y); });
       });
-      var a0 = hp(0, 0), a1 = hp(4, -4); sc.coast = { list: out, turn: [(a1[0] - a0[0]) * k, (a1[1] - a0[1]) * k] };
-    }
+    });
+    sc.coast = { list: out, turn: Y.turn };
     return sc.coast;
   }
   // How strongly to show the coast when the frame is this many metres wide.
@@ -110,5 +120,5 @@
       });
     }
   }
-  global.GeosonifyGroundCoast = { load: load, ready: function () { return !!rings; }, strength: strength, trace: trace };
+  global.GeosonifyGroundCoast = { load: load, ready: function () { return !!rings; }, strength: strength, trace: trace, layout: layout, clip: clip, along: along };
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -1,5 +1,5 @@
 /*
-  geosonify-starpin-vtiles.js v0.1 — the ground's own map, as vector tiles
+  geosonify-starpin-vtiles.js v0.4 — the ground's own map, as vector tiles
 
   Browser: window.GeosonifyStarpinTiles.   Node: require('./geosonify-starpin-vtiles.js')
 
@@ -167,6 +167,8 @@ var GeosonifyStarpinTiles = (function () {
   // place and water_name are points with names: they let a card say where a
   // find is even out at sea, where there is no address to look up.
   var LAYERS = ['water', 'waterway', 'boundary', 'transportation', 'place', 'water_name'];
+  // More for a full map, for a store made with { layers: MAP_LAYERS }; not decoded otherwise.
+  var MAP_LAYERS = ['water', 'waterway', 'boundary', 'transportation', 'building', 'landcover', 'park'];
   var ROAD = {
     motorway: 'major', trunk: 'major', primary: 'major', secondary: 'major', tertiary: 'major',
     minor: 'minor', residential: 'minor', unclassified: 'minor', living_street: 'minor', pedestrian: 'minor',
@@ -248,6 +250,18 @@ var GeosonifyStarpinTiles = (function () {
           cls: String(f.props['class'] || ''), names: names(f.props), rank: f.props.rank, lat: ll[0], lon: ll[1] });
       });
     });
+    if (dec.building || dec.landcover || dec.park) out.areas = [];
+    ['landcover', 'park', 'building'].forEach(function (layer) {
+      var La = dec[layer];
+      if (!La) return;
+      var cA = conv(La);
+      La.features.forEach(function (f) {
+        if (f.type !== 3) return;
+        var c = String(f.props['class'] || ''), kind = layer === 'building' ? 'building' : c === 'ice' ? 'ice' : c === 'sand' ? 'sand'
+          : layer === 'park' || c === 'grass' || c === 'wood' ? 'green' : null;
+        if (kind) out.areas.push({ kind: kind, rings: f.rings.filter(function (r) { return r.length > 2; }).map(function (r) { return r.map(cA); }) });
+      });
+    });
     if ((L = dec.water)) {
       var cWa = conv(L), ext = L.extent;
       L.features.forEach(function (f) {
@@ -274,6 +288,7 @@ var GeosonifyStarpinTiles = (function () {
     opts = opts || {};
     var win = opts.window || root;
     var fetchFn = opts.fetch || (win.fetch ? win.fetch.bind(win) : null);
+    var layers = opts.layers || LAYERS;
     var mem = new Map(), MEM_MAX = opts.memMax || 400;
     var inflight = {}, jobs = {}, queue = [], active = 0, MAX_ACTIVE = 4;
     var template = opts.template || null, templateP = null;
@@ -360,7 +375,7 @@ var GeosonifyStarpinTiles = (function () {
             }).then(function (b) { stats.network++; devicePut(k, b); return b; });
           });
         }).then(inflate).then(function (u8) {
-          var geo = u8.length ? toGeo(decode(u8, LAYERS), z, xw, y)
+          var geo = u8.length ? toGeo(decode(u8, layers), z, xw, y)
                               : { roads: [], waterways: [], borders: [], water: [], places: [], waterNames: [] };
           geo.z = z; geo.x = xw; geo.y = y; geo.bounds = tileBounds(z, xw, y);
           touch(k, geo);
@@ -403,7 +418,7 @@ var GeosonifyStarpinTiles = (function () {
   function shared() { return _shared || (_shared = createStore({})); }
 
   return {
-    VERSION: '0.3', TILEJSON_URL: TILEJSON_URL, MAX_Z: MAX_Z, LAYERS: LAYERS,
+    VERSION: '0.4', TILEJSON_URL: TILEJSON_URL, MAX_Z: MAX_Z, LAYERS: LAYERS, MAP_LAYERS: MAP_LAYERS,
     decode: decode, toGeo: toGeo, roadClass: roadClass,
     lon2x: lon2x, lat2y: lat2y, x2lon: x2lon, y2lat: y2lat, tileBounds: tileBounds,
     tilesFor: tilesFor, wrapX: wrapX, tileZoomFor: tileZoomFor, createStore: createStore, shared: shared

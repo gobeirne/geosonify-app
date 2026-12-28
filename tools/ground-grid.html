@@ -133,9 +133,16 @@ output{font-variant-numeric:tabular-nums;color:var(--ink)}
   <label class="f">Frames a second<select id="vFps"><option>24</option><option>25</option><option>29.97</option><option>30</option><option>50</option><option>59.94</option><option>60</option></select></label></div>
   <p class="note" id="vnote"></p>
   <div class="two"><label class="f">New cells<select id="vStyle"><option value="sweep">Sweep in, as in AR</option><option value="fade">Fade in all at once</option></select></label>
-  <label class="f">Coastlines<select id="vMap"><option value="">None</option><option value="line">Coastlines</option><option value="land">Coastlines and land</option></select></label>
-  <label class="f" id="coastbox">Coast colour<input type="color" id="vCoast"></label></div>
-  <p class="note" id="mapsay" hidden>From <a href="https://www.naturalearthdata.com/">Natural Earth</a>. True to a kilometre or two, so they fade out as the view narrows past about 100 km.</p>
+  <label class="f">Map<select id="vMap"><option value="">None</option><option value="line">Coastlines</option><option value="land">Coastlines and land</option><option value="streets">Street map over the cells</option><option value="under">Street map behind the cells</option></select></label>
+  <label class="f" id="coastbox">Map colour<input type="color" id="vCoast"></label>
+  <label class="f" id="shadebox">Map colours<select id="vShade"><option value="dark">Dark</option><option value="light">Light</option></select></label></div>
+  <label class="f" id="seebox" style="margin-top:10px">Cell opacity over the map <output id="vSeeO"></output><input type="range" id="vSee" min="0" max="100" step="5"></label>
+  <p class="note" id="mapsay" hidden></p>
+  <div id="fadebox"><label class="f" style="margin-top:10px">New labels fully in by <output id="vComeO"></output><input type="range" id="vCome" min="10" max="100" step="5"></label>
+  <label class="f">Bigger labels start to fade at <output id="vGoO"></output><input type="range" id="vGo" min="0" max="150" step="5"></label>
+  <label class="f">…and take <output id="vGoneO"></output><input type="range" id="vGone" min="5" max="100" step="5"></label>
+  <p class="note">Each is a share of the way from one level to the next. Over 100% runs on into the next move. A label also goes once it outgrows the frame.</p></div>
+  <p class="note" id="shapesay"></p>
   <label class="f" style="margin-top:10px">Camera<select id="camAll"><option value="stay">Hold still</option><option value="cell">Dive: fill the frame with each level's cell</option><option value="near">Dive: keep the cells around it in view</option><option value="own">Set each step</option></select></label>
   <div id="cams"></div>
   <div class="two" id="movebox"><label class="f">Move<select id="camWhen"><option value="with">While the cells split</option><option value="after">After they split</option><option value="before">Before they split</option><option value="glide">Without stopping</option></select></label>
@@ -161,9 +168,11 @@ output{font-variant-numeric:tabular-nums;color:var(--ink)}
 <script src="js/lib/geosonify-precision.js?v=20261224"></script>
 <script src="js/lib/bip39-official-wordlists.js?v=20260929c"></script>
 <script src="js/lib/geosonify-hpwords.js?v=20261212"></script>
-<script src="js/lib/geosonify-ground-grid.js?v=20261229e"></script>
-<script src="js/lib/geosonify-ground-coast.js?v=20261229"></script>
-<script src="js/lib/geosonify-ground-video.js?v=20261229e"></script>
+<script src="js/lib/geosonify-ground-grid.js?v=20261229f"></script>
+<script src="js/lib/geosonify-ground-coast.js?v=20261229b"></script>
+<script src="js/lib/geosonify-starpin-vtiles.js?v=20261229"></script>
+<script src="js/lib/geosonify-ground-streets.js?v=20261229"></script>
+<script src="js/lib/geosonify-ground-video.js?v=20261229g"></script>
 <script>
 'use strict';
 const $ = id => document.getElementById(id), GG = GeosonifyGroundGrid, D2R = Math.PI / 180;
@@ -178,7 +187,7 @@ const PALETTES = {
 const CAMS = { stay: 'Stay put', all: 'Start cell and neighbours', start: 'Fill with the start cell', cell: 'Fill with this level’s cell', near: 'This cell and those around it', zoom: 'Zoom by a number' };
 const START = Object.assign({ grid: 'a', lat: -43.531, lon: 172.6371, steps: [{ level: 9, secs: 3 }, { level: 10, secs: 5 }, { level: 11, secs: 5 }], split: 2.2, scope: 'all',
   offE: 0, offN: 0, turn: 0, facing: 0, weight: 1, big: true, small: true, toMe: false, neighbours: true, north: true, size: 0, keepPass: false, pass: '', preset: Object.keys(PALETTES)[0],
-  vForm: 'mp4', vBack: '#00ff00', vOwn: '#00b140', vCells: 'solid', vSize: '1920x1080', vFps: '30', camWhen: 'with', camSecs: 2, vStop: false, vBar: false, vStyle: 'sweep', vMap: '', vCoast: '#ffb3a0' }, PALETTES[Object.keys(PALETTES)[0]]);
+  vForm: 'mp4', vBack: '#00ff00', vOwn: '#00b140', vCells: 'solid', vSize: '1920x1080', vFps: '30', camWhen: 'with', camSecs: 2, vStop: false, vBar: false, vStyle: 'sweep', vMap: '', vCoast: '#ffb3a0', vShade: 'dark', vSee: 45, vCome: 60, vGo: 60, vGone: 30 }, PALETTES[Object.keys(PALETTES)[0]]);
 // Steps that show a level, and the first of them: the rest show nothing ({ none: 1, secs }).
 const real = () => S.steps.filter(s => !s.none), first = () => real()[0], lastReal = () => real().slice(-1)[0];
 let inks = null, vsc = null, vidOnly = '', S = structuredClone(START), sc = null, atlas = null, pass = '', t0 = performance.now(), held = null, above = false, photo = null, surface = '#768c63', made = null, job = 0;
@@ -192,8 +201,8 @@ function clean(o) {                                          // a setup from a l
   const inR = (k, a, b) => out[k] = Math.min(b, Math.max(a, out[k]));
   inR('opacity', 0, 1); inR('weight', .4, 4); inR('split', .5, 8); inR('lat', -89.9, 89.9); inR('lon', -180, 180); inR('size', 0, 3);
   out.pass = out.keepPass ? out.pass.slice(0, 200) : '';
-  for (const [k, ok] of [['vForm', ['mp4', 'png']], ['vCells', ['solid', 'set']], ['camWhen', ['with', 'after', 'before', 'glide']], ['vStyle', ['sweep', 'fade']], ['vMap', ['', 'line', 'land']], ['vFps', Object.keys(GeosonifyGroundVideo.RATES)], ['vBack', ['#00ff00', '#0000ff', '#ff00ff', 'own']], ['vSize', [...$('vSize').options].map(o => o.value)]]) if (!ok.includes(out[k])) out[k] = START[k];
-  if (!hex(out.vOwn)) out.vOwn = START.vOwn; if (!hex(out.vCoast)) out.vCoast = START.vCoast; inR('camSecs', .5, 20);
+  for (const [k, ok] of [['vForm', ['mp4', 'png']], ['vCells', ['solid', 'set']], ['camWhen', ['with', 'after', 'before', 'glide']], ['vStyle', ['sweep', 'fade']], ['vMap', ['', 'line', 'land', 'streets', 'under']], ['vShade', ['light', 'dark']], ['vFps', Object.keys(GeosonifyGroundVideo.RATES)], ['vBack', ['#00ff00', '#0000ff', '#ff00ff', 'own']], ['vSize', [...$('vSize').options].map(o => o.value)]]) if (!ok.includes(out[k])) out[k] = START[k];
+  if (!hex(out.vOwn)) out.vOwn = START.vOwn; if (!hex(out.vCoast)) out.vCoast = START.vCoast; inR('camSecs', .5, 20); inR('vSee', 0, 100); inR('vCome', 10, 100); inR('vGo', 0, 150); inR('vGone', 5, 100);
   if (!GG.GRIDS[out.grid]) out.grid = 'a';
   const g = GG.GRIDS[out.grid];
   out.steps = (Array.isArray(o.steps) ? o.steps : START.steps).slice(0, 300).filter(s => s && s.secs > 0 && (s.none || (Number.isInteger(s.level) && s.level >= g.min && s.level <= (g.deep || g.max)))).map(s => s.none ? { none: 1, secs: Math.min(60, s.secs) } : ({ level: s.level, secs: Math.min(60, s.secs), code: g.modes.includes(s.code) ? s.code : 0, ...(CAMS[s.cam] && s.cam !== 'stay' ? { cam: s.cam } : {}), ...(s.zoom > 0 && s.zoom <= 1e5 ? { zoom: +s.zoom } : {}) }));
@@ -220,9 +229,23 @@ async function rebuild() {
   { const m = first().code || 0; $('code').textContent = g.code(sc.root) + ' (' + g.levelName(sc.levels[0]) + ')' + (m ? ', shown as ' + g.code(GG.display(g, sc.root, m)) : ''); }
   $('total').textContent = `Loops every ${sc.total.toFixed(1)} seconds` + (vidOnly ? `, ${sc.levels.length} levels.` : `, ${sc.count.toLocaleString()} cell${sc.count > 1 ? 's' : ''}.`);
   $('make').disabled = !!vidOnly;
+  $('shapesay').textContent = shapes(g);
   const b = sc.box, w = Math.abs(b[2] - b[0]), h = Math.abs(b[3] - b[1]);
   $('space').textContent = `Needs about ${len(w)} east–west by ${len(h)} north–south` + (S.neighbours ? ', neighbours included.' : '.') + (S.size ? ' This is a model, not true size.' : '') + (Math.max(w, h) > 40 ? ' That is a lot of ground for AR: start at a finer level, or make a model.' : '');
   drawMap(); truth(); store();
+}
+/* What to say about shape and scale. On WGS84 a degree of longitude is E(lat) metres and one
+   of latitude N(lat), so a cell in latitude and longitude is narrower at its poleward edge. */
+function shapes(g) {
+  const ease = ' It eases between the two from 6,000 to 600 km across.';
+  if (g.group.startsWith('HEALPix')) return 'Shapes: close in, cells have their true shape on the ground at the pin. Seen wide, this is HEALPix’s own equal-area map, and the scale bar gives its average scale.' + ease;
+  const map = ' Close in, everything is drawn with the true shape of the ground at the pin. Seen wide, the map is equirectangular: a degree of longitude as long as one of latitude.' + ease + ' The scale bar runs north–south because those lengths are right at the pin and to about 1% anywhere, however wide the view.' + (S.turn - S.facing ? ' With the grid turned, that holds only for views under 600 km.' : '');
+  if (g.group === 'Map and GIS grids' && !['pluscode', 'geohash'].includes(S.grid)) return 'Shapes:' + map.replace(' Close', ' close');
+  const e2 = 0.00669437999014, w = p => 1 - e2 * Math.sin(p * D2R) ** 2, E = p => Math.cos(p * D2R) / Math.sqrt(w(p)), N = p => (1 - e2) / w(p) ** 1.5;
+  const P = sc.sets[sc.levels[0]][0].P.map(p => sc.frame.from([p[0] / sc.factor, p[1] / sc.factor])), la = P.map(p => p[0]), lo = P.map(p => p[1]), s = Math.min(...la), n = Math.max(...la), wide = Math.max(...lo) - Math.min(...lo);
+  let high = 0; for (let i = 0; i < 200; i++) high += N(s + (n - s) * (i + .5) / 200) * (n - s) / 200;
+  const a = E(n) * wide / high, b = E(s) * wide / high, r = v => Math.abs(v).toFixed(3), name = g.levelName(sc.levels[0]);
+  return `Shapes: on the ground (WGS84), the ${name} start cell is ` + r(a) + ' times as wide as it is high' + (r(a) === r(b) ? '.' : ` along its north edge and ${r(b)} times along its south.`) + map;
 }
 // Why AR can't take this timeline, or '' if it can. AR needs cells between about a grain and a town.
 function videoOnly() {
@@ -357,12 +380,14 @@ $('qStart').onchange = down; $('qGo').onclick = quick;
 // From the coarsest level to a femtometre, or as deep as the grid goes, in one unbroken zoom.
 const bottom = () => sizes.filter(z => z[2] >= .9e-15).pop();
 $('whole').onclick = () => { if (!sizes.length) return; const step = +S.grid.startsWith('hp') && GG.GRIDS[S.grid].group === 'HEALPix' ? 2 : 1, code = +$('qCode').value || 0, L = sizes.map(z => z[0]).filter((l, i, a) => l <= bottom()[0] && (l === a[0] || (l - (step === 2 ? 0 : a[0])) % step === 0));
-  S.steps = L.map((l, i) => ({ level: l, secs: i && i < L.length - 1 ? .5 : 2, code, cam: 'near' })); Object.assign(S, { split: 1, camWhen: 'glide', vStop: true, vBar: true, vStyle: 'fade' }); show(); steps(); soon(); };
+  S.steps = L.map((l, i) => ({ level: l, secs: i && i < L.length - 1 ? .5 : 2, code, cam: 'near' })); // a steady zoom: about 6 times closer a second and a half, however far apart the levels are
+  const far = L.length > 1 ? Math.log(sizes.find(z => z[0] === L[0])[2] / bottom()[2]) / (L.length - 1) : 1.8;
+  Object.assign(S, { split: Math.min(8, Math.max(1, Math.round((1.5 * far / 1.8 - .5) * 10) / 10)), camWhen: 'glide', vStop: true, vBar: true, vStyle: 'fade' }); show(); steps(); soon(); };
 $('grid').onchange = async () => { S.grid = $('grid').value; const g = GG.GRIDS[S.grid]; dropMade(); gridNote();
   if (g.lib && !window.h3) { $('notes').textContent = 'Loading H3…'; try { await GISGrids.loadLibrary(g.lib); } catch (e) { $('notes').textContent = 'H3 could not be loaded.'; return; } }
   real().forEach(s => { if (!g.modes.includes(s.code)) s.code = 0; }); kinds(); if ($('qCode').value === '') $('qCode').value = 0;
   $('qStart').dataset.g = ''; const near = fillLevels(), a = S.steps.map(s => s.level); $('qDown').value = g.group === 'HEALPix' ? Math.min(5, $('qDown').options.length - 1) : Math.min(g.group === 'BIP39 words' || g.group === 'HEALPix words' ? 1 : 2, $('qDown').options.length - 1); quick(); };
-function gridNote() { const g = GG.GRIDS[S.grid]; $('gridnote').textContent = { utm: 1, nztm: 1, mga: 1 }[S.grid] ? 'These codes are rounded coordinates, so finer cells straddle the edges of coarser ones.' : S.grid === 'h3' ? 'H3’s hexagons only roughly fill their parent, so the edges won’t match.' : S.grid === 'hphex' ? 'A hex character covers two orders, so single steps are labelled 0–3.' : g.group === 'BIP39 words' || g.group === 'HEALPix words' ? 'Each step makes about 2,000 cells, so only one cell can split.' : ''; }
+function gridNote() { const g = GG.GRIDS[S.grid]; $('gridnote').textContent = { utm: 1, nztm: 1, mga: 1 }[S.grid] ? 'These codes are rounded coordinates, so finer cells straddle the edges of coarser ones.' : S.grid === 'h3' ? 'H3’s hexagons only roughly fill their parent, so the edges won’t match.' : S.grid === 'hphex' ? 'A hex character covers two orders, so single steps are labelled 0–3.' : g.group === 'BIP39 words' || g.group === 'HEALPix words' ? 'Each word splits a cell into about 2,000, so in AR only one cell can split. The video goes on down as far as you like.' : ''; }
 const bind = (id, k, kind) => { const e = $(id); e.addEventListener(kind === 'range' || e.type === 'color' ? 'input' : 'change', () => { S[k] = e.type === 'checkbox' ? e.checked : kind === 'range' || kind === 'num' ? +e.value : e.value; outs(); contrast(); (k === 'line' || k === 'frame') ? (dropMade(), store(), drawMap()) : soon(); }); };
 bind('turn', 'turn', 'range'); bind('facing', 'facing', 'range'); bind('split', 'split', 'range'); bind('opacity', 'opacity', 'range'); bind('weight', 'weight', 'range'); bind('scope', 'scope'); bind('size', 'size', 'num');
 ['text', 'line', 'frame', 'halo', 'haloOn', 'big', 'small', 'toMe', 'neighbours', 'north'].forEach(k => bind(k, k));
@@ -370,7 +395,7 @@ document.querySelectorAll('[data-fill]').forEach(e => e.oninput = () => { S.fill
 $('preset').onchange = () => { const p = PALETTES[$('preset').value]; if (!p) return; Object.assign(S, structuredClone(p), { preset: $('preset').value }); show(); soon(); };
 const COMP = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
 function outs() { $('turnO').textContent = S.turn + '°'; $('facingO').textContent = S.facing + '° ' + COMP[Math.round(S.facing / 45) % 8]; $('splitO').textContent = S.split.toFixed(1) + ' s'; $('opacityO').textContent = Math.round(S.opacity * 100) + '%'; $('weightO').textContent = S.weight.toFixed(1) + '×'; }
-function show() { for (const k of ['turn', 'facing', 'split', 'opacity', 'weight', 'scope', 'size', 'text', 'line', 'frame', 'halo', 'preset', 'grid']) $(k).value = S[k]; for (const k of ['haloOn', 'big', 'small', 'toMe', 'neighbours', 'north', 'keepPass']) $(k).checked = S[k]; $('pass').value = pass; document.querySelectorAll('[data-fill]').forEach(e => e.value = S.fills[+e.dataset.fill]); outs(); contrast(); gridNote(); for (const k of ['vForm', 'vBack', 'vOwn', 'vCells', 'vSize', 'vFps', 'camWhen', 'camSecs', 'vStyle', 'vMap', 'vCoast']) $(k).value = S[k]; $('vStop').checked = S.vStop; $('vBar').checked = S.vBar; $('camAll').value = 'own'; cams(true); video(); }
+function show() { for (const k of ['turn', 'facing', 'split', 'opacity', 'weight', 'scope', 'size', 'text', 'line', 'frame', 'halo', 'preset', 'grid']) $(k).value = S[k]; for (const k of ['haloOn', 'big', 'small', 'toMe', 'neighbours', 'north', 'keepPass']) $(k).checked = S[k]; $('pass').value = pass; document.querySelectorAll('[data-fill]').forEach(e => e.value = S.fills[+e.dataset.fill]); outs(); contrast(); gridNote(); for (const k of ['vForm', 'vBack', 'vOwn', 'vCells', 'vSize', 'vFps', 'camWhen', 'camSecs', 'vStyle', 'vMap', 'vCoast', 'vShade', 'vSee', 'vCome', 'vGo', 'vGone']) $(k).value = S[k]; $('vStop').checked = S.vStop; $('vBar').checked = S.vBar; $('camAll').value = 'own'; cams(true); video(); }
 $('surface').onchange = () => { if ($('surface').value === 'photo') return $('photo').click(); surface = $('surface').value; photo = null; ground(); };
 $('photo').onchange = async () => { const f = $('photo').files[0]; if (!f) return; const url = URL.createObjectURL(f), im = new Image(); im.src = url; try { await im.decode(); } catch (e) { return $('contrast').textContent = 'That picture couldn’t be read.'; }
   const c = document.createElement('canvas'); c.width = c.height = 1; const x = c.getContext('2d'); x.drawImage(im, im.width * .25, im.height * .4, im.width * .5, im.height * .55, 0, 0, 1, 1); surface = '#' + [...x.getImageData(0, 0, 1, 1).data].slice(0, 3).map(v => v.toString(16).padStart(2, '0')).join(''); photo = { url }; ground(); };
@@ -396,7 +421,7 @@ $('still').onclick = () => { if (!sc) return;
   c.toBlob(b => { const l = document.createElement('a'); l.href = URL.createObjectURL(b); l.download = fileName() + '.png'; l.click(); setTimeout(() => URL.revokeObjectURL(l.href), 6e4); atlas = null; atlas = GG.atlases(sc, look(), .5); say('Saved the moment showing in the preview, seen from above, on a clear background.'); }, 'image/png'); };
 
 // ── Video ──
-const GV = GeosonifyGroundVideo, vlook = () => Object.assign(look(), (S.vForm === 'mp4' || S.vCells === 'solid') && S.opacity > 0 ? { opacity: 1 } : {}), vback = () => S.vForm === 'png' ? '' : S.vBack === 'own' ? S.vOwn : S.vBack;
+const GV = GeosonifyGroundVideo, under = () => S.vMap === 'under', vlook = () => Object.assign(look(), under() ? { opacity: S.vSee / 100 } : (S.vForm === 'mp4' || S.vCells === 'solid') && S.opacity > 0 ? { opacity: 1 } : {}), vback = () => S.vForm === 'png' ? '' : S.vBack === 'own' ? S.vOwn : S.vBack;
 const vsize = () => S.vSize.split('x').map(Number), vturn = () => (S.turn - S.facing) * D2R;
 const vbuild = () => ({ grid: S.grid, lat: S.lat, lon: S.lon, steps: structuredClone(S.steps), split: S.split, scope: S.scope, wide: S.size || 0, neighbours: S.neighbours, north: S.north });
 let onscreen = false, vnext = 0, vcost = 0, vkey = '', vwait = '', making = null, vurl = null;
@@ -407,9 +432,9 @@ function film(t, now) {                                      // the small previe
   if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
   c.style.background = S.vForm === 'png' ? 'repeating-conic-gradient(#8a8a8a 0 25%,#b5b5b5 0 50%) 0 0/20px 20px' : '';
   // The video's own scene, with fewer cells than the file gets so that it keeps moving.
-  const o = { W: w, H: h, a: vturn(), when: S.camWhen, secs: S.camSecs, stop: S.vStop, weight: S.weight, fade: S.vStyle === 'fade' }, key = JSON.stringify([o, S.steps, S.scope, S.big, S.small, L.turn]);
+  const o = { W: w, H: h, a: vturn(), when: S.camWhen, secs: S.camSecs, stop: S.vStop, weight: S.weight, fade: S.vStyle === 'fade' }, key = JSON.stringify([o, L.opacity > 0, S.steps, S.scope, S.big, S.small, L.turn]);
   if (!vsc || key !== vkey) { if (key !== vwait) { vwait = key; vnext = now + 250; return; } vkey = key; vsc = GV.scene(vbuild(), o, 12000); inks = GG.inks(vsc, L, true); GV.ready(vsc, L, o); }
-  GV.shot(c.getContext('2d'), vsc, inks, L, GV.camera(vsc, S.steps, o), S.vStop ? Math.min(t, sc.marks[sc.marks.length - 1].to) : t, w, h, vturn(), vback(), extras());
+  GV.shot(c.getContext('2d'), vsc, inks, L, GV.camera(vsc, S.steps, { ...o, text: extras().text }), S.vStop ? Math.min(t, sc.marks[sc.marks.length - 1].to) : t, w, h, vturn(), vback(), extras());
   vcost = performance.now() - t1; vnext = now + (vcost > 12 ? vcost * 3 : 0);
 }
 function cams(guess) {
@@ -428,17 +453,21 @@ function cams(guess) {
 $('camAll').onchange = () => { const v = $('camAll').value; if (v !== 'own') real().forEach(s => { if (v === 'stay') delete s.cam; else s.cam = v; }); cams(); store(); };
 const coastIn = () => GeosonifyGroundCoast.ready() ? Promise.resolve() : GeosonifyGroundCoast.load('tools/coastline-10m.bin?v=1').then(() => { vnext = 0; }).catch(e => { $('mapsay').textContent = e.message; throw e; });
 const landOf = h => '#' + [1, 3, 5].map(i => Math.round(parseInt(h.substr(i, 2), 16) * .62).toString(16).padStart(2, '0')).join('');
-const extras = () => ({ scale: S.vBar, fade: S.vStyle === 'fade', map: S.vMap && GeosonifyGroundCoast.ready() ? { coast: GeosonifyGroundCoast, line: S.vCoast, land: S.vMap === 'land' ? landOf(S.vCoast) : '' } : null });
+const streets = () => S.vMap === 'streets' || under(), GS = GeosonifyGroundStreets; GS.onTile(() => { vnext = 0; });
+const extras = () => ({ scale: S.vBar, fade: S.vStyle === 'fade', text: { come: S.vCome / 100, go: S.vGo / 100, gone: S.vGone / 100 }, map: streets() ? { streets: GS, line: S.vCoast, under: under() ? GS[S.vShade.toUpperCase()] : '' } : S.vMap && GeosonifyGroundCoast.ready() ? { coast: GeosonifyGroundCoast, line: S.vCoast, land: S.vMap === 'land' ? landOf(S.vCoast) : '' } : null });
 function video() {                                           // which boxes show, and what to warn about
-  const png = S.vForm === 'png', used = (S.opacity > 0 ? S.fills : []).concat(S.text, S.line, S.frame, S.haloOn ? S.halo : [], S.vMap ? S.vCoast : [], S.vMap === 'land' ? landOf(S.vCoast) : []), names = { '#00ff00': 'Green', '#0000ff': 'Blue', '#ff00ff': 'Magenta' };
-  $('coastbox').hidden = $('mapsay').hidden = !S.vMap; if (S.vMap) coastIn().catch(() => {}); $('backbox').hidden = png; $('ownbox').hidden = png || S.vBack !== 'own'; $('cellbox').hidden = !png || !S.opacity; $('secbox').hidden = S.camWhen === 'with' || S.camWhen === 'glide';
-  const near = GV.apartness(vback() || '#00ff00', used), best = Object.keys(names).sort((a, b) => GV.apartness(b, used) - GV.apartness(a, used))[0], bad = !png && near < .3;
+  const png = S.vForm === 'png', used = (S.opacity > 0 ? S.fills : []).concat(S.text, S.line, S.frame, S.haloOn ? S.halo : [], S.vMap && !under() ? S.vCoast : [], S.vMap === 'land' ? landOf(S.vCoast) : []), names = { '#00ff00': 'Green', '#0000ff': 'Blue', '#ff00ff': 'Magenta' };
+  $('coastbox').hidden = !S.vMap || under(); $('shadebox').hidden = $('seebox').hidden = !under(); $('mapsay').hidden = !S.vMap; $('fadebox').hidden = S.vStyle !== 'fade';
+  $('mapsay').innerHTML = streets() ? 'OpenStreetMap, as in the turn to Sky, from <a href="https://openfreemap.org/">OpenFreeMap</a>; the video carries the credit it asks for. It goes as the view narrows past about 30 m. ' + (under() ? 'With a map behind, there is nothing to key out: use the video as it is.' : '') : 'From <a href="https://www.naturalearthdata.com/">Natural Earth</a>. True to a kilometre or two, so they fade out as the view narrows past about 100 km.';
+  $('vSeeO').textContent = S.vSee + '%'; for (const k of ['vCome', 'vGo', 'vGone']) $(k + 'O').textContent = S[k] + '%';
+  if (S.vMap && !streets()) coastIn().catch(() => {}); $('backbox').hidden = png; $('ownbox').hidden = png || S.vBack !== 'own'; $('cellbox').hidden = !png || !S.opacity || under(); $('secbox').hidden = S.camWhen === 'with' || S.camWhen === 'glide';
+  const near = GV.apartness(vback() || '#00ff00', used), best = Object.keys(names).sort((a, b) => GV.apartness(b, used) - GV.apartness(a, used))[0], bad = !png && !under() && near < .3;
   $('vnote').textContent = png ? 'Lossless, with hundreds of files. Import the folder as an image sequence at the same frames a second.' :
     (bad ? 'One of your colours is close to this background, so the key may eat into it.' + (best !== S.vBack ? ` ${names[best]} would be safer.` : ' Change that colour, or use PNG frames.') :
       S.opacity > 0 ? 'Cells are solid here. For a see-through grid, key out the background, then lower the clip’s opacity.' : 'With no cells behind them, thin lines and labels can look rough when keyed. PNG frames suit this palette better.');
-  $('vnote').classList.toggle('warn', bad); vnext = 0;
+  $('vnote').hidden = under() && !png; $('vnote').classList.toggle('warn', bad); vnext = 0;
 }
-for (const k of ['vForm', 'vBack', 'vOwn', 'vCells', 'vSize', 'vFps', 'camWhen', 'camSecs', 'vStop', 'vBar', 'vStyle', 'vMap', 'vCoast']) $(k).addEventListener(k === 'vOwn' || k === 'vCoast' ? 'input' : 'change', () => { S[k] = k === 'vStop' || k === 'vBar' ? $(k).checked : k === 'camSecs' ? Math.min(20, Math.max(.5, +$(k).value || 2)) : $(k).value; if (k === 'camSecs') $(k).value = S[k]; video(); store(); });
+for (const k of ['vForm', 'vBack', 'vOwn', 'vCells', 'vSize', 'vFps', 'camWhen', 'camSecs', 'vStop', 'vBar', 'vStyle', 'vMap', 'vCoast', 'vShade', 'vSee', 'vCome', 'vGo', 'vGone']) $(k).addEventListener(k === 'vOwn' || k === 'vCoast' || $(k).type === 'range' ? 'input' : 'change', () => { S[k] = k === 'vStop' || k === 'vBar' ? $(k).checked : $(k).type === 'range' ? +$(k).value : k === 'camSecs' ? Math.min(20, Math.max(.5, +$(k).value || 2)) : $(k).value; if (k === 'camSecs') $(k).value = S[k]; video(); store(); });
 const vsay = (m, bad) => { $('vmsg').textContent = m; $('vmsg').classList.toggle('warn', !!bad); };
 $('vstop').onclick = () => { if (making) making.stop = true; };
 $('vmake').onclick = async () => {
@@ -451,8 +480,8 @@ $('vmake').onclick = async () => {
     await new Promise(r => setTimeout(r, 30));
     // Its own scene and settings: changing the page meanwhile changes nothing here.
     // (All but the passphrase, which labels are still made with, so that waits.)
-    $('pass').disabled = true; if (S.vMap) await coastIn();
-    const own = GV.scene(vbuild(), { W, H, a: vturn(), when: S.camWhen, secs: S.camSecs, stop: S.vStop, weight: S.weight, fade: S.vStyle === 'fade' });
+    $('pass').disabled = true; if (S.vMap && !streets()) await coastIn();
+    const map = extras().map; const own = GV.scene(vbuild(), { W, H, a: vturn(), when: S.camWhen, secs: S.camSecs, stop: S.vStop, weight: S.weight, fade: S.vStyle === 'fade' });
     const name = fileName().replace('ground', 'video'), form = S.vForm, r = await GV.make(own, { form, W, H, fps: S.vFps, a: vturn(), back: vback(), look: structuredClone(vlook()), steps: structuredClone(S.steps), ...extras(), when: S.camWhen, secs: S.camSecs, stop: S.vStop, name,
       cancelled: () => me.stop, progress: (i, n) => { $('vbar').value = i / n; const e = (performance.now() - t1) / 1000, left = i > 5 ? e / i * (n - i) : 0; vsay(`Frame ${i.toLocaleString()} of ${n.toLocaleString()}` + (left > 3 ? `, about ${left > 90 ? Math.round(left / 60) + ' minutes' : Math.round(left) + ' seconds'} left` : '')); } });
     vurl = URL.createObjectURL(r.blob); $('vsave').href = vurl; $('vsave').download = name + (form === 'png' ? '-frames.zip' : '.mp4'); $('vsave').hidden = false; window.__video = r.blob;

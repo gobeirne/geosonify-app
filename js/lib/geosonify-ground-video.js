@@ -1,5 +1,5 @@
 /*
-  geosonify-ground-video.js  v0.4  — the ground grid as a video, for editing
+  geosonify-ground-video.js  v0.5  — the ground grid as a video, for editing
   (28 Dec 2026). Used by tools/ground-grid.html only; the app doesn't load it.
 
   WHAT IT DOES. Films a scene from geosonify-ground-grid.js from straight above,
@@ -33,10 +33,11 @@
 */
 (function (global) {
   'use strict';
-  var VERSION = 'v0.4', GG = global.GeosonifyGroundGrid;
+  var VERSION = 'v0.5', GG = global.GeosonifyGroundGrid;
   // Editors' rates as fractions: 29.97 is 30000/1001.
   var RATES = { '24': [24000, 1000], '25': [25000, 1000], '29.97': [30000, 1001], '30': [30000, 1000], '50': [50000, 1000], '59.94': [60000, 1001], '60': [60000, 1000] };
 
+  var TEXT = { come: 0.6, go: 0.6, gone: 0.3 };
   // ── The camera ───────────────────────────────────────────────────────
   function under(sc, L) {                                    // the cell of level L under the pin
     var own = sc.under(L); if (own) return own;
@@ -51,7 +52,7 @@
     var ca = Math.cos(o.a), sa = Math.sin(o.a);
     function frame(pts, fill) {                              // the view that fits these points
       if (!sc.bend) return fits(pts, fill);
-      // On HEALPix's map the shape depends on how wide the view is, so settle on both.
+      // The map's shape depends on how wide the view is, so settle on both.
       var f = null, B = sc.bend(1e8);
       for (var i = 0; i < 12; i++) { f = fits(pts.map(function (p) { return [B[0] * p[0] + B[1] * p[1], B[2] * p[0] + B[3] * p[1]]; }), fill); var C = sc.bend(o.W / f.s / sc.factor), D = B[0] * B[3] - B[1] * B[2]; f = { x: (B[3] * f.x - B[1] * f.y) / D, y: (B[0] * f.y - B[2] * f.x) / D, s: f.s }; B = C; }
       return f;
@@ -124,9 +125,20 @@
     }
     /* Which two steps t lies between, and how far on: by zoom where the camera is moving
        from one to the other, so detail comes as the view closes in, and otherwise by time. */
+    var made = [];                                           // each move between steps: when it starts and ends
+    for (var u = 0; u < n - 1; u++) made.push({ i: u, j: u + 1, a: M[u].to, b: M[u + 1].from });
+    glides.forEach(function (g) { g.K.slice(1).forEach(function (k, i) { var m = made[g.first + i]; m.a = g.K[i][0]; m.b = k[0]; }); });
     function stage(t) {
+      var s = now(t); s.text = o.text || TEXT;
+      s.past = made.filter(function (m) { return m.b <= t && m.b > m.a && !(m.i === s.i && m.j === s.j); }).reverse().map(function (m) {
+        // nothing follows the last step, so what is still leaving has to be gone before it ends
+        var d = m.b - m.a, over = s.text.go + s.text.gone - 1; if (m.j === n - 1 && over > 0) d = Math.min(d, (M[m.j].to - m.b) * 0.8 / over);
+        return { i: m.i, j: m.j, x: 1 + (t - m.b) / d }; }); return s;
+    }
+    function now(t) {
       for (var q = 0; q < glides.length; q++) if (t >= glides[q].a && t <= glides[q].b) {
-        var K = glides[q].K, k = 0; while (k < K.length - 2 && t >= K[k + 1][0]) k++;
+        var K = glides[q].K, k = 0, z = glides[q].first + K.length - 1; if (t > K[K.length - 1][0]) return { i: z, j: z, e: 0, views: views };
+        while (k < K.length - 2 && t >= K[k + 1][0]) k++;
         var a = K[k], b = K[k + 1]; return { i: glides[q].first + k, j: glides[q].first + k + 1, views: views, e: Math.abs(b[1] - a[1]) > 0.05 ? (Math.log(at(t).s) - a[1]) / (b[1] - a[1]) : (t - a[0]) / (b[0] - a[0]) };
       }
       for (var i = 0; i < n; i++) {
@@ -197,38 +209,53 @@
     if (!u) return power(m);
     return (+(m / u[0]).toPrecision(digits || 2)).toLocaleString('en') + ' ' + u[1];
   }
-  // grow: 0 to 1, as the grid comes and goes.
+  /* The bar stands upright, along north and south. In latitude and longitude those lengths
+     are right at the pin and to about 1% anywhere on Earth, however wide the view, while
+     east-west ones shrink towards the poles. On HEALPix's equal-area map, seen wide, it is
+     the average scale. grow: 0 to 1, as the grid comes and goes. */
   function bar(ctx, s, W, H, look, grow) {
-    var M = Math.min(W, H), most = Math.max(W * 0.2, M * 0.28) / s, e = Math.pow(10, Math.floor(Math.log10(most))), m = [5, 2, 1].filter(function (k) { return k * e <= most * 1.0001; })[0] * e;
-    var w = m * s, x = W * 0.045, y = H - M * 0.055, h = M * 0.011, f = M * 0.036, pale = lum(look.text) > 0.35, dark = pale ? '#101418' : '#ffffff';
-    ctx.save(); ctx.setTransform(grow, 0, 0, grow, x * (1 - grow), y * (1 - grow)); ctx.lineJoin = 'round'; ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
-    ctx.font = '700 ' + f + 'px -apple-system, "SF Pro Display", Inter, "Segoe UI", Roboto, "Noto Sans", sans-serif';
-    var words = size(m) + (m < 0.9e-3 && m > 0.9e-30 ? '  (' + power(m) + ')' : ''), g = M * 0.02;
-    // a solid plate behind, wide enough for any length, so it reads over the cells and keys cleanly
-    ctx.fillStyle = dark; ctx.beginPath(); var X = x - g, Y = y - f * 1.75 - g * 0.6, P = Math.max(most * s, f * 9.8) + 2 * g, Q = f * 1.75 + g * 1.6, c = g * 0.7;
-    ctx.moveTo(X + c, Y); ctx.arcTo(X + P, Y, X + P, Y + Q, c); ctx.arcTo(X + P, Y + Q, X, Y + Q, c); ctx.arcTo(X, Y + Q, X, Y, c); ctx.arcTo(X, Y, X + P, Y, c); ctx.fill();
-    ctx.strokeStyle = ctx.fillStyle = look.text; ctx.lineWidth = h * 0.5; ctx.lineCap = 'square';
-    ctx.beginPath(); ctx.moveTo(x, y - h * 1.3); ctx.lineTo(x, y); ctx.lineTo(x + w, y); ctx.lineTo(x + w, y - h * 1.3); ctx.stroke();
-    ctx.fillText(words, x, y - h * 2.2);
+    var M = Math.min(W, H), most = M * 0.28 / s, e = Math.pow(10, Math.floor(Math.log10(most))), m = [5, 2, 1].filter(function (k) { return k * e <= most * 1.0001; })[0] * e;
+    var len = m * s, g = M * 0.022, x = M * 0.05, y = H - M * 0.055, h = M * 0.011, f = M * 0.036, dark = lum(look.text) > 0.35 ? '#101418' : '#ffffff';
+    var face = 'px -apple-system, "SF Pro Display", Inter, "Segoe UI", Roboto, "Noto Sans", sans-serif', two = m < 0.9e-3 && m > 0.9e-30;
+    ctx.save(); ctx.setTransform(grow, 0, 0, grow, x * (1 - grow), y * (1 - grow)); ctx.lineJoin = 'round'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+    ctx.font = '700 ' + f + face;
+    // a solid plate behind, the same size for any length, so it reads over the cells and keys cleanly
+    var X = x - g, P = h * 2.6 + ctx.measureText('5 \u00d7 10\u207b\u00b3\u00b3 m').width + 2 * g, Q = most * s + 2 * g, Y = y + g - Q, c = g * 0.7;
+    ctx.fillStyle = dark; ctx.beginPath(); ctx.moveTo(X + c, Y); ctx.arcTo(X + P, Y, X + P, Y + Q, c); ctx.arcTo(X + P, Y + Q, X, Y + Q, c); ctx.arcTo(X, Y + Q, X, Y, c); ctx.arcTo(X, Y, X + P, Y, c); ctx.fill();
+    ctx.strokeStyle = ctx.fillStyle = look.text; ctx.lineWidth = h * 0.5; ctx.lineCap = 'butt'; ctx.lineJoin = 'miter';
+    // the ends of the line itself are the length: the ticks lie just inside them
+    var q = h * 0.25; ctx.beginPath(); ctx.moveTo(x + h * 1.3, y - q); ctx.lineTo(x + q, y - q); ctx.lineTo(x + q, y - len + q); ctx.lineTo(x + h * 1.3, y - len + q); ctx.stroke();
+    var mid = y - len / 2, tx = x + h * 2.6; ctx.fillText(size(m), tx, mid - (two ? f * 0.55 : 0));
+    if (two) { ctx.font = '600 ' + f * 0.8 + face; ctx.fillText(power(m), tx, mid + f * 0.6); }
     ctx.restore(); return m;
   }
   function lum(h) { return [0.2126, 0.7152, 0.0722].reduce(function (a, k, i) { return a + k * Math.pow(parseInt(h.substr(1 + 2 * i, 2), 16) / 255, 2.2); }, 0); }
 
   /* Draws time t. back: a colour, or '' for transparent. x: { scale: with a scale bar, fade:
      levels fade in rather than sweep, map: { coast: GeosonifyGroundCoast, line, land: colours,
-     land '' for coastlines alone } }. */
+     land '' for coastlines alone, streets: GeosonifyGroundStreets, under: the map's colours
+     to have it behind the cells, else '' and it is drawn over them in line } }. */
   function shot(ctx, sc, inks, look, cam, t, W, H, a, back, x) {
     x = x || {};
     var v = cam.at(t);
     ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, W, H);
     if (back) { ctx.fillStyle = back; ctx.fillRect(0, 0, W, H); }
     if ('textRendering' in ctx) ctx.textRendering = 'geometricPrecision';   // letters glide, not jitter
-    var there = GG.shoot(ctx, sc, inks, look, t, v, W, H, a, x.map, x.fade ? cam.stage(t) : null);
-    if (x.fade && there < 1) {                               // the whole picture leaves together
+    var under = x.map && x.map.streets && x.map.under, seen = GG.sight(sc, v, W, H, a), st = x.fade ? cam.stage(t) : null, there;
+    if (under) x.map.streets.ground(ctx, sc, seen, under);
+    // With a map behind, only the grid fades for a step of nothing.
+    var S = st && sc.marks, whole = !under || !st || !S[st.i].none && !S[st.j].none;
+    if (!whole) {
+      var c2 = sc.sheet || (sc.sheet = document.createElement('canvas')), x2 = c2.getContext('2d'); if (c2.width !== W || c2.height !== H) { c2.width = W; c2.height = H; }
+      x2.setTransform(1, 0, 0, 1, 0, 0); x2.clearRect(0, 0, W, H); there = GG.shoot(x2, sc, inks, look, t, v, W, H, a, x.map, st);
+      ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = there; ctx.drawImage(c2, 0, 0); ctx.globalAlpha = 1;
+    } else there = GG.shoot(ctx, sc, inks, look, t, v, W, H, a, x.map, st);
+    if (x.fade && whole && there < 1) {                               // the whole picture leaves together
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       if (back) { ctx.globalAlpha = 1 - there; ctx.fillStyle = back; } else { ctx.globalCompositeOperation = 'destination-in'; ctx.globalAlpha = there; }
       ctx.fillRect(0, 0, W, H); ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
     }
+    if (x.map && x.map.streets) x.map.streets.credit(ctx, seen, look, under ? 1 : there);
     if (x.scale && there > 0.01) bar(ctx, v.s * sc.factor, W, H, look, x.fade ? 1 : there);
   }
 
@@ -337,10 +364,16 @@
       if (o.cancelled && o.cancelled()) { var e = new Error('Stopped.'); e.stopped = true; throw e; }
       if (performance.now() - breath > 60) { if (o.progress) o.progress(i, N); await new Promise(function (r) { setTimeout(r, 0); }); breath = performance.now(); }
     }
+    // The street map for this frame, asking ahead for what the next few seconds need.
+    function tiles(t) {
+      var st = o.map && o.map.streets; if (!st) return;
+      var at = function (q) { return GG.sight(sc, cam.at(Math.min(q, length)), o.W, o.H, o.a); };
+      return st.wait(sc, at(t), [0.4, 0.8, 1.2, 1.6, 2.4].map(function (d) { return at(t + d); }), !!o.map.under, o.cancelled);
+    }
     if (o.form === 'png') {
       var zip = new Zip(), wide = String(N).length < 4 ? 4 : String(N).length;
       for (var i = 0; i < N; i++) {
-        await rest(i); shot(ctx, sc, inks, look, cam, i / fps, o.W, o.H, o.a, '', o);
+        await rest(i); await tiles(i / fps); shot(ctx, sc, inks, look, cam, i / fps, o.W, o.H, o.a, '', o);
         var b = await new Promise(function (r) { cv.toBlob(r, 'image/png'); });
         if (!b) throw new Error('This device ran out of room for the frames. Try a smaller size.');
         zip.add(o.name + '/' + o.name + '_' + String(i + 1).padStart(wide, '0') + '.png', new Uint8Array(await b.arrayBuffer()));
@@ -361,7 +394,7 @@
       try {
         for (var j = 0; j < N; j++) {
           await rest(j); if (broke) throw broke;
-          shot(ctx, sc, inks, look, cam, j / fps, o.W, o.H, o.a, o.back, o);
+          await tiles(j / fps); shot(ctx, sc, inks, look, cam, j / fps, o.W, o.H, o.a, o.back, o);
           toYUV(ctx.getImageData(0, 0, o.W, o.H).data, o.W, o.H, yuv);
           var f = new VideoFrame(yuv, { format: 'I420', codedWidth: o.W, codedHeight: o.H, timestamp: Math.round(j / fps * 1e6), duration: Math.round(1e6 / fps),
             colorSpace: { primaries: 'bt709', transfer: 'bt709', matrix: 'bt709', fullRange: false } });
