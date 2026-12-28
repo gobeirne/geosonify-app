@@ -1,5 +1,5 @@
 /*
-  geosonify-ground-grid.js  v0.2.1  — labelled grid cells for augmented reality
+  geosonify-ground-grid.js  v0.2.2  — labelled grid cells for augmented reality
   (27 Dec 2026). Used by tools/ground-grid.html only; the app doesn't load it.
 
   WHAT IT DOES. Takes a place, a grid and a timeline of levels, and makes a USDZ
@@ -42,6 +42,10 @@
   took opacity from the red channel, where black is 0. Grey reads the same in
   every channel (28 Dec 2026).
 
+  THE VIDEO. geosonify-ground-video.js films the same scene from above for video
+  editors. It draws with inks(), which holds each cell's label as letters and not
+  as a picture, so a zoom stays sharp. The layout is the AR file's.
+
   THE SCENE. Each level's cells are grouped into units that grow or shrink
   together. If a level would have more than MAX_ALL cells, only the cell under
   the pin splits, and the rest stay. scaleAt(keys, t) drives both the preview
@@ -49,7 +53,7 @@
 */
 (function (global) {
   'use strict';
-  var VERSION = 'v0.2.1', D2R = Math.PI / 180;
+  var VERSION = 'v0.2.2', D2R = Math.PI / 180;
   var MAX_ALL = 1600, MAX_ONE = 2100, FPS = 30, TINY = 0.0001;
 
   // ── Private codes ────────────────────────────────────────────────────
@@ -505,6 +509,49 @@
     return out;
   }
 
+  /* A cell's labels: [{ s: letter size in metres, lines, up: metres north of its middle }].
+     sharp: pixels a metre in the picture, for leaving out what would be too small. */
+  function labels(x, sc, look, c, big, k, sharp) {
+    var P = c.P, m = c.m, side = Math.sqrt(area(P)), a = look.turn || 0, out = [], solo = !k.full || !look.big;
+    var add = function (b, up) { if (b.lines.length) out.push({ s: b.s, lines: b.lines, up: up }); };
+    x.save(); x.font = FONT;
+    if (!k.rank) {
+      if (look.big || look.small) { add(best(x, P, m, pieces(sc, c, k.mode), side * 0.05, side * 0.3, a), side * 0.05); }
+      add(best(x, P, m, [[sc.g.levelName(k.L) + ['', ', passphrase', ', obfuscated', ', passphrase + obfuscated'][k.mode]]], -side * 0.3, side * 0.07, a), -side * 0.3);
+    } else if (k.whole) add(best(x, P, m, pieces(sc, c, k.mode), 0, side * 0.45, a), 0);
+    else {
+      if (look.big) add(best(x, P, m, breaks(big.split(sc.g.gap || ' '), sc.g.gap || ' ', 3), solo ? 0 : side * 0.13, side * (solo ? 0.6 : 0.42), a), solo ? 0 : side * 0.13);
+      if (k.full) { var s = best(x, P, m, pieces(sc, c, k.mode), look.big ? -side * 0.2 : 0, side * (look.big ? 0.1 : 0.4), a); if (s.s * sharp > 7) add(s, look.big ? -side * 0.2 : 0); }
+    }
+    x.restore(); return out;
+  }
+  // Draws one label, with the canvas set to metres and its origin at the cell's middle.
+  function letter(x, b, look) {
+    x.save(); x.rotate(look.turn || 0); x.scale(b.s / 100, b.s / 100);
+    x.font = FONT; x.textBaseline = 'middle';
+    b.lines.forEach(function (l, i) {
+      var yy = -b.up * 100 / b.s - ((b.lines.length - 1) / 2 - i) * 112 + 6;
+      if (look.halo) { x.strokeStyle = look.halo; x.lineWidth = 16; x.lineJoin = 'round'; put(x, l, yy, 'strokeText'); }
+      x.fillStyle = look.text; put(x, l, yy, 'fillText');
+    });
+    x.restore();
+  }
+  /* Every cell's labels as letters, for the video: a Map from cell to labels by kind of
+     code. Worked out once, so later changes on the page can't alter a video being made. */
+  function inks(sc, look) {
+    var x = document.createElement('canvas').getContext('2d'), all = new Map();
+    sc.layers.forEach(function (Y) {
+      var cs = sc.sets[Y.L], whole = Y.rank && Y.m & 2 && !sc.g.heavy && look.big, dl = Y.rank ? Y.L - sc.levels[Y.rank - 1] : 0;
+      var k = { L: Y.L, rank: Y.rank, mode: Y.m, whole: whole, full: !whole && look.small && (cs.length <= 256 || !Y.rank) };
+      cs.forEach(function (c) {
+        var ys = c.P.map(function (p) { return p[1]; }), h = Math.max.apply(null, ys) - Math.min.apply(null, ys), o = all.get(c) || {};
+        o[Y.m] = labels(x, sc, look, c, Y.rank && !whole ? sc.g.tail(display(sc.g, c, Y.m), dl) : null, k, 512 / h);
+        all.set(c, o);
+      });
+    });
+    return all;
+  }
+
   /* One picture per level, holding each different cell once. look: { fills: [4 colours],
      opacity, text, halo ('' for none), big, small (booleans), turn: label turn, radians
      clockwise from the grid's north }. quality 1 for the file, less for the preview. */
@@ -534,28 +581,10 @@
           P.forEach(function (p) { y.lineTo((m[0] + (p[0] - m[0]) * (1 + 6 / px) - x0) / w * px, (y1 - m[1] - (p[1] - m[1]) * (1 + 6 / px)) / h * px); }); y.fill();
           x.globalAlpha = look.opacity; x.drawImage(tmp, t.u, t.v); x.globalAlpha = 1;
         }
-        var side = Math.sqrt(area(P)), a = look.turn || 0;
-        var draw = function (b, up) {
-          if (!b.lines.length) return;
-          x.save(); x.beginPath(); x.rect(t.u, t.v, px, px); x.clip();
-          x.translate(t.u, t.v); x.scale(px / w, px / h); x.translate(m[0] - x0, y1 - m[1]); x.rotate(a); x.scale(b.s / 100, b.s / 100);
-          x.font = FONT; x.textBaseline = 'middle';
-          b.lines.forEach(function (l, i) {
-            var yy = -up * 100 / b.s - ((b.lines.length - 1) / 2 - i) * 112 + 6;
-            if (look.halo) { x.strokeStyle = look.halo; x.lineWidth = 16; x.lineJoin = 'round'; put(x, l, yy, 'strokeText'); }
-            x.fillStyle = look.text; put(x, l, yy, 'fillText');
-          });
-          x.restore();
-        };
-        var solo = !full || !look.big;
-        if (!rank) {
-          if (look.big || look.small) { draw(best(x, P, m, pieces(sc, c, mode), side * 0.05, side * 0.3, a), side * 0.05); }
-          draw(best(x, P, m, [[sc.g.levelName(L) + ['', ', passphrase', ', obfuscated', ', passphrase + obfuscated'][mode]]], -side * 0.3, side * 0.07, a), -side * 0.3);
-        } else if (whole) draw(best(x, P, m, pieces(sc, c, mode), 0, side * 0.45, a), 0);
-        else {
-          if (look.big) draw(best(x, P, m, breaks(t.big.split(sc.g.gap || ' '), sc.g.gap || ' ', 3), solo ? 0 : side * 0.13, side * (solo ? 0.6 : 0.42), a), solo ? 0 : side * 0.13);
-          if (full) { var s = best(x, P, m, pieces(sc, c, mode), look.big ? -side * 0.2 : 0, side * (look.big ? 0.1 : 0.4), a); if (s.s * px / h > 7) draw(s, look.big ? -side * 0.2 : 0); }
-        }
+        x.save(); x.beginPath(); x.rect(t.u, t.v, px, px); x.clip();
+        x.translate(t.u, t.v); x.scale(px / w, px / h); x.translate(m[0] - x0, y1 - m[1]);
+        labels(x, sc, look, c, t.big, { L: L, rank: rank, mode: mode, whole: whole, full: full }, px / h).forEach(function (b) { letter(x, b, look); });
+        x.restore();
         t.box = [x0 - m[0], y0 - m[1], x1 - m[0], y1 - m[1]];
       });
       out[Y.id] = cv;
@@ -708,8 +737,26 @@
 
   // ── Drawing, for the preview and stills ──────────────────────────────
   /* Draws the scene at time t: s pixels a metre, (cx, cy) where the start cell's
-     centre goes, a the turn in radians clockwise. */
+     centre goes, a the turn in radians clockwise. cv: the pictures from atlases(), or
+     for the video { inks, W, H }: labels drawn as letters, cells out of the W by H frame
+     skipped. */
   function draw(ctx, sc, cv, look, t, s, cx, cy, a) {
+    var ink = cv.inks, ca = Math.cos(a), sa = Math.sin(a);
+    function cell(c, md, u, v) {
+      if (c.far == null) c.far = Math.max.apply(null, c.P.map(function (p) { return Math.hypot(p[0] - c.m[0], p[1] - c.m[1]); }));
+      var ex = u.o[0] + (c.m[0] - u.o[0]) * v, ny = u.o[1] + (c.m[1] - u.o[1]) * v, X = cx + (ex * ca + ny * sa) * s, Y = cy + (ex * sa - ny * ca) * s, r = c.far * v * s + 2;
+      if (X < -r || Y < -r || X > cv.W + r || Y > cv.H + r) return;
+      ctx.save(); ctx.translate(c.m[0] - u.o[0], u.o[1] - c.m[1]);
+      if (look.opacity > 0) {
+        // solid cells lap over half a pixel, so nothing shows between them
+        ctx.beginPath(); c.P.forEach(function (p) { ctx.lineTo(p[0] - c.m[0], c.m[1] - p[1]); }); ctx.closePath();
+        ctx.globalAlpha = look.opacity; ctx.fillStyle = look.fills[c.fill % 4]; ctx.fill();
+        if (look.opacity === 1) { ctx.strokeStyle = ctx.fillStyle; ctx.lineWidth = 1 / (s * v); ctx.lineJoin = 'miter'; ctx.stroke(); }
+        ctx.globalAlpha = 1;
+      }
+      ink.get(c)[md].forEach(function (b) { if (b.s * s * v > 1.5) letter(ctx, b, look); });
+      ctx.restore();
+    }
     var fx = sc.fx && sc.fxw === look.weight ? sc.fx : (sc.fxw = look.weight, sc.fx = fixed(sc, look.weight));
     function polys(list, colour) { ctx.fillStyle = colour; ctx.beginPath(); list.forEach(function (P) { P.forEach(function (p, i) { i ? ctx.lineTo(p[0], -p[1]) : ctx.moveTo(p[0], -p[1]); }); ctx.closePath(); }); ctx.fill('nonzero'); }
     ctx.save(); ctx.translate(cx, cy); ctx.rotate(a); ctx.scale(s, s);
@@ -718,7 +765,8 @@
       Object.keys(u.plates).forEach(function (md) {
       var v = scaleAt(u.plates[md], t); if (v < 0.01) return;
       ctx.save(); ctx.translate(u.o[0], -u.o[1]); ctx.scale(v, v);
-      u.cells.forEach(function (c) { var T = c.tiles[md], b = T.box; ctx.drawImage(cv[u.L + (+md ? '_' + md : '')], T.u, T.v, T.px, T.px, c.m[0] - u.o[0] + b[0], -(c.m[1] - u.o[1]) - b[3], b[2] - b[0], b[3] - b[1]); });
+      if (ink) u.cells.forEach(function (c) { cell(c, +md, u, v); });
+      else u.cells.forEach(function (c) { var T = c.tiles[md], b = T.box; ctx.drawImage(cv[u.L + (+md ? '_' + md : '')], T.u, T.v, T.px, T.px, c.m[0] - u.o[0] + b[0], -(c.m[1] - u.o[1]) - b[3], b[2] - b[0], b[3] - b[1]); });
       ctx.restore(); });
     });
     for (var r = sc.levels.length - 1; r > 0; r--) sc.units.forEach(function (u) {
@@ -730,6 +778,6 @@
     ctx.restore();
   }
 
-  global.GeosonifyGroundGrid = { VERSION: VERSION, GRIDS: GRIDS, init: init, build: build, atlases: atlases, usdz: usdz, usda: usda, draw: draw, setPass: setPass, shuffle: shuffle, display: display, scaleAt: scaleAt,
+  global.GeosonifyGroundGrid = { VERSION: VERSION, GRIDS: GRIDS, init: init, build: build, atlases: atlases, inks: inks, usdz: usdz, usda: usda, draw: draw, setPass: setPass, shuffle: shuffle, display: display, scaleAt: scaleAt,
     widthOf: widthOf, frameAt: frameAt, area: area, middle: middle };
 })(typeof window !== 'undefined' ? window : globalThis);
