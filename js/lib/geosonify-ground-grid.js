@@ -162,6 +162,8 @@
     function count(d, a, b) { var v = 0; for (; a < b; a++) v = v * n + d[a]; return v; }
     var dx = o.dx || function (L) { return L; }, dy = o.dy || dx;
     function nx(L) { return Math.pow(n, dx(L)); } function ny(L) { return Math.pow(n, dy(L)); }
+    // How many cells of level L fit across one of level K: from the powers' difference, as dividing one power by the other can miss the whole number.
+    function tx(K, L) { return Math.pow(n, dx(L) - dx(K)); } function ty(K, L) { return Math.pow(n, dy(L) - dy(K)); }
     function cx(a, b) { return count(o.x, dx(a), dx(b)); } function cy(a, b) { return count(o.y, dy(a), dy(b)); }
     function run(d, L, by) {                                  // the pin's digits moved on by so many cells
       var out = new Array(L); for (var l = L - 1; l >= 0; l--) { var v = d[l] + by; by = Math.floor(v / n); out[l] = v - by * n; }
@@ -179,7 +181,7 @@
     return {
       at: function (L) { return make(L, 0, 0); },
       sub: function (c, L) {
-        var mx = nx(L) / nx(c.L), my = ny(L) / ny(c.L), m = mx, a = c.di * mx - cx(c.L, L), b = c.dj * my - cy(c.L, L), out = [];
+        var mx = tx(c.L, L), my = ty(c.L, L), m = mx, a = c.di * mx - cx(c.L, L), b = c.dj * my - cy(c.L, L), out = [];
         if (mx * my > MAX_ONE) return null;
         for (var j = 0; j < my; j++) for (var i = 0; i < mx; i++) out.push([i, j]);
         if (o.nest) out.sort(function (p, q) { return z(p) - z(q); });   // HEALPix's own order
@@ -190,14 +192,14 @@
       near: function (L) { var out = []; for (var j = -1; j < 2; j++) for (var i = -1; i < 2; i++) if ((i || j) && face(L, i, j) >= 0) out.push(make(L, i, j)); return out; },
       world: function (L, most) { return o.faces * nx(L) * ny(L) <= most ? world(L) : null; },
       // The cell of level K that holds this one.
-      up: function (c, K) { return make(K, Math.floor((c.di + cx(K, c.L)) / (nx(c.L) / nx(K))), Math.floor((c.dj + cy(K, c.L)) / (ny(c.L) / ny(K)))); },
+      up: function (c, K) { return make(K, Math.floor((c.di + cx(K, c.L)) / tx(K, c.L)), Math.floor((c.dj + cy(K, c.L)) / ty(K, c.L))); },
       /* Every cell of level L in the box of corners Q (metres from the pin): all over the
          world, or inside the pin's cell of level K. make2(L, i, j) makes or finds one. */
       view: function (L, Q, K, make2, most) {
         var mx = nx(L), my = ny(L), D = o.e1[0] * o.e2[1] - o.e1[1] * o.e2[0], lo = [1 / 0, 1 / 0], hi = [-1 / 0, -1 / 0], out = [];
         Q.forEach(function (q) { var a = (q[0] * o.e2[1] - q[1] * o.e2[0]) / D * mx + fx[dx(L)], b = (q[1] * o.e1[0] - q[0] * o.e1[1]) / D * my + fy[dy(L)]; lo = [Math.min(lo[0], a), Math.min(lo[1], b)]; hi = [Math.max(hi[0], a), Math.max(hi[1], b)]; });
         lo = lo.map(Math.floor); hi = hi.map(Math.floor);
-        if (K != null) { var w = mx / nx(K), h = my / ny(K), x = -cx(K, L), y = -cy(K, L); lo = [Math.max(lo[0], x), Math.max(lo[1], y)]; hi = [Math.min(hi[0], x + w - 1), Math.min(hi[1], y + h - 1)]; }
+        if (K != null) { var w = tx(K, L), h = ty(K, L), x = -cx(K, L), y = -cy(K, L); lo = [Math.max(lo[0], x), Math.max(lo[1], y)]; hi = [Math.min(hi[0], x + w - 1), Math.min(hi[1], y + h - 1)]; }
         else { lo = lo.map(function (v, k) { return Math.max(v, -Math.ceil(o.reach[k] * (k ? my : mx)) - 1); }); hi = hi.map(function (v, k) { return Math.min(v, Math.ceil(o.reach[k] * (k ? my : mx)) + 1); }); }
         if ((hi[0] - lo[0] + 1) * (hi[1] - lo[1] + 1) > most) return null;
         for (var j = lo[1]; j <= hi[1]; j++) for (var i = lo[0]; i <= hi[0]; i++) if (K != null || here(L, i, j)) out.push(make2(L, i, j));
@@ -229,6 +231,7 @@
     var sorted = flat.map(function (t, i) { return [t.normalize('NFC'), i]; }).sort(function (a, b) { return b[0].length - a[0].length; });
     g.name = name; g.group = group; g.min = 1; g.max = max;
     g.deep = Math.ceil(Math.log(3e7 / PLANCK) / Math.log(side));
+    g.upright = true;
     g.anchor = function (lat, lon) {
       var F = frameAt(lat, lon), a = F.to([lat, lon + 1])[0], b = F.to([lat + 1, lon])[1], N = g.deep + Math.ceil(40 / Math.log2(side));
       return anchored({ side: side, x: digitsOf(lon, 1, 180, 360, side, N), y: digitsOf(lat, -1, 90, 180, side, N), e1: [360 * a, 0], e2: [0, -180 * b],
@@ -389,10 +392,12 @@
     var G = GISGrids, OLC = [2, 4, 6, 8, 10, 11, 12, 13, 14, 15];
     var olc = plane({ fwd: same.fwd, inv: same.inv, off: function () { return [-180, -90]; }, size: function (L) {
       var n = OLC[L - 1], d = 20 / Math.pow(20, Math.min(n, 10) / 2 - 1), x = Math.max(0, n - 10); return [d / Math.pow(4, x), d / Math.pow(5, x)]; } });
+    olc.upright = true;
     olc.tail = function (c, dl) { var s = this.code(c).replace(/[+]|0+(?=\+?$)/g, ''); return s.slice(-(OLC[c.L - 1] - OLC[c.L - 1 - dl])); };
     gis('pluscode', olc);
     var gh = plane({ fwd: same.fwd, inv: same.inv, off: function () { return [-180, -90]; }, size: function (L) {
       var b = 5 * L; return [360 / Math.pow(2, Math.ceil(b / 2)), 180 / Math.pow(2, Math.floor(b / 2))]; } });
+    gh.upright = true;
     gh.tail = function (c, dl) { return this.code(c).slice(-dl); };
     gis('geohash', gh);
 
@@ -475,6 +480,16 @@
   function inside(P, x, y) {                                 // convex, anticlockwise
     for (var i = 0; i < P.length; i++) { var a = P[i], b = P[(i + 1) % P.length]; if ((b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0]) < 0) return false; }
     return true;
+  }
+  /* How high the cell of level L is, in metres along the meridian on WGS84, for grids whose
+     cells stand upright in latitude and longitude; for the rest, null. */
+  function heightOf(g, lat, lon, L) {
+    if (!g.upright) return null;
+    var A = g.anchor && g.anchor(lat, lon), F = frameAt(lat, lon), Y = (A ? A.at(L).at : g.at(lat, lon, L).ring.map(F.to)).map(function (p) { return p[1]; });
+    // drawn heights use the pin's own scale; weigh each part by its true one
+    var lo = Math.min.apply(null, Y), hi = Math.max.apply(null, Y), ky = F.to([lat + 1, lon])[1], s = 0, M = function (p) { return Math.pow(1 - 0.00669437999014 * Math.pow(Math.sin(p * D2R), 2), -1.5); };
+    for (var i = 0; i < 100; i++) s += M(lat + (lo + (hi - lo) * (i + 0.5) / 100) / ky) / 100;
+    return (hi - lo) * s / M(lat);
   }
   function widthOf(g, lat, lon, L) {
     if (L > g.max) return g.anchor(lat, lon).width(L);
@@ -609,7 +624,7 @@
     }
 
     // The timeline, then each unit's keys.
-    var t = 0, D = Math.max(0.4, o.split || 2), S = steps, many = S.some(function (s) { return s.level !== S[0].level || (s.code || 0) !== (S[0].code || 0); }), marks = S.map(function (s) { var m = { level: s.level, code: s.code || 0, from: t, to: t + s.secs }; if (s.none) m.none = true; t += s.secs + (many ? D : 0); return m; });
+    var t = 0, D = Math.max(o.exact ? 0.05 : 0.4, o.split || 2), S = steps, many = S.some(function (s) { return s.level !== S[0].level || (s.code || 0) !== (S[0].code || 0); }), marks = S.map(function (s) { var m = { level: s.level, code: s.code || 0, from: t, to: t + s.secs }; if (s.none) m.none = true; t += s.secs + (many ? D : 0); return m; });
     var total = Math.max(t, 0.5);
     /* Leaving for nothing, or coming back, in the video: the sweep runs over the cells in
        view, so the wait is the length asked for, and a coarser cell's lines go with the
@@ -1182,6 +1197,6 @@
     }
   }
 
-  global.GeosonifyGroundGrid = { VERSION: VERSION, GRIDS: GRIDS, init: init, build: build, atlases: atlases, inks: inks, usdz: usdz, usda: usda, draw: draw, shoot: shoot, sight: sight, globe: globe, fixed: fixed, setPass: setPass, shuffle: shuffle, display: display, scaleAt: scaleAt,
+  global.GeosonifyGroundGrid = { VERSION: VERSION, GRIDS: GRIDS, init: init, build: build, atlases: atlases, inks: inks, usdz: usdz, usda: usda, draw: draw, shoot: shoot, sight: sight, globe: globe, fixed: fixed, heightOf: heightOf, setPass: setPass, shuffle: shuffle, display: display, scaleAt: scaleAt,
     widthOf: widthOf, frameAt: frameAt, area: area, middle: middle };
 })(typeof window !== 'undefined' ? window : globalThis);

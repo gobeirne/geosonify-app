@@ -38,6 +38,22 @@
   var RATES = { '24': [24000, 1000], '25': [25000, 1000], '29.97': [30000, 1001], '30': [30000, 1000], '50': [50000, 1000], '59.94': [60000, 1001], '60': [60000, 1000] };
 
   var TEXT = { come: 0.6, go: 0.6, gone: 0.3 };
+  /* A smooth curve through points [x, y], x rising, that never overshoots them (Fritsch and
+     Carlson's monotone cubic). rest: starts and ends still. Level beyond the ends. */
+  function curve(K, rest) {
+    var n = K.length, d = [], m = [];
+    for (var i = 0; i < n - 1; i++) d.push((K[i + 1][1] - K[i][1]) / (K[i + 1][0] - K[i][0]));
+    for (var j = 0; j < n; j++) {
+      if (j === 0 || j === n - 1) { m.push(rest || n < 2 ? 0 : d[j ? n - 2 : 0]); continue; }
+      var a = d[j - 1], b = d[j], h = K[j][0] - K[j - 1][0], k = K[j + 1][0] - K[j][0], w = 2 * k + h, u = k + 2 * h; m.push(a * b <= 0 ? 0 : (w + u) / (w / a + u / b));
+    }
+    return function (x) {
+      if (x <= K[0][0]) return K[0][1]; if (x >= K[n - 1][0]) return K[n - 1][1];
+      var i = 0; while (x > K[i + 1][0]) i++;
+      var h = K[i + 1][0] - K[i][0], t = (x - K[i][0]) / h, s = 1 - t;
+      return K[i][1] * (1 + 2 * t) * s * s + m[i] * h * t * s * s + K[i + 1][1] * t * t * (3 - 2 * t) - m[i + 1] * h * t * t * s;
+    };
+  }
   // ── The camera ───────────────────────────────────────────────────────
   function under(sc, L) {                                    // the cell of level L under the pin
     var own = sc.under(L); if (own) return own;
@@ -97,11 +113,10 @@
     function glide(p, q) {
       var K = [], pin = sc.frame.to([sc.o.lat, sc.o.lon]).map(function (v) { return v * sc.factor; });
       for (var i = p; i <= q; i++) K.push([i === p ? M[i].to : i === q ? M[i].from : (M[i].from + M[i].to) / 2, Math.log(views[i].s)]);
-      var h = Math.min(Math.min.apply(null, K.slice(1).map(function (k, i) { return k[0] - K[i][0]; })) / 2, (M[p].to - M[p].from) / 2, (M[q].to - M[q].from) / 2), wide = K.reduce(function (a, k, i) { return k[1] < K[a][1] ? i : a; }, 0);
+      var wide = K.reduce(function (a, k, i) { return k[1] < K[a][1] ? i : a; }, 0), run = curve(K, true);
       var top = views[p + wide], next = Math.min.apply(null, K.map(function (k) { return k[1]; }).filter(function (v) { return v > K[wide][1] + 1e-6; }));
-      function raw(t) { return GG.scaleAt(K, t); }
       return { a: M[p].from, b: M[q].to, K: K, first: p, at: function (t) {
-        var l = 0, n = 12; for (var i = 0; i < n; i++) l += raw(t + h * ((i + 0.5) / n * 2 - 1)) / n;   // corners rounded off
+        var l = run(t);
         // the widest view may sit off the pin: leave its middle as the zoom's own geometry would
         var w = Math.exp(K[wide][1] - l), w1 = isFinite(next) ? Math.exp(K[wide][1] - next) : 0, f = Math.max(0, Math.min(1, (w - w1) / (1 - w1)));
         return { x: pin[0] + (top.x - pin[0]) * f, y: pin[1] + (top.y - pin[1]) * f, s: Math.exp(l) };
@@ -161,7 +176,9 @@
     var thin = GG.build(Object.assign({}, b, { scope: 'pin' })), look = { weight: o.weight || 1 };
     if (b.scope === 'pin') { thin.cells = null; return thin; }
     ready(thin, look, o);
-    var cam = camera(thin, b.steps, o), M = thin.marks, n = M.length, ca = Math.cos(o.a), sa = Math.sin(o.a), seen = {}, grow = thin.bend ? 2 : 1;
+    var cam = camera(thin, b.steps, o), M = thin.marks, n = M.length, ca = Math.cos(o.a), sa = Math.sin(o.a), seen = {};
+    // How a view reshapes the ground, and how much larger that could make a cell: null for not at all.
+    function shape(v) { var B = thin.bend && thin.bend(o.W / v.s / thin.factor); return !B || (B[0] === 1 && B[3] === 1 && !B[1] && !B[2]) ? null : { B: B, grow: 1.01 * Math.max(1, Math.hypot(B[0], B[1], B[2], B[3])) }; }
     thin.levels.forEach(function (L) {                       // the views while each level shows
       var S = seen[L] = [], last = null;
       M.forEach(function (m, i) {
@@ -173,7 +190,7 @@
         var z = Math.abs(Math.log(cam.at(Math.min(b, thin.total - 1e-6)).s / cam.at(a).s));
         for (var k = 0, K = Math.max(1, Math.ceil((b - a) * 12), Math.ceil(z * 4)); k <= K; k++) {
           var v = cam.at(Math.min(a + (b - a) * k / K, thin.total - 1e-6));
-          if (!last || last.v.x !== v.x || last.v.y !== v.y || last.v.s !== v.s || last.way !== way) S.push(last = { v: v, way: way, w: o.W / 2 / v.s, h: o.H / 2 / v.s });
+          if (!last || last.v.x !== v.x || last.v.y !== v.y || last.v.s !== v.s || last.way !== way) S.push(last = { v: v, way: way, w: o.W / 2 / v.s, h: o.H / 2 / v.s, b: shape(v) });
         }
       }
     });
@@ -181,14 +198,14 @@
       var r = Math.max.apply(null, c.P.map(function (p) { return Math.hypot(p[0] - c.m[0], p[1] - c.m[1]); })), best = 0;
       for (var S = seen[L], i = 0; i < S.length; i++) {
         var q = S[i], x = c.m[0] - q.v.x, y = c.m[1] - q.v.y;
-        if (thin.bend) { var B = thin.bend(q.w * 2 / thin.factor), X = B[0] * x + B[1] * y; y = B[2] * x + B[3] * y; x = X; }
-        if (Math.abs(x * ca + y * sa) < q.w + r * grow && Math.abs(x * sa - y * ca) < q.h + r * grow) { if (q.way === 1) return 1; best = 2; }
+        var R = r; if (q.b) { var B = q.b.B, X = B[0] * x + B[1] * y; y = B[2] * x + B[3] * y; x = X; R = r * q.b.grow; }
+        if (Math.abs(x * ca + y * sa) < q.w + R && Math.abs(x * sa - y * ca) < q.h + R) { if (q.way === 1) return 1; best = 2; }
       }
       return best;
     }
     function now(c, t) {
-      var v = cam.at(t % thin.total), r = grow * Math.max.apply(null, c.P.map(function (p) { return Math.hypot(p[0] - c.m[0], p[1] - c.m[1]); })), x = c.m[0] - v.x, y = c.m[1] - v.y;
-      if (thin.bend) { var B = thin.bend(o.W / v.s / thin.factor), X = B[0] * x + B[1] * y; y = B[2] * x + B[3] * y; x = X; }
+      var v = cam.at(t % thin.total), b = shape(v), r = (b ? b.grow : 1) * Math.max.apply(null, c.P.map(function (p) { return Math.hypot(p[0] - c.m[0], p[1] - c.m[1]); })), x = c.m[0] - v.x, y = c.m[1] - v.y;
+      if (b) { var B = b.B, X = B[0] * x + B[1] * y; y = B[2] * x + B[3] * y; x = X; }
       return Math.abs(x * ca + y * sa) < o.W / 2 / v.s + r && Math.abs(x * sa - y * ca) < o.H / 2 / v.s + r;
     }
     return GG.build(Object.assign({}, b, { film: { see: see, now: now, cap: cap || 150000, cap2: thin.levels.length < 6 ? cap || 150000 : (cap || 150000) * 1.6 / thin.levels.length } }));
@@ -199,8 +216,8 @@
 
   // ── The scale bar ────────────────────────────────────────────────────
   var UNITS = [[1e3, 'km'], [1, 'm'], [1e-2, 'cm'], [1e-3, 'mm'], [1e-6, '\u00b5m'], [1e-9, 'nm'], [1e-12, 'pm'], [1e-15, 'fm'], [1e-18, 'am'], [1e-21, 'zm'], [1e-24, 'ym'], [1e-27, 'rm'], [1e-30, 'qm']];
-  function power(m) {                                        // 2 × 10⁻¹² m
-    var e = Math.floor(Math.log10(m) + 1e-9), k = Math.round(m / Math.pow(10, e) * 10) / 10, up = String(e).replace('-', '\u207b').replace(/\d/g, function (d) { return '\u2070\u00b9\u00b2\u00b3\u2074\u2075\u2076\u2077\u2078\u2079'[d]; });
+  function power(m, digits) {                                // 2 × 10⁻¹² m
+    var e = Math.floor(Math.log10(m) + 1e-9), k = +(m / Math.pow(10, e)).toPrecision(digits || 2), up = String(e).replace('-', '\u207b').replace(/\d/g, function (d) { return '\u2070\u00b9\u00b2\u00b3\u2074\u2075\u2076\u2077\u2078\u2079'[d]; });
     return (k === 1 ? '' : k + ' \u00d7 ') + '10' + up + ' m';
   }
   // A length in words. digits: how many figures to keep.
@@ -209,29 +226,52 @@
     if (!u) return power(m);
     return (+(m / u[0]).toPrecision(digits || 2)).toLocaleString('en') + ' ' + u[1];
   }
-  /* The bar stands upright, along north and south. In latitude and longitude those lengths
-     are right at the pin and to about 1% anywhere on Earth, however wide the view, while
-     east-west ones shrink towards the poles. On HEALPix's equal-area map, seen wide, it is
-     the average scale. grow: 0 to 1, as the grid comes and goes. */
-  function bar(ctx, s, W, H, look, grow) {
-    var M = Math.min(W, H), most = M * 0.28 / s, e = Math.pow(10, Math.floor(Math.log10(most))), m = [5, 2, 1].filter(function (k) { return k * e <= most * 1.0001; })[0] * e;
-    var len = m * s, g = M * 0.022, x = M * 0.05, y = H - M * 0.055, h = M * 0.011, f = M * 0.036, dark = lum(look.text) > 0.35 ? '#101418' : '#ffffff';
-    var face = 'px -apple-system, "SF Pro Display", Inter, "Segoe UI", Roboto, "Noto Sans", sans-serif', two = m < 0.9e-3 && m > 0.9e-30;
-    ctx.save(); ctx.setTransform(grow, 0, 0, grow, x * (1 - grow), y * (1 - grow)); ctx.lineJoin = 'round'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
-    ctx.font = '700 ' + f + face;
-    // a solid plate behind, the same size for any length, so it reads over the cells and keys cleanly
-    var X = x - g, P = h * 2.6 + ctx.measureText('5 \u00d7 10\u207b\u00b3\u00b3 m').width + 2 * g, Q = most * s + 2 * g, Y = y + g - Q, c = g * 0.7;
-    ctx.fillStyle = dark; ctx.beginPath(); ctx.moveTo(X + c, Y); ctx.arcTo(X + P, Y, X + P, Y + Q, c); ctx.arcTo(X + P, Y + Q, X, Y + Q, c); ctx.arcTo(X, Y + Q, X, Y, c); ctx.arcTo(X, Y, X + P, Y, c); ctx.fill();
-    ctx.strokeStyle = ctx.fillStyle = look.text; ctx.lineWidth = h * 0.5; ctx.lineCap = 'butt'; ctx.lineJoin = 'miter';
-    // the ends of the line itself are the length: the ticks lie just inside them
-    var q = h * 0.25; ctx.beginPath(); ctx.moveTo(x + h * 1.3, y - q); ctx.lineTo(x + q, y - q); ctx.lineTo(x + q, y - len + q); ctx.lineTo(x + h * 1.3, y - len + q); ctx.stroke();
-    var mid = y - len / 2, tx = x + h * 2.6; ctx.fillText(size(m), tx, mid - (two ? f * 0.55 : 0));
-    if (two) { ctx.font = '600 ' + f * 0.8 + face; ctx.fillText(power(m), tx, mid + f * 0.6); }
+  /* The scale, on a solid plate so that it reads over the cells and keys cleanly.
+     x: { form: 'bar', along an edge with its words running the same way; 'level', upright with
+     level words; or 'cell', the present cell's size in words; edge: left, right, top, bottom }.
+     An upright bar measures north and south: in latitude and longitude those lengths are right
+     at the pin and to about 1% anywhere, however wide the view. A bar along the top or bottom
+     measures east and west at the pin's latitude, as those lengths shrink towards the poles.
+     On HEALPix's equal-area map, seen wide, both give the average scale. grow: 0 to 1, as the
+     grid comes and goes. V: from GG.sight(). lift: room to leave for the map's credit. */
+  function scale(ctx, sc, V, look, grow, x, L, lift) {
+    var W = V.W, H = V.H, M = Math.min(W, H), g = M * 0.02, gap = M * 0.025, f = M * 0.036, h = M * 0.011, dark = lum(look.text) > 0.35 ? '#101418' : '#ffffff', edge = x.edge || 'left';
+    var face = 'px -apple-system, "SF Pro Display", Inter, "Segoe UI", Roboto, "Noto Sans", sans-serif', side = edge === 'left' || edge === 'right';
+    ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.textAlign = 'left'; ctx.font = '700 ' + f + face;
+    function plate(P, Q) {
+      ctx.scale(grow, grow); var c = g * 0.7; ctx.fillStyle = dark; ctx.beginPath(); ctx.moveTo(c, 0); ctx.arcTo(P, 0, P, Q, c); ctx.arcTo(P, Q, 0, Q, c); ctx.arcTo(0, Q, 0, 0, c); ctx.arcTo(0, 0, P, 0, c); ctx.fill();
+      ctx.strokeStyle = ctx.fillStyle = look.text; ctx.lineWidth = h * 0.5; ctx.lineCap = 'butt'; ctx.lineJoin = 'miter';
+    }
+    if (x.form === 'cell') {
+      var S = sc.tall || (sc.tall = {}), T = S[L] || (S[L] = (function () {
+        var o = sc.o, m = GG.heightOf(sc.g, o.lat, o.lon, L), up = m != null; if (!up) m = GG.widthOf(sc.g, o.lat, o.lon, L);
+        return 'Cell ' + (up ? 'height' : 'size') + ': ' + size(m, m >= 1e6 ? 4 : 3) + (m < 0.9e-3 && m > 0.9e-30 ? '  (' + power(m, 3) + ')' : '');
+      })()), P = ctx.measureText(T).width + 2 * g, Q = f + 1.4 * g;
+      ctx.translate(edge === 'left' ? gap : edge === 'right' ? W - gap - P : (W - P) / 2, edge === 'top' ? gap : H - gap - Q - (edge === 'left' && P < W / 3 ? 0 : lift));
+      plate(P, Q); ctx.textBaseline = 'middle'; ctx.fillText(T, g, Q / 2 + f * 0.05); ctx.restore(); return;
+    }
+    var s = V.s * sc.factor * (side || sc.plane ? 1 : V.bend[0]), level = x.form === 'level', most = M * (level ? 0.28 : 0.35) / s, e = Math.pow(10, Math.floor(Math.log10(most)));
+    var m = [5, 2, 1].filter(function (k) { return k * e <= most * 1.0001; })[0] * e, len = m * s, two = m < 0.9e-3 && m > 0.9e-30, q = h * 0.25;
+    if (level) {
+      var p = h * 2.6 + ctx.measureText('5 \u00d7 10\u207b\u00b3\u00b3 m').width + 2 * g, t = most * s + 2 * g;
+      ctx.translate(edge === 'right' ? W - gap - p : gap, edge === 'top' ? gap : H - gap - t - (edge === 'right' ? lift : 0)); plate(p, t); ctx.translate(g, t - g);
+      // the ends of the line itself are the length: the ticks lie just inside them
+      ctx.beginPath(); ctx.moveTo(h * 1.3, -q); ctx.lineTo(q, -q); ctx.lineTo(q, q - len); ctx.lineTo(h * 1.3, q - len); ctx.stroke();
+      ctx.textBaseline = 'middle'; ctx.fillText(size(m), h * 2.6, -len / 2 - (two ? f * 0.55 : 0));
+      if (two) { ctx.font = '600 ' + f * 0.8 + face; ctx.fillText(power(m), h * 2.6, -len / 2 + f * 0.6); }
+    } else {
+      var p2 = Math.max(most * s, f * 9.8) + 2 * g, t2 = f * 1.75 + g * 1.4;
+      if (side) { ctx.translate(edge === 'left' ? gap : W - gap - t2, H - gap - (edge === 'right' ? lift : 0)); ctx.rotate(-Math.PI / 2); }
+      else ctx.translate(gap, edge === 'top' ? gap : H - gap - t2 - (W < 1.3 * M ? lift : 0));
+      plate(p2, t2); ctx.translate(g, t2 - g * 0.8);
+      ctx.beginPath(); ctx.moveTo(q, -h * 1.3); ctx.lineTo(q, -q); ctx.lineTo(len - q, -q); ctx.lineTo(len - q, -h * 1.3); ctx.stroke();
+      ctx.textBaseline = 'alphabetic'; ctx.fillText(size(m) + (two ? '  (' + power(m) + ')' : ''), 0, -h * 2.2);
+    }
     ctx.restore(); return m;
   }
   function lum(h) { return [0.2126, 0.7152, 0.0722].reduce(function (a, k, i) { return a + k * Math.pow(parseInt(h.substr(1 + 2 * i, 2), 16) / 255, 2.2); }, 0); }
 
-  /* Draws time t. back: a colour, or '' for transparent. x: { scale: with a scale bar, fade:
+  /* Draws time t. back: a colour, or '' for transparent. x: { scale: as scale() takes it, or null, fade:
      levels fade in rather than sweep, map: { coast: GeosonifyGroundCoast, line, land: colours,
      land '' for coastlines alone, streets: GeosonifyGroundStreets, under: the map's colours
      to have it behind the cells, else '' and it is drawn over them in line } }. */
@@ -242,7 +282,11 @@
     if (back) { ctx.fillStyle = back; ctx.fillRect(0, 0, W, H); }
     if ('textRendering' in ctx) ctx.textRendering = 'geometricPrecision';   // letters glide, not jitter
     var under = x.map && x.map.streets && x.map.under, seen = GG.sight(sc, v, W, H, a), st = x.fade ? cam.stage(t) : null, there;
-    if (under) x.map.streets.ground(ctx, sc, seen, under);
+    if (under) {
+      x.map.streets.ground(ctx, sc, seen, under);
+      // where the map runs out, the cells turn solid
+      if (look.opacity > 0) look = Object.assign({}, look, { opacity: 1 - (1 - look.opacity) * x.map.streets.strength(seen.wide) });
+    }
     // With a map behind, only the grid fades for a step of nothing.
     var S = st && sc.marks, whole = !under || !st || !S[st.i].none && !S[st.j].none;
     if (!whole) {
@@ -256,7 +300,16 @@
       ctx.fillRect(0, 0, W, H); ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
     }
     if (x.map && x.map.streets) x.map.streets.credit(ctx, seen, look, under ? 1 : there);
-    if (x.scale && there > 0.01) bar(ctx, v.s * sc.factor, W, H, look, x.fade ? 1 : there);
+    var show = under ? 1 : x.fade ? 1 : there;
+    if (x.scale && there > 0.01) {
+      var q = cam.stage(t);
+      if (!x.fade) {                                         // sweeping keeps to the clock, not the zoom
+        var S0 = sc.marks, i0 = 0; while (i0 < S0.length - 1 && t >= S0[i0 + 1].from) i0++;
+        var j0 = (i0 + 1) % S0.length, end = i0 < S0.length - 1 ? S0[j0].from : sc.total; q = t <= S0[i0].to ? { i: i0, j: i0, e: 0 } : { i: i0, j: j0, e: (t - S0[i0].to) / (end - S0[i0].to) };
+      }
+      var a0 = sc.marks[q.i], b0 = sc.marks[q.j], m0 = a0.none ? b0 : b0.none || q.e < 0.5 ? a0 : b0;
+      scale(ctx, sc, seen, look, show, x.scale, m0.level, x.map && x.map.streets && x.map.streets.strength(seen.wide) > 0 ? Math.min(W, H) * 0.045 : 0);
+    }
   }
 
   // ── The background to key out ────────────────────────────────────────
@@ -410,5 +463,5 @@
     return { blob: blob, frames: N, seconds: N / fps };
   }
 
-  global.GeosonifyGroundVideo = { VERSION: VERSION, RATES: RATES, camera: camera, scene: scene, ready: ready, size: size, shot: shot, make: make, apartness: apartness, under: under };
+  global.GeosonifyGroundVideo = { VERSION: VERSION, RATES: RATES, camera: camera, scene: scene, ready: ready, size: size, shot: shot, make: make, curve: curve, apartness: apartness, under: under };
 })(typeof window !== 'undefined' ? window : globalThis);

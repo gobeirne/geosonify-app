@@ -156,6 +156,7 @@
   /* The full map, behind the cells. C: its colours. */
   function ground(ctx, sc, V, C) {
     var Z = zooms(sc, V), z = zoomFor(sc, V), st = strength(V.wide);
+    if (st <= 0) { ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.fillStyle = C.land; ctx.fillRect(0, 0, V.W, V.H); return; }   // nothing left to show but its colour
     ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); if (sc.world) global.GeosonifyGroundGrid.globe(ctx, sc, V);
     Z.forEach(function (q, n) {
       if (!n) return paint(ctx, q[0], st);

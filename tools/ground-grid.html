@@ -76,7 +76,7 @@ output{font-variant-numeric:tabular-nums;color:var(--ink)}
 <section><h2>2. Grid and timeline</h2>
   <label class="f">Grid<select id="grid"></select></label>
   <p class="note" id="gridnote"></p>
-  <div class="two"><label class="f">Start at<select id="qStart"></select></label><label class="f">Then go down<select id="qDown"></select></label><label class="f">Seconds on each<input type="number" id="qSecs" min="0.5" max="60" step="0.5" value="4" inputmode="decimal"></label></div>
+  <div class="two"><label class="f">Start at<select id="qStart"></select></label><label class="f">Then go down<select id="qDown"></select></label><label class="f">Seconds on each<input type="number" id="qSecs" min="0.1" max="60" step="0.5" value="4" inputmode="decimal"></label></div>
   <label class="f" style="margin-top:10px">Codes shown<select id="qCode"></select></label>
   <div id="passbox" hidden><label class="f" style="margin-top:10px">Passphrase<input type="text" id="pass" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" placeholder="a phrase just for the demo"></label>
   <label class="c"><input type="checkbox" id="keepPass"> Keep it in saved setups and links</label>
@@ -84,9 +84,11 @@ output{font-variant-numeric:tabular-nums;color:var(--ink)}
   <div class="row"><button id="qGo">Build the timeline</button><button id="whole">The whole dive</button></div>
   <p class="note" id="wholenote"></p>
   <div id="steps" style="margin-top:14px"></div>
+  <div class="two" id="fillbox"><label class="f">Fill empty times with<select id="fill"><option value="curve">A smooth curve</option><option value="line">Straight lines</option></select></label><button id="blank" style="align-self:end">Empty all but the ends</button></div>
+  <p class="note" id="fillnote">Leave a step’s seconds empty and they are worked out from the ones you set either side. So a few numbers can hold on the world, rush down and slow again at the bottom.</p>
   <div class="row"><button id="deeper">+ Deeper</button><button id="back">+ Back up</button><button id="retrace">+ Retrace to start</button><button id="swap">+ Same level, other codes</button><button id="gone">+ Nothing</button></div>
   <p class="note" id="gonenote" hidden>At “Nothing”, the whole grid sweeps away, stays gone for those seconds, then comes back. In AR, a timeline that starts with nothing begins at its next step instead, so there is something to place on the ground.</p>
-  <label class="f" style="margin-top:10px">Time for each split <output id="splitO"></output><input type="range" id="split" min="0.5" max="8" step="0.1"></label>
+  <label class="f" style="margin-top:10px">Time for each split <output id="splitO"></output><input type="range" id="split" min="0.1" max="8" step="0.1"></label>
   <label class="f">What splits<select id="scope"><option value="all">Every cell (when there's room)</option><option value="pin">Only the cell under the pin</option></select></label>
   <p class="note" id="total"></p><p class="note warn" id="notes"></p>
 </section>
@@ -147,7 +149,9 @@ output{font-variant-numeric:tabular-nums;color:var(--ink)}
   <div id="cams"></div>
   <div class="two" id="movebox"><label class="f">Move<select id="camWhen"><option value="with">While the cells split</option><option value="after">After they split</option><option value="before">Before they split</option><option value="glide">Without stopping</option></select></label>
   <label class="f" id="secbox">Seconds for each move<input type="number" id="camSecs" min="0.5" max="20" step="0.5" inputmode="decimal"></label></div>
-  <label class="c"><input type="checkbox" id="vBar"> Show a scale bar</label>
+  <div class="two"><label class="f">Scale<select id="vScale"><option value="">None</option><option value="bar">Bar along an edge</option><option value="level">Upright bar, level words</option><option value="cell">Cell height, in words</option></select></label>
+  <label class="f" id="edgebox">Which edge<select id="vEdge"><option value="left">Left</option><option value="right">Right</option><option value="top">Top</option><option value="bottom">Bottom</option></select></label></div>
+  <p class="note" id="scalesay"></p>
   <label class="c"><input type="checkbox" id="vStop"> End on the last step, without going back to the start</label>
   <div class="row"><button class="go" id="vmake">Make the video</button><button id="vstop" hidden>Stop</button><a class="btn go" id="vsave" hidden>Save the video</a></div>
   <progress id="vbar" max="1" value="0" hidden aria-label="Progress"></progress>
@@ -168,11 +172,11 @@ output{font-variant-numeric:tabular-nums;color:var(--ink)}
 <script src="js/lib/geosonify-precision.js?v=20261224"></script>
 <script src="js/lib/bip39-official-wordlists.js?v=20260929c"></script>
 <script src="js/lib/geosonify-hpwords.js?v=20261212"></script>
-<script src="js/lib/geosonify-ground-grid.js?v=20261229f"></script>
+<script src="js/lib/geosonify-ground-grid.js?v=20261229h"></script>
 <script src="js/lib/geosonify-ground-coast.js?v=20261229b"></script>
 <script src="js/lib/geosonify-starpin-vtiles.js?v=20261229"></script>
-<script src="js/lib/geosonify-ground-streets.js?v=20261229"></script>
-<script src="js/lib/geosonify-ground-video.js?v=20261229g"></script>
+<script src="js/lib/geosonify-ground-streets.js?v=20261229h"></script>
+<script src="js/lib/geosonify-ground-video.js?v=20261229h"></script>
 <script>
 'use strict';
 const $ = id => document.getElementById(id), GG = GeosonifyGroundGrid, D2R = Math.PI / 180;
@@ -187,7 +191,7 @@ const PALETTES = {
 const CAMS = { stay: 'Stay put', all: 'Start cell and neighbours', start: 'Fill with the start cell', cell: 'Fill with this level’s cell', near: 'This cell and those around it', zoom: 'Zoom by a number' };
 const START = Object.assign({ grid: 'a', lat: -43.531, lon: 172.6371, steps: [{ level: 9, secs: 3 }, { level: 10, secs: 5 }, { level: 11, secs: 5 }], split: 2.2, scope: 'all',
   offE: 0, offN: 0, turn: 0, facing: 0, weight: 1, big: true, small: true, toMe: false, neighbours: true, north: true, size: 0, keepPass: false, pass: '', preset: Object.keys(PALETTES)[0],
-  vForm: 'mp4', vBack: '#00ff00', vOwn: '#00b140', vCells: 'solid', vSize: '1920x1080', vFps: '30', camWhen: 'with', camSecs: 2, vStop: false, vBar: false, vStyle: 'sweep', vMap: '', vCoast: '#ffb3a0', vShade: 'dark', vSee: 45, vCome: 60, vGo: 60, vGone: 30 }, PALETTES[Object.keys(PALETTES)[0]]);
+  vForm: 'mp4', vBack: '#00ff00', vOwn: '#00b140', vCells: 'solid', vSize: '1920x1080', vFps: '30', camWhen: 'with', camSecs: 2, vStop: false, vScale: '', vEdge: 'left', fill: 'curve', vStyle: 'sweep', vMap: '', vCoast: '#ffb3a0', vShade: 'dark', vSee: 45, vCome: 60, vGo: 60, vGone: 30 }, PALETTES[Object.keys(PALETTES)[0]]);
 // Steps that show a level, and the first of them: the rest show nothing ({ none: 1, secs }).
 const real = () => S.steps.filter(s => !s.none), first = () => real()[0], lastReal = () => real().slice(-1)[0];
 let inks = null, vsc = null, vidOnly = '', S = structuredClone(START), sc = null, atlas = null, pass = '', t0 = performance.now(), held = null, above = false, photo = null, surface = '#768c63', made = null, job = 0;
@@ -199,13 +203,14 @@ function clean(o) {                                          // a setup from a l
   out.fills = Array.isArray(o.fills) && o.fills.length === 4 && o.fills.every(hex) ? o.fills.slice() : START.fills.slice();
   for (const k of ['text', 'line', 'frame', 'halo']) if (!hex(out[k])) out[k] = START[k];
   const inR = (k, a, b) => out[k] = Math.min(b, Math.max(a, out[k]));
-  inR('opacity', 0, 1); inR('weight', .4, 4); inR('split', .5, 8); inR('lat', -89.9, 89.9); inR('lon', -180, 180); inR('size', 0, 3);
+  inR('opacity', 0, 1); inR('weight', .4, 4); inR('split', .1, 8); inR('lat', -89.9, 89.9); inR('lon', -180, 180); inR('size', 0, 3);
   out.pass = out.keepPass ? out.pass.slice(0, 200) : '';
-  for (const [k, ok] of [['vForm', ['mp4', 'png']], ['vCells', ['solid', 'set']], ['camWhen', ['with', 'after', 'before', 'glide']], ['vStyle', ['sweep', 'fade']], ['vMap', ['', 'line', 'land', 'streets', 'under']], ['vShade', ['light', 'dark']], ['vFps', Object.keys(GeosonifyGroundVideo.RATES)], ['vBack', ['#00ff00', '#0000ff', '#ff00ff', 'own']], ['vSize', [...$('vSize').options].map(o => o.value)]]) if (!ok.includes(out[k])) out[k] = START[k];
+  for (const [k, ok] of [['vForm', ['mp4', 'png']], ['vCells', ['solid', 'set']], ['camWhen', ['with', 'after', 'before', 'glide']], ['vStyle', ['sweep', 'fade']], ['vMap', ['', 'line', 'land', 'streets', 'under']], ['vShade', ['light', 'dark']], ['vScale', ['', 'bar', 'level', 'cell']], ['vEdge', ['left', 'right', 'top', 'bottom']], ['fill', ['curve', 'line']], ['vFps', Object.keys(GeosonifyGroundVideo.RATES)], ['vBack', ['#00ff00', '#0000ff', '#ff00ff', 'own']], ['vSize', [...$('vSize').options].map(o => o.value)]]) if (!ok.includes(out[k])) out[k] = START[k];
+  if (o.vBar === true && !('vScale' in o)) out.vScale = 'bar';   // setups from when it was a tick box
   if (!hex(out.vOwn)) out.vOwn = START.vOwn; if (!hex(out.vCoast)) out.vCoast = START.vCoast; inR('camSecs', .5, 20); inR('vSee', 0, 100); inR('vCome', 10, 100); inR('vGo', 0, 150); inR('vGone', 5, 100);
   if (!GG.GRIDS[out.grid]) out.grid = 'a';
   const g = GG.GRIDS[out.grid];
-  out.steps = (Array.isArray(o.steps) ? o.steps : START.steps).slice(0, 300).filter(s => s && s.secs > 0 && (s.none || (Number.isInteger(s.level) && s.level >= g.min && s.level <= (g.deep || g.max)))).map(s => s.none ? { none: 1, secs: Math.min(60, s.secs) } : ({ level: s.level, secs: Math.min(60, s.secs), code: g.modes.includes(s.code) ? s.code : 0, ...(CAMS[s.cam] && s.cam !== 'stay' ? { cam: s.cam } : {}), ...(s.zoom > 0 && s.zoom <= 1e5 ? { zoom: +s.zoom } : {}) }));
+  out.steps = (Array.isArray(o.steps) ? o.steps : START.steps).slice(0, 300).filter(s => s && s.secs > 0 && (s.none || (Number.isInteger(s.level) && s.level >= g.min && s.level <= (g.deep || g.max)))).map(s => s.none ? { none: 1, secs: Math.min(60, s.secs) } : ({ level: s.level, secs: Math.min(60, s.secs), ...(s.auto ? { auto: 1 } : {}), code: g.modes.includes(s.code) ? s.code : 0, ...(CAMS[s.cam] && s.cam !== 'stay' ? { cam: s.cam } : {}), ...(s.zoom > 0 && s.zoom <= 1e5 ? { zoom: +s.zoom } : {}) }));
   if (out.steps.every(s => s.none)) out.steps = [{ level: g.min, secs: 3 }];
   return out;
 }
@@ -238,8 +243,8 @@ async function rebuild() {
    of latitude N(lat), so a cell in latitude and longitude is narrower at its poleward edge. */
 function shapes(g) {
   const ease = ' It eases between the two from 6,000 to 600 km across.';
-  if (g.group.startsWith('HEALPix')) return 'Shapes: close in, cells have their true shape on the ground at the pin. Seen wide, this is HEALPix’s own equal-area map, and the scale bar gives its average scale.' + ease;
-  const map = ' Close in, everything is drawn with the true shape of the ground at the pin. Seen wide, the map is equirectangular: a degree of longitude as long as one of latitude.' + ease + ' The scale bar runs north–south because those lengths are right at the pin and to about 1% anywhere, however wide the view.' + (S.turn - S.facing ? ' With the grid turned, that holds only for views under 600 km.' : '');
+  if (g.group.startsWith('HEALPix')) return 'Shapes: close in, cells have their true shape on the ground at the pin. Seen wide, this is HEALPix’s own equal-area map.' + ease;
+  const map = ' Close in, everything is drawn with the true shape of the ground at the pin. Seen wide, the map is equirectangular: a degree of longitude as long as one of latitude.' + ease + '';
   if (g.group === 'Map and GIS grids' && !['pluscode', 'geohash'].includes(S.grid)) return 'Shapes:' + map.replace(' Close', ' close');
   const e2 = 0.00669437999014, w = p => 1 - e2 * Math.sin(p * D2R) ** 2, E = p => Math.cos(p * D2R) / Math.sqrt(w(p)), N = p => (1 - e2) / w(p) ** 1.5;
   const P = sc.sets[sc.levels[0]][0].P.map(p => sc.frame.from([p[0] / sc.factor, p[1] / sc.factor])), la = P.map(p => p[0]), lo = P.map(p => p[1]), s = Math.min(...la), n = Math.max(...la), wide = Math.max(...lo) - Math.min(...lo);
@@ -353,18 +358,30 @@ function fillLevels() {
 function down() { const n = sizes.filter(s => s[0] > +$('qStart').value).length, was = $('qDown').value || '2'; opts($('qDown'), Array.from({ length: n + 1 }, (_, i) => { const z = sizes.find(s => s[0] === +$('qStart').value + i); return [i, (i === 1 ? '1 level' : i + ' levels') + (z && i ? `, to ${len(z[2])}` : '')]; }), Math.min(+was, n)); }
 const CAM_ALL = { cell: 1, near: 1 };          // a dive carries on over steps added later
 const dive = () => CAM_ALL[$('camAll').value] ? { cam: $('camAll').value } : {};
-function quick() { const a = +$('qStart').value, n = +$('qDown').value, s = Math.min(60, Math.max(.5, +$('qSecs').value || 4)); S.steps = Array.from({ length: n + 1 }, (_, i) => ({ level: a + i, secs: s, code: +$('qCode').value || 0, ...dive() })); steps(); soon(); }
+function quick() { const a = +$('qStart').value, n = +$('qDown').value, s = Math.min(60, Math.max(.1, +$('qSecs').value || 4)); S.steps = Array.from({ length: n + 1 }, (_, i) => ({ level: a + i, secs: s, code: +$('qCode').value || 0, ...dive() })); steps(); soon(); }
+// Seconds left empty (auto) run between those set either side; 'nothing' steps stand outside this.
+function times() {
+  const L = real(), K = L.map((s, i) => [i, s.secs]).filter((k, i) => !L[i].auto); if (!K.length) { delete L[0].auto; return times(); }
+  const f = S.fill === 'curve' ? GeosonifyGroundVideo.curve(K) : x => { let i = 0; if (x <= K[0][0]) return K[0][1]; while (i < K.length - 1 && x > K[i + 1][0]) i++; const a = K[i], b = K[i + 1]; return b ? a[1] + (b[1] - a[1]) * (x - a[0]) / (b[0] - a[0]) : a[1]; };
+  L.forEach((s, i) => { if (s.auto) s.secs = Math.max(.1, Math.round(f(i) * 100) / 100); });
+}
 function steps() {
+  times(); $('fillbox').hidden = $('fillnote').hidden = real().length < 3; $('fill').value = S.fill;
   $('steps').replaceChildren(...S.steps.map((s, i) => { const d = document.createElement('div'), a = document.createElement('select'), b = document.createElement('input'), x = document.createElement('button'); d.className = 'step';
     const only = !s.none && real().length < 2, name = l => GG.GRIDS[S.grid].levelName(l);
     opts(a, (s.none || sizes.some(z => z[0] === s.level) ? sizes : [[s.level, name(s.level)], ...sizes]).concat(only ? [] : [['none', 'Nothing']]), s.none ? 'none' : s.level); a.setAttribute('aria-label', 'Level ' + (i + 1));
-    a.onchange = () => { if (a.value === 'none') { for (const k of ['level', 'code', 'cam', 'zoom']) delete s[k]; s.none = 1; } else { if (s.none) { delete s.none; Object.assign(s, { code: first().code || 0, ...dive() }); } s.level = +a.value; } steps(); soon(); };
-    b.type = 'number'; b.min = .5; b.max = 60; b.step = .5; b.value = s.secs; b.inputMode = 'decimal'; b.setAttribute('aria-label', 'Seconds'); b.onchange = () => { s.secs = Math.min(60, Math.max(.5, +b.value || 1)); b.value = s.secs; soon(); };
+    a.onchange = () => { if (a.value === 'none') { for (const k of ['level', 'code', 'cam', 'zoom', 'auto']) delete s[k]; s.none = 1; } else { if (s.none) { delete s.none; Object.assign(s, { code: first().code || 0, ...dive() }); } s.level = +a.value; } steps(); soon(); };
+    b.type = 'number'; b.min = .1; b.max = 60; b.step = 'any'; b.value = s.auto ? '' : s.secs; b.placeholder = s.auto ? s.secs : ''; b.inputMode = 'decimal'; b.setAttribute('aria-label', 'Seconds' + (s.auto ? `, worked out as ${s.secs}` : ''));
+    b.onchange = () => { if (b.value === '' && !s.none && real().some(z => z !== s && !z.auto)) s.auto = 1; else { delete s.auto; s.secs = Math.min(60, Math.max(.1, +b.value || s.secs)); } refill(); soon(); }; b.dataset.i = i;
     x.textContent = '✕'; x.setAttribute('aria-label', 'Remove'); x.disabled = only; x.onclick = () => { S.steps.splice(i, 1); steps(); soon(); }; a.className = 'l'; d.append(a, b, x);
     const ks = GG.GRIDS[S.grid].modes; if (ks.length > 1 && !s.none && S.steps.some(z => z.code)) { const k = document.createElement('select'); k.className = 'k'; opts(k, ks.map(m => [m, KINDS[m]]), s.code || 0); k.setAttribute('aria-label', 'Codes at step ' + (i + 1)); k.onchange = () => { s.code = +k.value; kinds(); soon(); }; d.append(k); }
     return d; }));
   kinds(); cams();
 }
+// New times into the boxes, leaving the one being used in place.
+function refill() { times(); document.querySelectorAll('#steps input').forEach(b => { const s = S.steps[b.dataset.i]; b.value = s.auto ? '' : s.secs; b.placeholder = s.auto ? s.secs : ''; b.setAttribute('aria-label', 'Seconds' + (s.auto ? `, worked out as ${s.secs}` : '')); }); }
+$('fill').onchange = () => { S.fill = $('fill').value; refill(); soon(); };
+$('blank').onclick = () => { real().forEach((s, i, a) => { if (i && i < a.length - 1) s.auto = 1; else delete s.auto; }); refill(); soon(); };
 // The kinds of code this grid has, and the passphrase box when one is used.
 function kinds() { const ks = GG.GRIDS[S.grid].modes, was = +$('qCode').value || 0, all = real().every(s => (s.code || 0) === (first().code || 0));
   opts($('qCode'), ks.map(m => [m, KINDS[m]]).concat(all ? [] : [['', 'Mixed: set below']]), all ? first().code || 0 : ''); $('gonenote').hidden = !S.steps.some(s => s.none); $('qCode').disabled = ks.length < 2; $('passbox').hidden = !S.steps.some(s => s.code & 1); $('swap').hidden = ks.length < 2; }
@@ -380,13 +397,15 @@ $('qStart').onchange = down; $('qGo').onclick = quick;
 // From the coarsest level to a femtometre, or as deep as the grid goes, in one unbroken zoom.
 const bottom = () => sizes.filter(z => z[2] >= .9e-15).pop();
 $('whole').onclick = () => { if (!sizes.length) return; const step = +S.grid.startsWith('hp') && GG.GRIDS[S.grid].group === 'HEALPix' ? 2 : 1, code = +$('qCode').value || 0, L = sizes.map(z => z[0]).filter((l, i, a) => l <= bottom()[0] && (l === a[0] || (l - (step === 2 ? 0 : a[0])) % step === 0));
-  S.steps = L.map((l, i) => ({ level: l, secs: i && i < L.length - 1 ? .5 : 2, code, cam: 'near' })); // a steady zoom: about 6 times closer a second and a half, however far apart the levels are
-  const far = L.length > 1 ? Math.log(sizes.find(z => z[0] === L[0])[2] / bottom()[2]) / (L.length - 1) : 1.8;
-  Object.assign(S, { split: Math.min(8, Math.max(1, Math.round((1.5 * far / 1.8 - .5) * 10) / 10)), camWhen: 'glide', vStop: true, vBar: true, vStyle: 'fade' }); show(); steps(); soon(); };
+  // a steady zoom: about 6 times closer a second and a half, however far apart the levels are.
+  // Nearly all of each level's time is in its own seconds, so changing those changes the speed.
+  const far = L.length > 1 ? Math.log(sizes.find(z => z[0] === L[0])[2] / bottom()[2]) / (L.length - 1) : 1.8, each = Math.max(.5, Math.round((1.5 * far / 1.8 - .1) * 10) / 10);
+  S.steps = L.map((l, i) => ({ level: l, secs: i && i < L.length - 1 ? each : 2, code, cam: 'near', ...(i > 1 && i < L.length - 2 ? { auto: 1 } : {}) }));
+  Object.assign(S, { split: .1, camWhen: 'glide', vStop: true, vScale: S.vScale || 'bar', vStyle: 'fade' }); show(); steps(); soon(); };
 $('grid').onchange = async () => { S.grid = $('grid').value; const g = GG.GRIDS[S.grid]; dropMade(); gridNote();
   if (g.lib && !window.h3) { $('notes').textContent = 'Loading H3…'; try { await GISGrids.loadLibrary(g.lib); } catch (e) { $('notes').textContent = 'H3 could not be loaded.'; return; } }
   real().forEach(s => { if (!g.modes.includes(s.code)) s.code = 0; }); kinds(); if ($('qCode').value === '') $('qCode').value = 0;
-  $('qStart').dataset.g = ''; const near = fillLevels(), a = S.steps.map(s => s.level); $('qDown').value = g.group === 'HEALPix' ? Math.min(5, $('qDown').options.length - 1) : Math.min(g.group === 'BIP39 words' || g.group === 'HEALPix words' ? 1 : 2, $('qDown').options.length - 1); quick(); };
+  $('qStart').dataset.g = ''; const near = fillLevels(), a = S.steps.map(s => s.level); $('qDown').value = g.group === 'HEALPix' ? Math.min(5, $('qDown').options.length - 1) : Math.min(g.group === 'BIP39 words' || g.group === 'HEALPix words' ? 1 : 2, $('qDown').options.length - 1); quick(); video(); };
 function gridNote() { const g = GG.GRIDS[S.grid]; $('gridnote').textContent = { utm: 1, nztm: 1, mga: 1 }[S.grid] ? 'These codes are rounded coordinates, so finer cells straddle the edges of coarser ones.' : S.grid === 'h3' ? 'H3’s hexagons only roughly fill their parent, so the edges won’t match.' : S.grid === 'hphex' ? 'A hex character covers two orders, so single steps are labelled 0–3.' : g.group === 'BIP39 words' || g.group === 'HEALPix words' ? 'Each word splits a cell into about 2,000, so in AR only one cell can split. The video goes on down as far as you like.' : ''; }
 const bind = (id, k, kind) => { const e = $(id); e.addEventListener(kind === 'range' || e.type === 'color' ? 'input' : 'change', () => { S[k] = e.type === 'checkbox' ? e.checked : kind === 'range' || kind === 'num' ? +e.value : e.value; outs(); contrast(); (k === 'line' || k === 'frame') ? (dropMade(), store(), drawMap()) : soon(); }); };
 bind('turn', 'turn', 'range'); bind('facing', 'facing', 'range'); bind('split', 'split', 'range'); bind('opacity', 'opacity', 'range'); bind('weight', 'weight', 'range'); bind('scope', 'scope'); bind('size', 'size', 'num');
@@ -395,7 +414,7 @@ document.querySelectorAll('[data-fill]').forEach(e => e.oninput = () => { S.fill
 $('preset').onchange = () => { const p = PALETTES[$('preset').value]; if (!p) return; Object.assign(S, structuredClone(p), { preset: $('preset').value }); show(); soon(); };
 const COMP = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
 function outs() { $('turnO').textContent = S.turn + '°'; $('facingO').textContent = S.facing + '° ' + COMP[Math.round(S.facing / 45) % 8]; $('splitO').textContent = S.split.toFixed(1) + ' s'; $('opacityO').textContent = Math.round(S.opacity * 100) + '%'; $('weightO').textContent = S.weight.toFixed(1) + '×'; }
-function show() { for (const k of ['turn', 'facing', 'split', 'opacity', 'weight', 'scope', 'size', 'text', 'line', 'frame', 'halo', 'preset', 'grid']) $(k).value = S[k]; for (const k of ['haloOn', 'big', 'small', 'toMe', 'neighbours', 'north', 'keepPass']) $(k).checked = S[k]; $('pass').value = pass; document.querySelectorAll('[data-fill]').forEach(e => e.value = S.fills[+e.dataset.fill]); outs(); contrast(); gridNote(); for (const k of ['vForm', 'vBack', 'vOwn', 'vCells', 'vSize', 'vFps', 'camWhen', 'camSecs', 'vStyle', 'vMap', 'vCoast', 'vShade', 'vSee', 'vCome', 'vGo', 'vGone']) $(k).value = S[k]; $('vStop').checked = S.vStop; $('vBar').checked = S.vBar; $('camAll').value = 'own'; cams(true); video(); }
+function show() { for (const k of ['turn', 'facing', 'split', 'opacity', 'weight', 'scope', 'size', 'text', 'line', 'frame', 'halo', 'preset', 'grid']) $(k).value = S[k]; for (const k of ['haloOn', 'big', 'small', 'toMe', 'neighbours', 'north', 'keepPass']) $(k).checked = S[k]; $('pass').value = pass; document.querySelectorAll('[data-fill]').forEach(e => e.value = S.fills[+e.dataset.fill]); outs(); contrast(); gridNote(); for (const k of ['vForm', 'vBack', 'vOwn', 'vCells', 'vSize', 'vFps', 'camWhen', 'camSecs', 'vStyle', 'vMap', 'vCoast', 'vShade', 'vSee', 'vCome', 'vGo', 'vGone', 'vScale', 'vEdge']) $(k).value = S[k]; $('vStop').checked = S.vStop; $('camAll').value = 'own'; cams(true); video(); }
 $('surface').onchange = () => { if ($('surface').value === 'photo') return $('photo').click(); surface = $('surface').value; photo = null; ground(); };
 $('photo').onchange = async () => { const f = $('photo').files[0]; if (!f) return; const url = URL.createObjectURL(f), im = new Image(); im.src = url; try { await im.decode(); } catch (e) { return $('contrast').textContent = 'That picture couldn’t be read.'; }
   const c = document.createElement('canvas'); c.width = c.height = 1; const x = c.getContext('2d'); x.drawImage(im, im.width * .25, im.height * .4, im.width * .5, im.height * .55, 0, 0, 1, 1); surface = '#' + [...x.getImageData(0, 0, 1, 1).data].slice(0, 3).map(v => v.toString(16).padStart(2, '0')).join(''); photo = { url }; ground(); };
@@ -454,11 +473,15 @@ $('camAll').onchange = () => { const v = $('camAll').value; if (v !== 'own') rea
 const coastIn = () => GeosonifyGroundCoast.ready() ? Promise.resolve() : GeosonifyGroundCoast.load('tools/coastline-10m.bin?v=1').then(() => { vnext = 0; }).catch(e => { $('mapsay').textContent = e.message; throw e; });
 const landOf = h => '#' + [1, 3, 5].map(i => Math.round(parseInt(h.substr(i, 2), 16) * .62).toString(16).padStart(2, '0')).join('');
 const streets = () => S.vMap === 'streets' || under(), GS = GeosonifyGroundStreets; GS.onTile(() => { vnext = 0; });
-const extras = () => ({ scale: S.vBar, fade: S.vStyle === 'fade', text: { come: S.vCome / 100, go: S.vGo / 100, gone: S.vGone / 100 }, map: streets() ? { streets: GS, line: S.vCoast, under: under() ? GS[S.vShade.toUpperCase()] : '' } : S.vMap && GeosonifyGroundCoast.ready() ? { coast: GeosonifyGroundCoast, line: S.vCoast, land: S.vMap === 'land' ? landOf(S.vCoast) : '' } : null });
+const extras = () => ({ scale: S.vScale ? { form: S.vScale, edge: S.vEdge } : null, fade: S.vStyle === 'fade', text: { come: S.vCome / 100, go: S.vGo / 100, gone: S.vGone / 100 }, map: streets() ? { streets: GS, line: S.vCoast, under: under() ? GS[S.vShade.toUpperCase()] : '' } : S.vMap && GeosonifyGroundCoast.ready() ? { coast: GeosonifyGroundCoast, line: S.vCoast, land: S.vMap === 'land' ? landOf(S.vCoast) : '' } : null });
 function video() {                                           // which boxes show, and what to warn about
   const png = S.vForm === 'png', used = (S.opacity > 0 ? S.fills : []).concat(S.text, S.line, S.frame, S.haloOn ? S.halo : [], S.vMap && !under() ? S.vCoast : [], S.vMap === 'land' ? landOf(S.vCoast) : []), names = { '#00ff00': 'Green', '#0000ff': 'Blue', '#ff00ff': 'Magenta' };
   $('coastbox').hidden = !S.vMap || under(); $('shadebox').hidden = $('seebox').hidden = !under(); $('mapsay').hidden = !S.vMap; $('fadebox').hidden = S.vStyle !== 'fade';
-  $('mapsay').innerHTML = streets() ? 'OpenStreetMap, as in the turn to Sky, from <a href="https://openfreemap.org/">OpenFreeMap</a>; the video carries the credit it asks for. It goes as the view narrows past about 30 m. ' + (under() ? 'With a map behind, there is nothing to key out: use the video as it is.' : '') : 'From <a href="https://www.naturalearthdata.com/">Natural Earth</a>. True to a kilometre or two, so they fade out as the view narrows past about 100 km.';
+  $('mapsay').innerHTML = streets() ? 'OpenStreetMap, as in the turn to Sky, from <a href="https://openfreemap.org/">OpenFreeMap</a>; the video carries the credit it asks for. It goes as the view narrows past about 30 m' + (under() ? ', where the cells turn solid. With a map behind, there is nothing to key out: use the video as it is.' : '.') : 'From <a href="https://www.naturalearthdata.com/">Natural Earth</a>. True to a kilometre or two, so they fade out as the view narrows past about 100 km.';
+  { const g = GG.GRIDS[S.grid], hp = g.group.startsWith('HEALPix'), side = S.vEdge === 'left' || S.vEdge === 'right', turned = S.turn - S.facing ? ' With the grid turned, that holds only for views under 600 km.' : '';
+    $('edgebox').hidden = $('scalesay').hidden = !S.vScale;
+    $('scalesay').textContent = S.vScale === 'cell' ? (g.upright ? 'The true height of the cell under the pin (WGS84), at the level showing.' : 'The width of a square with the same area as the cell under the pin, at the level showing.') : hp ? 'Right in every direction in views under 600 km. Wider than that, it is the average scale of HEALPix’s equal-area map.' :
+      S.vScale === 'level' || side ? 'North–south lengths are right at the pin and to about 1% anywhere, however wide the view.' + turned : 'East–west lengths are right at the pin’s latitude only: seen wide, they are longer towards the equator and shorter towards the poles. The left or right edge suits a world view better.' + turned; }
   $('vSeeO').textContent = S.vSee + '%'; for (const k of ['vCome', 'vGo', 'vGone']) $(k + 'O').textContent = S[k] + '%';
   if (S.vMap && !streets()) coastIn().catch(() => {}); $('backbox').hidden = png; $('ownbox').hidden = png || S.vBack !== 'own'; $('cellbox').hidden = !png || !S.opacity || under(); $('secbox').hidden = S.camWhen === 'with' || S.camWhen === 'glide';
   const near = GV.apartness(vback() || '#00ff00', used), best = Object.keys(names).sort((a, b) => GV.apartness(b, used) - GV.apartness(a, used))[0], bad = !png && !under() && near < .3;
@@ -467,7 +490,7 @@ function video() {                                           // which boxes show
       S.opacity > 0 ? 'Cells are solid here. For a see-through grid, key out the background, then lower the clip’s opacity.' : 'With no cells behind them, thin lines and labels can look rough when keyed. PNG frames suit this palette better.');
   $('vnote').hidden = under() && !png; $('vnote').classList.toggle('warn', bad); vnext = 0;
 }
-for (const k of ['vForm', 'vBack', 'vOwn', 'vCells', 'vSize', 'vFps', 'camWhen', 'camSecs', 'vStop', 'vBar', 'vStyle', 'vMap', 'vCoast', 'vShade', 'vSee', 'vCome', 'vGo', 'vGone']) $(k).addEventListener(k === 'vOwn' || k === 'vCoast' || $(k).type === 'range' ? 'input' : 'change', () => { S[k] = k === 'vStop' || k === 'vBar' ? $(k).checked : $(k).type === 'range' ? +$(k).value : k === 'camSecs' ? Math.min(20, Math.max(.5, +$(k).value || 2)) : $(k).value; if (k === 'camSecs') $(k).value = S[k]; video(); store(); });
+for (const k of ['vForm', 'vBack', 'vOwn', 'vCells', 'vSize', 'vFps', 'camWhen', 'camSecs', 'vStop', 'vScale', 'vEdge', 'vStyle', 'vMap', 'vCoast', 'vShade', 'vSee', 'vCome', 'vGo', 'vGone']) $(k).addEventListener(k === 'vOwn' || k === 'vCoast' || $(k).type === 'range' ? 'input' : 'change', () => { S[k] = k === 'vStop' ? $(k).checked : $(k).type === 'range' ? +$(k).value : k === 'camSecs' ? Math.min(20, Math.max(.5, +$(k).value || 2)) : $(k).value; if (k === 'camSecs') $(k).value = S[k]; if (k === 'vStyle' && S.vStyle === 'sweep' && S.split < .5) { S.split = $('split').value = 1; outs(); soon(); } video(); store(); });
 const vsay = (m, bad) => { $('vmsg').textContent = m; $('vmsg').classList.toggle('warn', !!bad); };
 $('vstop').onclick = () => { if (making) making.stop = true; };
 $('vmake').onclick = async () => {
