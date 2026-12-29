@@ -299,6 +299,12 @@
       if (back) { ctx.globalAlpha = 1 - there; ctx.fillStyle = back; } else { ctx.globalCompositeOperation = 'destination-in'; ctx.globalAlpha = there; }
       ctx.fillRect(0, 0, W, H); ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
     }
+    if (!x.bare) over(ctx, sc, look, cam, t, W, H, a, x, there);
+    return there;
+  }
+  // What stays sharp on top: the scale, and the map's credit.
+  function over(ctx, sc, look, cam, t, W, H, a, x, there) {
+    var seen = GG.sight(sc, cam.at(t), W, H, a), under = x.map && x.map.streets && x.map.under;
     if (x.map && x.map.streets) x.map.streets.credit(ctx, seen, look, under ? 1 : there);
     var show = under ? 1 : x.fade ? 1 : there;
     if (x.scale && there > 0.01) {
@@ -310,6 +316,54 @@
       var a0 = sc.marks[q.i], b0 = sc.marks[q.j], m0 = a0.none ? b0 : b0.none || q.e < 0.5 ? a0 : b0;
       scale(ctx, sc, seen, look, show, x.scale, m0.level, x.map && x.map.streets && x.map.streets.strength(seen.wide) > 0 ? Math.min(W, H) * 0.045 : 0);
     }
+  }
+
+  // ── Motion blur ──────────────────────────────────────────────────────
+  /* The moments that one frame blends, spread over the time its shutter is open; [t] for a
+     sharp one. b: { open: that time as a share of a frame, most: moments at most, all: blur
+     any movement, else only fast zooms, coming on as they pass 5% to 15% closer a frame }.
+     gap: seconds a frame. end: the video's length, loop: whether it runs round. */
+  function moments(cam, t, W, H, b, gap, end, loop) {
+    if (!b || !(b.open > 0)) return [t];
+    function fix(q) { return loop ? ((q % end) + end) % end : Math.max(0, Math.min(end - 1e-6, q)); }
+    function moved(span) {                                   // how far the frame's corners travel, in half-diagonals
+      var d = 0, was = cam.at(fix(t - span / 2)); for (var i = 1; i <= 6; i++) { var v = cam.at(fix(t - span / 2 + span * i / 6)); d += Math.abs(Math.log(v.s / was.s)) + (b.all ? Math.hypot(v.x - was.x, v.y - was.y) * Math.min(v.s, was.s) / (Math.hypot(W, H) / 2) : 0); was = v; } return d;
+    }
+    var open = b.open; if (!b.all) open *= Math.max(0, Math.min(1, (moved(gap) - 0.05) / 0.1));
+    var n = Math.min(b.most, Math.ceil(moved(open * gap) * Math.hypot(W, H) / 2 / 3)), out = [];
+    if (!(n > 1)) return [t];
+    for (var i = 0; i < n; i++) out.push(fix(t + ((i + 0.5) / n - 0.5) * open * gap));
+    return out;
+  }
+  // Adds pictures up in linear light, as a camera does. clear: keep transparency.
+  var LIN = null, OUT = null;
+  function Film(W, H, clear) {
+    if (!LIN) {
+      LIN = new Uint16Array(256); OUT = new Uint8Array(65536);
+      for (var i = 0; i < 256; i++) { var c = i / 255; LIN[i] = Math.round(65535 * (c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4))); }
+      for (var k = 0; k < 65536; k++) { var l = k / 65535; OUT[k] = Math.round(255 * (l <= 0.0031308 ? l * 12.92 : 1.055 * Math.pow(l, 1 / 2.4) - 0.055)); }
+    }
+    var S = new Uint32Array(W * H * 4), n = 0;
+    this.add = function (ctx) {
+      var d = ctx.getImageData(0, 0, W, H).data, L = d.length; if (!n) S.fill(0); n++;
+      if (clear) for (var i = 0; i < L; i += 4) { var a = d[i + 3]; if (!a) continue; S[i] += LIN[d[i]] * a; S[i + 1] += LIN[d[i + 1]] * a; S[i + 2] += LIN[d[i + 2]] * a; S[i + 3] += a; }
+      else for (var j = 0; j < L; j += 4) { S[j] += LIN[d[j]]; S[j + 1] += LIN[d[j + 1]]; S[j + 2] += LIN[d[j + 2]]; }
+    };
+    this.put = function (ctx) {
+      var im = ctx.createImageData(W, H), d = im.data, L = d.length;
+      for (var i = 0; i < L; i += 4) {
+        var q = clear ? S[i + 3] : n; if (!q) continue;
+        d[i] = OUT[S[i] / q | 0]; d[i + 1] = OUT[S[i + 1] / q | 0]; d[i + 2] = OUT[S[i + 2] / q | 0]; d[i + 3] = clear ? Math.round(q / n) : 255;
+      }
+      ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.putImageData(im, 0, 0); n = 0;
+    };
+  }
+  /* A frame with its blur, for the preview: as shot(), then b, gap, end and loop as for moments(). */
+  function blurred(ctx, sc, inks, look, cam, t, W, H, a, back, x, b, gap, end, loop) {
+    var T = moments(cam, t, W, H, b, gap, end, loop); if (T.length < 2) return shot(ctx, sc, inks, look, cam, t, W, H, a, back, x);
+    var F = new Film(W, H, !back), bare = Object.assign({}, x, { bare: true }), there = 0;
+    T.forEach(function (q) { there += shot(ctx, sc, inks, look, cam, q, W, H, a, back, bare) / T.length; F.add(ctx); });
+    F.put(ctx); over(ctx, sc, look, cam, t, W, H, a, x, there);
   }
 
   // ── The background to key out ────────────────────────────────────────
@@ -405,7 +459,7 @@
   }
 
   /* o: { form: 'mp4' | 'png', W, H, fps: a key of RATES, a, back, look, steps, when, secs,
-          stop: end on the last step, name, progress(done, of), cancelled() } → { blob, frames, seconds } */
+          stop: end on the last step, blur: as for moments(), name, progress(done, of), cancelled() } → { blob, frames, seconds } */
   async function make(sc, o) {
     var rate = RATES[o.fps], fps = rate[0] / rate[1], look = o.look, inks = GG.inks(sc, look);
     var length = o.stop ? sc.marks[sc.marks.length - 1].to : sc.total, N = Math.max(1, Math.round(length * fps));
@@ -423,10 +477,18 @@
       var at = function (q) { return GG.sight(sc, cam.at(Math.min(q, length)), o.W, o.H, o.a); };
       return st.wait(sc, at(t), [0.4, 0.8, 1.2, 1.6, 2.4].map(function (d) { return at(t + d); }), !!o.map.under, o.cancelled);
     }
+    var film = null, bare = Object.assign({}, o, { bare: true });
+    async function frame(i, back) {
+      var t = i / fps, T = moments(cam, t, o.W, o.H, o.blur, 1 / fps, length, !o.stop);
+      if (T.length < 2) { await tiles(t); shot(ctx, sc, inks, look, cam, t, o.W, o.H, o.a, back, o); return; }
+      film = film || new Film(o.W, o.H, !back); var there = 0;
+      for (var k = 0; k < T.length; k++) { await rest(i); await tiles(T[k]); there += shot(ctx, sc, inks, look, cam, T[k], o.W, o.H, o.a, back, bare) / T.length; film.add(ctx); }
+      film.put(ctx); over(ctx, sc, look, cam, t, o.W, o.H, o.a, o, there);
+    }
     if (o.form === 'png') {
       var zip = new Zip(), wide = String(N).length < 4 ? 4 : String(N).length;
       for (var i = 0; i < N; i++) {
-        await rest(i); await tiles(i / fps); shot(ctx, sc, inks, look, cam, i / fps, o.W, o.H, o.a, '', o);
+        await rest(i); await frame(i, '');
         var b = await new Promise(function (r) { cv.toBlob(r, 'image/png'); });
         if (!b) throw new Error('This device ran out of room for the frames. Try a smaller size.');
         zip.add(o.name + '/' + o.name + '_' + String(i + 1).padStart(wide, '0') + '.png', new Uint8Array(await b.arrayBuffer()));
@@ -447,7 +509,7 @@
       try {
         for (var j = 0; j < N; j++) {
           await rest(j); if (broke) throw broke;
-          await tiles(j / fps); shot(ctx, sc, inks, look, cam, j / fps, o.W, o.H, o.a, o.back, o);
+          await frame(j, o.back);
           toYUV(ctx.getImageData(0, 0, o.W, o.H).data, o.W, o.H, yuv);
           var f = new VideoFrame(yuv, { format: 'I420', codedWidth: o.W, codedHeight: o.H, timestamp: Math.round(j / fps * 1e6), duration: Math.round(1e6 / fps),
             colorSpace: { primaries: 'bt709', transfer: 'bt709', matrix: 'bt709', fullRange: false } });
@@ -463,5 +525,5 @@
     return { blob: blob, frames: N, seconds: N / fps };
   }
 
-  global.GeosonifyGroundVideo = { VERSION: VERSION, RATES: RATES, camera: camera, scene: scene, ready: ready, size: size, shot: shot, make: make, curve: curve, apartness: apartness, under: under };
+  global.GeosonifyGroundVideo = { VERSION: VERSION, RATES: RATES, camera: camera, scene: scene, ready: ready, size: size, shot: shot, blurred: blurred, moments: moments, Film: Film, make: make, curve: curve, apartness: apartness, under: under };
 })(typeof window !== 'undefined' ? window : globalThis);
