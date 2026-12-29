@@ -84,6 +84,8 @@
 
   // ── Private codes ────────────────────────────────────────────────────
   var PASS = '', memo = new Map(), shown = new Map();
+  var TRIM = false;                     // H3 labels without the f's that fill them out
+  function setTrim(t) { TRIM = !!t; }
   function setPass(p) { p = String(p || ''); if (p !== PASS) { PASS = p; shown.clear(); } }
   // Frozen grid-passphrase v1, on row by row lists. order[p] is the base index
   // now at place p. Kept for reuse: neighbouring cells share most of theirs.
@@ -443,10 +445,14 @@
     function hex(k) { var h = global.h3, L = h.getResolution(k); return { k: k, L: L, s: L ? h.cellToChildPos(k, L - 1) % 4 : 0, c: h.cellToLatLng(k), ring: h.cellToBoundary(k) }; }
     gis('h3', { four: true, lib: 'h3', modes: [0, 1],
       disp: function (c, mode) { var o = options(mode); return { k: GisPass.encode('h3', c.k, o.pass, o.shuffleFn) }; },
-      code: function (c) { return c.k; },
+      // An H3 index is always 15 digits, with the finer levels it doesn't use filled with 1s: f after f.
+      // Labels can leave those off (setTrim). Nothing is lost, as the second digit gives the resolution, and
+      // filling back up with f's gives the index again (decode, below).
+      code: function (c) { return TRIM ? c.k.replace(/f+$/, '') : c.k; }, full: function (c) { return c.k; },
       tail: function (c, dl) { var h = global.h3, o = ''; for (var i = 0; i < dl; i++) o = h.cellToChildPos(h.cellToParent(c.k, c.L - i), c.L - i - 1) + o; return o; },
       at: function (lat, lon, L) { return hex(global.h3.latLngToCell(lat, lon, L)); },
       sub: function (c, L) { return Math.pow(7, L - c.L) > MAX_ONE ? null : global.h3.cellToChildren(c.k, L).map(hex); } });
+    var whole = GRIDS.h3.decode; GRIDS.h3.decode = function (text) { var t = text.trim(); return whole(/^8[0-9a-f]{2,13}$/i.test(t) ? t.padEnd(15, 'f') : text); };
   }
 
   function init(cards) {
@@ -1207,6 +1213,6 @@
     }
   }
 
-  global.GeosonifyGroundGrid = { VERSION: VERSION, GRIDS: GRIDS, init: init, build: build, atlases: atlases, inks: inks, usdz: usdz, usda: usda, draw: draw, shoot: shoot, sight: sight, globe: globe, fixed: fixed, heightOf: heightOf, setPass: setPass, shuffle: shuffle, display: display, scaleAt: scaleAt,
+  global.GeosonifyGroundGrid = { VERSION: VERSION, GRIDS: GRIDS, init: init, build: build, atlases: atlases, inks: inks, usdz: usdz, usda: usda, draw: draw, shoot: shoot, sight: sight, globe: globe, fixed: fixed, heightOf: heightOf, setPass: setPass, setTrim: setTrim, shuffle: shuffle, display: display, scaleAt: scaleAt,
     widthOf: widthOf, frameAt: frameAt, area: area, middle: middle };
 })(typeof window !== 'undefined' ? window : globalThis);
