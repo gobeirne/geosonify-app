@@ -65,6 +65,7 @@
   /* o: { W, H, a: turn in radians, when: 'with' | 'after' | 'before' the split | 'glide', secs, weight }
      Returns at(t) → { x, y: metres in the middle of the frame, s: pixels a metre }. */
   function camera(sc, steps, o) {
+    if (o.when === 'stops') o = Object.assign({}, o, { when: 'glide', rest: 'all' });
     var ca = Math.cos(o.a), sa = Math.sin(o.a);
     function frame(pts, fill) {                              // the view that fits these points
       if (!sc.bend) return fits(pts, fill);
@@ -85,6 +86,8 @@
     var views = steps.map(function (s) {
       if (s.none) return null;
       var c = s.cam || 'stay', cell = under(sc, s.level), v = last;
+      // a step that stands for the whole world shows all of it, whatever the camera does at the rest
+      if (sc.world && s.level === sc.levels[0] && c !== 'zoom' && (sc.o.tour || !s.level && sc.g.words)) c = 'all';
       if (c === 'all') v = all;
       else if (c === 'start') v = frame(sc.root.P, 0.86);
       else if (c === 'cell') v = frame(cell.P, 0.8);
@@ -113,7 +116,7 @@
     function glide(p, q) {
       var K = [], pin = sc.frame.to([sc.o.lat, sc.o.lon]).map(function (v) { return v * sc.factor; });
       for (var i = p; i <= q; i++) {                         // [when, how close, which step]
-        var z = Math.log(views[i].s), turn = o.rest && i > p && i < q && (views[i].s - views[i - 1].s) * (views[i + 1].s - views[i].s) <= 0;
+        var z = Math.log(views[i].s), turn = o.rest === 'all' && steps[i].gap == null && i > p && i < q || o.rest && i > p && i < q && (views[i].s - views[i - 1].s) * (views[i + 1].s - views[i].s) <= 0;
         if (turn) K.push([M[i].from, z, i], [M[i].to, z, i]);  // on a tour, stop where it turns back
         else K.push([i === p ? M[i].to : i === q ? M[i].from : (M[i].from + M[i].to) / 2, z, i]);
       }
@@ -121,6 +124,13 @@
       var top = views[K[wide][2]], next = Math.min.apply(null, K.map(function (k) { return k[1]; }).filter(function (v) { return v > K[wide][1] + 1e-6; }));
       return { a: M[p].from, b: M[q].to, K: K, first: p, at: function (t) {
         var l = run(t);
+        if (o.rest === 'all') {                              // from one step's own view to the next; on a tour, straight back out at the end
+          var k = 0; while (k < K.length - 2 && t > K[k + 1][0]) k++;
+          var A = K[k][2], B = K[k + 1][2]; if (steps[A].gap != null || steps[B].gap != null) { A = p; for (var z = p; z <= q; z++) if (views[z].s > views[A].s) A = z; B = q; }
+          var deep = views[A].s > views[B].s ? views[A] : views[B], wideV = deep === views[A] ? views[B] : views[A], u = Math.exp(-l), d = 1 / deep.s, W1 = 1 / wideV.s;
+          var h = W1 / d - 1 > 1e-3 ? Math.max(0, Math.min(1, (u - d) / (W1 - d))) : (function () { var e = Math.max(0, Math.min(1, (t - K[k][0]) / (K[k + 1][0] - K[k][0]))); e = e * e * (3 - 2 * e); return deep === views[A] ? e : 1 - e; })();
+          return { x: deep.x + (wideV.x - deep.x) * h, y: deep.y + (wideV.y - deep.y) * h, s: Math.exp(l) };
+        }
         // the widest view may sit off the pin: leave its middle as the zoom's own geometry would
         var w = Math.exp(K[wide][1] - l), w1 = isFinite(next) ? Math.exp(K[wide][1] - next) : 0, f = Math.max(0, Math.min(1, (w - w1) / (1 - w1)));
         return { x: pin[0] + (top.x - pin[0]) * f, y: pin[1] + (top.y - pin[1]) * f, s: Math.exp(l) };
@@ -169,7 +179,7 @@
       }
       return { i: 0, j: 0, e: 0, views: views };
     }
-    return { at: at, stage: stage, views: views, moves: moves, all: all };
+    return { made: made, at: at, stage: stage, views: views, moves: moves, all: all };
   }
 
   /* The scene to film. b: what build() takes; o: as for camera(), with stop; cap: most
@@ -278,7 +288,8 @@
 
   /* Draws time t. back: a colour, or '' for transparent. x: { scale: as scale() takes it, or null, fade:
      levels fade in rather than sweep, map: { coast: GeosonifyGroundCoast, line, land: colours,
-     title: a name to show once close in, code: 'name' to show the pin's code beneath it, 'bottom' along the bottom, land '' for coastlines alone, streets: GeosonifyGroundStreets, under: the map's colours
+     title: a name to show once close in, code: 'name' to show the pin's code beneath it, 'bottom' along the bottom, order: when it grows, as
+     for caption(), dot: a colour, to mark the pin, land '' for coastlines alone, streets: GeosonifyGroundStreets, under: the map's colours
      to have it behind the cells, else '' and it is drawn over them in line } }. */
   function shot(ctx, sc, inks, look, cam, t, W, H, a, back, x) {
     x = x || {};
@@ -312,6 +323,7 @@
     var seen = GG.sight(sc, cam.at(t), W, H, a), under = x.map && x.map.streets && x.map.under;
     if (x.map && x.map.streets) x.map.streets.credit(ctx, seen, look, under ? 1 : there);
     var show = under ? 1 : x.fade ? 1 : there;
+    if (x.dot && there > 0.01) dot(ctx, sc, seen, x.dot, show);
     if ((x.scale || x.title || x.code) && there > 0.01) {
       var q = cam.stage(t);
       if (!x.fade) {                                         // sweeping keeps to the clock, not the zoom
@@ -321,12 +333,48 @@
       var a0 = sc.marks[q.i], b0 = sc.marks[q.j], m0 = a0.none ? b0 : b0.none || q.e < 0.5 ? a0 : b0;
       var lift = x.map && x.map.streets && x.map.streets.strength(seen.wide, sc, under) > 0 ? Math.min(W, H) * (x.map.lift || 0.045) : 0, own = Math.max(0, Math.min(1, Math.log(cam.at(t).s / cam.views[0].s) / Math.log(4)));
       if (x.scale) scale(ctx, sc, seen, look, show, x.scale, m0.level, lift);
-      var code = x.code ? codeAt(sc, m0) : '', edge = x.scale && x.scale.edge, a1 = x.title || x.code && sc.o.tour ? own : there;
-      if (x.title || code && x.code === 'name') title(ctx, W, H, look, x.title || '', x.code === 'name' ? code : '', a1, edge === 'top' ? 0.13 : 0.04, false);
-      if (code && x.code === 'bottom') title(ctx, W, H, look, '', code, a1, lift / Math.min(W, H) + (edge === 'bottom' ? 0.12 : 0.03), true);
+      var edge = x.scale && x.scale.edge, top = edge === 'top' ? 0.13 : 0.04, foot = lift / Math.min(W, H) + (edge === 'bottom' ? 0.12 : 0.03), c = caption(sc, cam, t, x, there, own);
+      // the longer of the two lies over the other as one becomes the next
+      [[c.was, c.was.length > c.code.length ? 1 - c.f : c.f < 1 ? 1 : 0], [c.code, c.was.length > c.code.length ? 1 : c.f]].sort(function (p, q) { return p[0].length - q[0].length; }).forEach(function (d) {
+        if (d[1] < 0.01) return;
+        if (x.title || d[0] && x.code === 'name') title(ctx, W, H, look, x.title || '', x.code === 'name' ? d[0] : '', c.a * d[1], top, false);
+        if (d[0] && x.code === 'bottom') title(ctx, W, H, look, '', d[0], c.a * d[1], foot, true);
+      });
     }
   }
 
+  /* What the title says at time t: { code, was: the one before it, f: how far one has become
+     the other, a: how strongly to show it }. x.order: 'mid', the code grows halfway through
+     each zoom; 'after', once there, as when working out a place's code; 'before', then the
+     zoom follows, as when looking a code up. Going back out it always shrinks on the way. */
+  function caption(sc, cam, t, x, there, own) {
+    var M = sc.marks, order = x.order || 'mid', key = '_' + order, E = cam[key];
+    if (!E) {
+      var real = M.map(function (m, i) { return i; }).filter(function (i) { return !M[i].none; }), T = [];
+      for (var k = 0; k + 1 < real.length; k++) {
+        var i = real[k], j = real[k + 1], w = j === i + 1 ? cam.made[i] : { a: M[i].to, b: M[j].from }, mv = cam.moves.filter(function (m) { return m.to === cam.views[j] && m.a >= M[i].from - 1e-6 && m.b <= M[j].to + 1e-6; })[0]; if (mv) w = mv;
+        T.push({ i: i, j: j, a: w.a, b: w.b, down: M[j].level >= M[i].level });
+      }
+      E = cam[key] = { list: [{ t: -1e9, m: real[0] }], out: Infinity };
+      T.forEach(function (w, k) {
+        var held = w.a - (k ? T[k - 1].b : 0), stay = (k + 1 < T.length ? T[k + 1].a : M[w.j].to) - w.b;
+        if (!w.down && E.out === Infinity) E.out = w.a;
+        E.list.push({ m: w.j, t: !w.down || order === 'mid' ? (w.a + w.b) / 2 : order === 'after' ? w.b + Math.max(0, Math.min(0.3, stay * 0.25)) : w.a - Math.max(0, Math.min(1.2, held * 0.5)) });
+      });
+      if (sc.total > M[M.length - 1].to + 1e-6) E.list.push({ t: (M[M.length - 1].to + sc.total) / 2, m: real[0] });
+      E.first = codeAt(sc, M[real[0]]) || order !== 'before' ? 0 : (E.list[1] || { t: 0 }).t;
+    }
+    var n = 0; while (n + 1 < E.list.length && E.list[n + 1].t <= t) n++;
+    var a = there; if (sc.o.tour) a = t >= E.out || order === 'mid' ? own : Math.max(0, Math.min(1, (t - E.first) / 0.3));
+    if (!x.code) return { code: '', was: '', f: 1, a: a };
+    return { code: codeAt(sc, M[E.list[n].m]), was: n ? codeAt(sc, M[E.list[n - 1].m]) : '', f: Math.min(1, (t - E.list[n].t) / 0.25), a: a };
+  }
+  // The place itself: a dot at the pin, the same size at every width.
+  function dot(ctx, sc, V, colour, a) {
+    var p = sc.frame.to([sc.o.lat, sc.o.lon]).map(function (v) { return v * sc.factor; }), x = p[0] - V.x, y = p[1] - V.y, r = Math.min(V.W, V.H) * 0.012;
+    ctx.save(); ctx.setTransform(1, 0, 0, 1, V.W / 2 + (V.m[0] * x + V.m[1] * y) * V.s, V.H / 2 + (V.m[2] * x + V.m[3] * y) * V.s); ctx.globalAlpha = a;
+    [['#101418', 1.55], ['#ffffff', 1.4], [colour, 1]].forEach(function (d) { ctx.fillStyle = d[0]; ctx.beginPath(); ctx.arc(0, 0, r * d[1], 0, 2 * Math.PI); ctx.fill(); }); ctx.restore();
+  }
   // The code of the cell under the pin at a step, as it is shown: words apart, other codes as written.
   function codeAt(sc, m) {
     var g = sc.g, S = sc.spoken || (sc.spoken = {}), k = m.level + '|' + m.code; if (S[k] != null) return S[k];
@@ -360,7 +408,7 @@
   // ── Tours ────────────────────────────────────────────────────────────
   /* One timeline run at several places, each time from the whole world and back out to it, on
      one world map that stays put. places: [{ name, lat, lon }]; b: what build() takes; o: as
-     for camera(), with out: seconds for each way back, and centre: the map's middle longitude,
+     for camera() (when: 'stops' to rest at each level going in), with out: seconds for each way back, and centre: the map's middle longitude,
      or null to put its edges in the widest gap between the places. Returns { length, at(t) },
      at() giving { sc, cam, inks, t: the time there, end, name, n }. Scenes are made as they are
      reached, and only two are kept. */
@@ -370,14 +418,13 @@
     if (down[0].level !== g.min) down.unshift({ level: g.min, secs: 1.5, code: down[0].code || 0, cam: 'near' });
     var deep = down[down.length - 1], code = deep.code || 0, D = Math.max(0.002, b.split == null ? 2 : b.split);
     var ups = down.map(function (s) { return s.level; }).filter(function (l, i, a) { return l < deep.level && l > g.min && a.indexOf(l) === i; }).sort(function (x, y) { return y - x; });
-    var each = Math.max(0.01, (o.out - D * (ups.length + 1)) / Math.max(1, ups.length));
-    var steps = down.concat(ups.map(function (l) { return { level: l, secs: each, code: code, cam: 'near' }; }), [{ level: g.min, secs: 0.02, code: down[0].code || 0, cam: 'near' }]);
-    if (!ups.length) steps[steps.length - 1].secs = Math.max(0.02, o.out - D);   // straight back out
+    var stops = o.when === 'stops', E = stops ? 0.002 : D, each = Math.max(0.01, (o.out - E * (ups.length + 1)) / Math.max(1, ups.length));
+    var steps = down.concat(ups.map(function (l) { return { level: l, secs: each, gap: E, code: code, cam: down.filter(function (s) { return s.level === l; })[0].cam }; }), [{ level: g.min, secs: 0.02, gap: ups.length ? E : o.out, code: down[0].code || 0, cam: 'near' }]);
     var mid = o.centre; if (mid == null) {
       var L = places.map(function (p) { return p.lon; }).sort(function (x, y) { return x - y; }), best = -1;
       L.forEach(function (l, i) { var gap = (i + 1 < L.length ? L[i + 1] : L[0] + 360) - l; if (gap > best) { best = gap; mid = l + gap / 2 + 180; } }); mid = ((mid + 180) % 360 + 360) % 360 - 180;
     }
-    var how = Object.assign({}, o, { fade: true, when: 'glide', stop: true, rest: true }), kept = new Map(), len = 0;
+    var how = Object.assign({}, o, { fade: true, when: 'glide', stop: true, rest: stops ? 'all' : true }), kept = new Map(), len = 0;
     function part(i) {
       var had = kept.get(i); if (had) { kept.delete(i); kept.set(i, had); return had; }
       var p = places[i], sc = scene(Object.assign({}, b, { lat: p.lat, lon: p.lon, steps: steps, scope: 'all', neighbours: true, tour: true, centre: mid }), how);

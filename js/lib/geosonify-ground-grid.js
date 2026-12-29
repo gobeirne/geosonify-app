@@ -631,7 +631,7 @@
     }
 
     // The timeline, then each unit's keys.
-    var t = 0, D = Math.max(o.exact ? 0.002 : 0.4, o.split == null ? 2 : o.split), S = steps, many = S.some(function (s) { return s.level !== S[0].level || (s.code || 0) !== (S[0].code || 0); }), marks = S.map(function (s) { var m = { level: s.level, code: s.code || 0, from: t, to: t + s.secs }; if (s.none) m.none = true; t += s.secs + (many ? D : 0); return m; });
+    var t = 0, D = Math.max(o.exact ? 0.002 : 0.4, o.split == null ? 2 : o.split), S = steps, many = S.some(function (s) { return s.level !== S[0].level || (s.code || 0) !== (S[0].code || 0); }), marks = S.map(function (s, at0) { var m = { level: s.level, code: s.code || 0, from: t, to: t + s.secs }; if (s.none) m.none = true; t += s.secs + (many ? (S[at0 + 1] && S[at0 + 1].gap != null ? S[at0 + 1].gap : D) : 0); return m; });
     var total = Math.max(t, 0.5);
     /* Leaving for nothing, or coming back, in the video: the sweep runs over the cells in
        view, so the wait is the length asked for, and a coarser cell's lines go with the
