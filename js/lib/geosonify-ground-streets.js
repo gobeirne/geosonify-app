@@ -1,5 +1,5 @@
 /*
-  geosonify-ground-streets.js  v0.1  — OpenStreetMap under or over the ground grid's video
+  geosonify-ground-streets.js  v0.2  — OpenStreetMap under or over the ground grid's video
   (29 Dec 2026). Used by tools/ground-grid.html only.
 
   Tiles come through geosonify-starpin-vtiles.js, as for the turn to Sky: OpenFreeMap's
@@ -29,9 +29,10 @@
   function edges(z, x, y) { var n = Math.pow(2, z); return [lon(x, z), lon(x + 1, z), y >= n ? -90 : lat(y + 1, z), y < 0 ? 90 : lat(y, z)]; }
 
   // ── Which tiles ──────────────────────────────────────────────────────
-  function zoomFor(sc, V) {
+  // px: how wide to show a tile at a zoom's start, for a frame 1080 high; most: the deepest zoom.
+  function zoomFor(sc, V, px, most) {
     var perLon = sc.frame.to([sc.centre[0], sc.centre[1] + 1])[0] * sc.factor * Math.hypot(V.m[0], V.m[2]) * V.s;
-    return Math.max(0, Math.min(MAX, Math.log2(360 * perLon / (560 * Math.min(V.W, V.H) / 1080))));
+    return Math.max(0, Math.min(most || MAX, Math.log2(360 * perLon / ((px || 560) * Math.min(V.W, V.H) / 1080))));
   }
   function reach(V) {
     var m = V.m, det = Math.abs(m[0] * m[3] - m[1] * m[2]), w = V.W / 2 / V.s, h = V.H / 2 / V.s;
@@ -58,7 +59,7 @@
       if (Z === z) return out.push([z, x, y, q]);
       for (var i = 0; i < 4; i++) down(Z + 1, 2 * x + (i & 1), 2 * y + (i >> 1), q);
     }
-    for (var q = -1; q < 2; q++) {
+    for (var q = -2; q < 3; q++) {
       down(0, 0, 0, q);
       for (var x = 0; x < 4; x++) [-1, 4].forEach(function (y) { if (seen(2, x, y, q)) out.push([2, x, y, q]); });
     }
@@ -190,11 +191,16 @@
     ctx.restore();
   }
   // OpenStreetMap asks to be named wherever its map is shown.
-  function credit(ctx, V, look, a) {
-    a *= strength(V.wide); if (a < 0.01) return;
-    var M = Math.min(V.W, V.H), f = M * 0.019, t = '\u00a9 OpenStreetMap contributors, OpenMapTiles, OpenFreeMap';
-    ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = a; ctx.font = '600 ' + f + 'px -apple-system, "SF Pro Display", Inter, "Segoe UI", Roboto, "Noto Sans", sans-serif'; ctx.textAlign = 'right'; ctx.textBaseline = 'alphabetic';
-    var w = ctx.measureText(t).width, x = V.W - f * 0.9, y = V.H - f * 0.9; ctx.fillStyle = '#101418'; ctx.fillRect(x - w - f * 0.5, y - f * 1.15, w + f, f * 1.65); ctx.fillStyle = '#ffffff'; ctx.fillText(t, x, y); ctx.restore();
+  var BY = '\u00a9 OpenStreetMap contributors, OpenMapTiles, OpenFreeMap';
+  function credit(ctx, V, look, a) { words(ctx, V, [BY], a * strength(V.wide)); }
+  // Credits, in the bottom right corner, over as many lines as they need.
+  function words(ctx, V, L, a) {
+    if (a < 0.01) return;
+    var M = Math.min(V.W, V.H), f = M * 0.019, most = V.W * 0.5, rows = [];
+    ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = Math.min(1, a); ctx.font = '600 ' + f + 'px -apple-system, "SF Pro Display", Inter, "Segoe UI", Roboto, "Noto Sans", sans-serif'; ctx.textAlign = 'right'; ctx.textBaseline = 'alphabetic';
+    L.forEach(function (t) { var row = ''; t.split(' ').forEach(function (w) { if (row && ctx.measureText(row + ' ' + w).width > most) { rows.push(row); row = w; } else row += (row ? ' ' : '') + w; }); rows.push(row); });
+    var w = Math.max.apply(null, rows.map(function (t) { return ctx.measureText(t).width; })), x = V.W - f * 0.9, y = V.H - f * 0.9, h = f * 1.3; ctx.fillStyle = '#101418'; ctx.fillRect(x - w - f * 0.5, y - f * 1.15 - h * (rows.length - 1), w + f, f * 1.65 + h * (rows.length - 1)); ctx.fillStyle = '#ffffff';
+    rows.forEach(function (t, i) { ctx.fillText(t, x, y - h * (rows.length - 1 - i)); }); ctx.restore();
   }
 
   // ── Loading ──────────────────────────────────────────────────────────
@@ -203,13 +209,14 @@
     zooms(sc, V).forEach(function (q) { inView(sc, V, q[0]).forEach(function (t) { if (!get(sc, t[0], t[1], t[2])) out.push(t.join('/')); }); }); return out;
   }
   // Waits for everything this frame needs, having asked too for what comes after it.
-  async function wait(sc, V, ahead, under, cancelled) {
-    var left = missing(sc, V); if (sc.asked !== Math.floor(performance.now() / 250)) { sc.asked = Math.floor(performance.now() / 250); ahead.forEach(function (v) { missing(sc, v); }); }
+  function wait(sc, V, ahead, C, cancelled) { return hold(function (v) { return missing(sc, v); }, V, ahead, sc, cancelled, 'The street map'); }
+  async function hold(missing, V, ahead, sc, cancelled, what) {
+    var left = missing(V), tick = Math.floor(performance.now() / 250); if (sc.asked !== tick) { sc.asked = tick; ahead.forEach(missing); }
     for (var since = performance.now(), was = left.length; left.length && !(cancelled && cancelled());) {
-      await new Promise(function (r) { setTimeout(r, 40); }); left = missing(sc, V);
+      await new Promise(function (r) { setTimeout(r, 40); }); left = missing(V);
       if (left.length !== was) { was = left.length; since = performance.now(); }
-      else if (performance.now() - since > 30000) throw new Error('The street map stopped loading. Check the connection and try again.');
+      else if (performance.now() - since > 30000) throw new Error(what + ' stopped loading. Check the connection and try again.');
     }
   }
-  global.GeosonifyGroundStreets = { LIGHT: LIGHT, DARK: DARK, ground: ground, lines: lines, credit: credit, wait: wait, strength: strength, missing: missing, onTile: function (f) { tell.push(f); }, _use: function (s) { store = s; } };
+  global.GeosonifyGroundStreets = { LIGHT: LIGHT, DARK: DARK, ground: ground, lines: lines, credit: credit, wait: wait, strength: strength, missing: missing, hold: hold, words: words, BY: BY, zoomFor: zoomFor, inView: inView, onTile: function (f) { tell.push(f); }, _use: function (s) { store = s; } };
 })(typeof window !== 'undefined' ? window : globalThis);

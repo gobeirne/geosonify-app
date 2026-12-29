@@ -1,5 +1,5 @@
 /*
-  geosonify-ground-grid.js  v0.5  — labelled grid cells for augmented reality
+  geosonify-ground-grid.js  v0.6  — labelled grid cells for augmented reality
   (27 Dec 2026). Used by tools/ground-grid.html only; the app doesn't load it.
 
   WHAT IT DOES. Takes a place, a grid and a timeline of levels, and makes a USDZ
@@ -79,7 +79,7 @@
 */
 (function (global) {
   'use strict';
-  var VERSION = 'v0.5', D2R = Math.PI / 180;
+  var VERSION = 'v0.6', D2R = Math.PI / 180;
   var MAX_ALL = 1600, MAX_ONE = 2100, FPS = 30, TINY = 0.0001, NONE = -1e6;
 
   // ── Private codes ────────────────────────────────────────────────────
@@ -170,8 +170,12 @@
       out.over = by; return out;                             // and how many whole faces that crossed
     }
     function face(L, i, j) { return o.face(run(o.x, dx(L), i).over, run(o.y, dy(L), j).over); }
-    // On the one copy of the world that has the pin in the middle?
-    function here(L, i, j) { var a = (i - fx[dx(L)] + 0.5) / nx(L), b = (j - fy[dy(L)] + 0.5) / ny(L); return Math.abs(o.round(a, b)) <= 0.5 && face(L, i, j) >= 0; }
+    // On the one copy of the world that has the pin in the middle, or that centre() asked for?
+    // (The hair's breadth settles which side a cell exactly on the map's edge goes.)
+    var shift = 0;
+    function here(L, i, j) { var a = (i - fx[dx(L)] + 0.5) / nx(L), b = (j - fy[dy(L)] + 0.5) / ny(L), t = o.round(a, b) + shift + 1e-9; return t > -0.5 && t <= 0.5 && face(L, i, j) >= 0; }
+    // The same, by the cell of level K that holds it, so that finer cells cover just what K's do.
+    function within(K, L, i, j) { return K === L ? here(L, i, j) : here(K, Math.floor((i + cx(K, L)) / tx(K, L)), Math.floor((j + cy(K, L)) / ty(K, L))); }
     function world(L) { var out = [], r = o.reach.map(function (v, k) { return Math.ceil(v * (k ? ny : nx)(L)) + 1; }); for (var j = -r[1]; j <= r[1]; j++) for (var i = -r[0]; i <= r[0]; i++) if (here(L, i, j)) out.push(make(L, i, j)); return out; }
     function make(L, i, j) {
       var X = fx[dx(L)], Y = fy[dy(L)], hx = Math.pow(n, -dx(L)), hy = Math.pow(n, -dy(L)), c = { k: id + L + ':' + i + ':' + j, L: L, di: i, dj: j };
@@ -180,6 +184,8 @@
     }
     return {
       at: function (L) { return make(L, 0, 0); },
+      // Puts this longitude in the middle of the world map. How far round the pin is: by HEALPix's own map, or as longitude.
+      centre: function (lon) { shift = (o.plane ? (o.plane[0] + fx[0] - o.plane[1] - fy[0]) / 8 : fx[0] - 0.5) - lon / 360; shift -= Math.round(shift); },
       sub: function (c, L) {
         var mx = tx(c.L, L), my = ty(c.L, L), m = mx, a = c.di * mx - cx(c.L, L), b = c.dj * my - cy(c.L, L), out = [];
         if (mx * my > MAX_ONE) return null;
@@ -194,15 +200,15 @@
       // The cell of level K that holds this one.
       up: function (c, K) { return make(K, Math.floor((c.di + cx(K, c.L)) / tx(K, c.L)), Math.floor((c.dj + cy(K, c.L)) / ty(K, c.L))); },
       /* Every cell of level L in the box of corners Q (metres from the pin): all over the
-         world, or inside the pin's cell of level K. make2(L, i, j) makes or finds one. */
-      view: function (L, Q, K, make2, most) {
+         world, as its cells of level base cover it, or inside the pin's cell of level K. make2(L, i, j) makes or finds one. */
+      view: function (L, Q, K, make2, most, base) {
         var mx = nx(L), my = ny(L), D = o.e1[0] * o.e2[1] - o.e1[1] * o.e2[0], lo = [1 / 0, 1 / 0], hi = [-1 / 0, -1 / 0], out = [];
         Q.forEach(function (q) { var a = (q[0] * o.e2[1] - q[1] * o.e2[0]) / D * mx + fx[dx(L)], b = (q[1] * o.e1[0] - q[0] * o.e1[1]) / D * my + fy[dy(L)]; lo = [Math.min(lo[0], a), Math.min(lo[1], b)]; hi = [Math.max(hi[0], a), Math.max(hi[1], b)]; });
         lo = lo.map(Math.floor); hi = hi.map(Math.floor);
         if (K != null) { var w = tx(K, L), h = ty(K, L), x = -cx(K, L), y = -cy(K, L); lo = [Math.max(lo[0], x), Math.max(lo[1], y)]; hi = [Math.min(hi[0], x + w - 1), Math.min(hi[1], y + h - 1)]; }
         else { lo = lo.map(function (v, k) { return Math.max(v, -Math.ceil(o.reach[k] * (k ? my : mx)) - 1); }); hi = hi.map(function (v, k) { return Math.min(v, Math.ceil(o.reach[k] * (k ? my : mx)) + 1); }); }
         if ((hi[0] - lo[0] + 1) * (hi[1] - lo[1] + 1) > most) return null;
-        for (var j = lo[1]; j <= hi[1]; j++) for (var i = lo[0]; i <= hi[0]; i++) if (K != null || here(L, i, j)) out.push(make2(L, i, j));
+        for (var j = lo[1]; j <= hi[1]; j++) for (var i = lo[0]; i <= hi[0]; i++) if (K != null || within(base, L, i, j)) out.push(make2(L, i, j));
         return out;
       },
       make: make, plane: o.plane && function (P, Q) { var a = P - o.plane[0] - fx[0], b = Q - o.plane[1] - fy[0]; return [o.e1[0] * a + o.e2[0] * b, o.e1[1] * a + o.e2[1] * b]; },
@@ -291,7 +297,7 @@
     var m = [0, 1, 2].map(function (q) { return F.to(H.nestCentre(H.pathToNest(p.f, d.concat(q)), K + 1)); }), z = Math.pow(2, K + 1), e = function (q) { return [(m[q][0] - m[0][0]) * z, (m[q][1] - m[0][1]) * z]; };
     return anchored(Object.assign({ side: 2, nest: true, x: p.digits.map(function (v) { return v & 1; }), y: p.digits.map(function (v) { return v >> 1; }), e1: e(1), e2: e(2),
       // Faces lie on a lattice: north ones where a + b = 1, middle ones 0, south ones -1; four across and four back is once round.
-      faces: 12, reach: [4, 4], round: function (a, b) { return (a - b) / 8; }, face: of, plane: [at0[0] - 0.5, at0[1] - 0.5] }, o, { name: function (c, xs, ys) { return o.name(c, xs, ys, of); } }));
+      faces: 12, reach: [6, 6], round: function (a, b) { return (a - b) / 8; }, face: of, plane: [at0[0] - 0.5, at0[1] - 0.5] }, o, { name: function (c, xs, ys) { return o.name(c, xs, ys, of); } }));
   }
 
   function healpix(id, name) {
@@ -344,19 +350,20 @@
     function make(ix) {
       return { k: ix.join('.'), L: ix.length, ix: ix, s: ix[ix.length - 1] % 4, ring: W.ringForIndices(ix, 1).slice(0, 4), c: W.centreForIndices(ix) };
     }
-    add('hpw_' + lang, { name: 'HEALPix words, ' + label, group: 'HEALPix words', min: 1, max: 5, deep: global.Decimal && global.GeoPrecision ? 25 : 5, four: true,
+    add('hpw_' + lang, { name: 'HEALPix words, ' + label, group: 'HEALPix words', min: 0, max: 5, deep: global.Decimal && global.GeoPrecision ? 25 : 5, four: true,
       /* A word is 11 bits: the first starts with the face's four, then each order's two, high
          bit first. So an odd number of words ends halfway through an order, on half cells. */
       anchor: function (lat, lon) {
-        var bits = function (L) { return 11 * L - 4; };
+        var bits = function (L) { return L ? 11 * L - 4 : 0; };   // no words: the 12 base cells, for the whole world
         return onSphere(lat, lon, this.deep > 5 ? 138 : 26, { nest: false, dx: function (L) { return Math.floor(bits(L) / 2); }, dy: function (L) { return Math.ceil(bits(L) / 2); },
           order: function (c) { return c.ix[c.L - 1]; }, name: function (c, xs, ys, of) {
           lazy(c, 'ix', function () {
+            if (!c.L) return [];
             var x = xs(), y = ys(), f = of(x.over, y.over), b = [f >> 3 & 1, f >> 2 & 1, f >> 1 & 1, f & 1], out = [];
             y.forEach(function (v, l) { b.push(v); if (l < x.length) b.push(x[l]); });
             for (var i = 0; i < b.length; i += 11) out.push(b.slice(i, i + 11).reduce(function (a, v) { return a * 2 + v; }, 0)); return out;
           });
-          lazy(c, 's', function () { return c.ix[c.L - 1] % 4; }); return c;
+          lazy(c, 's', function () { return c.L ? c.ix[c.L - 1] % 4 : of(xs().over, ys().over) >> 2; }); return c;
         } });
       }, sep: cfg.delim, gap: cfg.delim, modes: [0, 1, 2, 3], heavy: true,
       disp: function (c, mode) {
@@ -365,10 +372,10 @@
         var o = options(mode), k = W.protect(c.ix, o), all = null;
         return mode & 2 ? { last: k, get ix() { return all || (all = W.obfuscate(k, o)); } } : { ix: k };
       },
-      levelName: function (L) { return L + (L > 1 ? ' words' : ' word'); },
-      at: function (lat, lon, L) { return make(W.encodeIndices(lat, lon, L)); },
-      sub: function (c, L) { if (L !== c.L + 1) return null; var out = []; for (var i = 0; i < 2048; i++) out.push(make(c.ix.concat(i))); return out; },
-      code: function (c) { return W.format(lang, c.ix); },
+      levelName: function (L) { return L ? L + (L > 1 ? ' words' : ' word') : 'whole world'; },
+      at: function (lat, lon, L) { if (L) return make(W.encodeIndices(lat, lon, L)); var c = GRIDS.hphex.at(lat, lon, 0); return { k: 'f' + c.f, L: 0, ix: [], s: c.f >> 2, ring: c.ring, c: c.c }; },
+      sub: function (c, L) { if (L !== c.L + 1 || !c.L) return null; var out = []; for (var i = 0; i < 2048; i++) out.push(make(c.ix.concat(i))); return out; },
+      code: function (c) { return c.ix.length ? W.format(lang, c.ix) : ''; },
       words: function (c) { return c.ix.map(function (i) { return W.displayWord(lang, i); }); },
       tail: function (c, dl) { return (c.last || c.ix).slice(-dl).map(function (i) { return W.displayWord(lang, i); }).join(cfg.delim); },
       decode: function (text) { var p = W.parse(text, lang); if (!p || !p.valid) return null; return { at: W.centreForIndices(p.indices), level: p.indices.length }; }
@@ -512,7 +519,7 @@
       if (s.code & 1 && !PASS) throw new Error('Type a passphrase to show passphrase codes.');
     });
     var Ls = shows.map(function (s) { return s.level; }).filter(function (v, i, a) { return a.indexOf(v) === i; }).sort(function (a, b) { return a - b; });
-    var A = o.exact && g.anchor ? g.anchor(o.lat, o.lon) : null, pinned = function (L) { return A ? A.at(L) : g.at(o.lat, o.lon, L); };
+    var A = o.exact && g.anchor ? g.anchor(o.lat, o.lon) : null; if (A && o.centre != null) A.centre(o.centre); var pinned = function (L) { return A ? A.at(L) : g.at(o.lat, o.lon, L); };
     if (!A && Ls[Ls.length - 1] > g.max) throw new Error('Only the video goes this deep.');
     var root = pinned(Ls[0]);
     if (!root) throw new Error(g.name + ' doesn\u2019t cover this place.');
@@ -570,7 +577,7 @@
       if (o.neighbours !== false) {
         var R = sets[Ls[0]][0], out = [];
         R.P.forEach(function (p, i) { var b = R.P[(i + 1) % R.P.length]; out.push(p, [(p[0] + b[0]) / 2, (p[1] + b[1]) / 2]); });
-        if (A) { world = A.world(Ls[0], o.film && o.film.fade && Ls[0] === g.min ? 2100 : 64); near = (world ? world.filter(function (c) { return c.di || c.dj; }) : A.near(Ls[0])).map(function (c) { return prep(c, Ls[0], 0); }); world = !!world; }
+        if (A) { world = A.world(Ls[0], o.film && o.film.fade && Ls[0] <= Math.max(1, g.min) ? 2100 : 64); near = (world ? world.filter(function (c) { return c.di || c.dj; }) : A.near(Ls[0])).map(function (c) { return prep(c, Ls[0], 0); }); world = !!world; if (world && o.film && o.film.fade) root.fill = g.four ? root.s : root.s % 2; }
         else out.forEach(function (p) {
           var v = [R.m[0] + (p[0] - R.m[0]) * 1.08, R.m[1] + (p[1] - R.m[1]) * 1.08], ll = F.from([v[0] / k, v[1] / k]);
           var c = null; try { c = g.at(ll[0], ll[1], Ls[0]); } catch (e) {}
@@ -686,7 +693,7 @@
     }
     function parity(p) { return cellAt(p.L, p.di, p.dj).s; }
     var k0 = k, ready = A && {
-      cells: function (L, Q, most) { return A.view(L, Q.map(function (q) { return [q[0] / k0, q[1] / k0]; }), world ? null : Ls[0], cellAt, most); },
+      cells: function (L, Q, most) { return A.view(L, Q.map(function (q) { return [q[0] / k0, q[1] / k0]; }), world ? null : Ls[0], cellAt, most, Ls[0]); },
       tidy: function (L) { if (kept > 9e4) made.forEach(function (M, l) { if (Math.abs(Ls.indexOf(l) - Ls.indexOf(L)) > 2) { kept -= M.size; made.delete(l); } }); }
     };
     return { g: g, o: o, cells: ready ? ready.cells : null, tidy: ready ? ready.tidy : null, world: world, plane: A && A.plane, bend: A && A.bend || (o.exact ? easeTo([F.to([c0[0] + 1, c0[1]])[1] / F.to([c0[0], c0[1] + 1])[0], 0, 0, 1]) : null), under: function (L) { return A ? sets[L].filter(function (c) { return !c.di && !c.dj; })[0] : null; }, layers: layers, anim: many, levels: Ls, sets: sets, root: sets[Ls[0]][0], near: near, units: units, still: still, marks: marks, total: total, factor: k,
@@ -755,9 +762,10 @@
     var P = c.P, m = c.m, side = Math.sqrt(area(P)), a = look.turn || 0, out = [], solo = !k.full || !look.big;
     var add = function (b, up) { if (b.lines.length) out.push({ s: b.s, lines: b.lines, up: up }); };
     x.save(); x.font = FONT;
+    if (!k.L && sc.g.words) return x.restore(), out;         // the whole world, before any words
     if (!k.rank) {
       if (look.big || look.small) { add(best(x, P, m, pieces(sc, c, k.mode), side * 0.05, side * 0.3, a), side * 0.05); }
-      if (!sc.world || c === sc.root) add(best(x, P, m, [[sc.g.levelName(k.L) + ['', ', passphrase', ', obfuscated', ', passphrase + obfuscated'][k.mode]]], -side * 0.3, side * 0.07, a), -side * 0.3);
+      if (!sc.o.tour && (!sc.world || c === sc.root)) add(best(x, P, m, [[sc.g.levelName(k.L) + ['', ', passphrase', ', obfuscated', ', passphrase + obfuscated'][k.mode]]], -side * 0.3, side * 0.07, a), -side * 0.3);
     } else if (k.whole) add(best(x, P, m, pieces(sc, c, k.mode), 0, side * 0.45, a), 0);
     else {
       if (look.big) add(best(x, P, m, breaks(big.split(sc.g.gap || ' '), sc.g.gap || ' ', 3), solo ? 0 : side * 0.13, side * (solo ? 0.6 : 0.42), a), solo ? 0 : side * 0.13);
@@ -794,6 +802,8 @@
       var cs = sc.sets[Y.L], whole = Y.rank && Y.m & 2 && !sc.g.heavy && look.big, dl = Y.rank ? Y.L - sc.levels[Y.rank - 1] : 0;
       var k = { L: Y.L, film: !!sc.o.film, rank: Y.rank, mode: Y.m, whole: whole, full: !whole && look.small && (sc.o.film && !(quick && sc.g.heavy && Y.m & 2) || cs.length <= 256 || !Y.rank) };
       how[Y.id] = function (c, lite) {
+        // The cells that make up the world map are lettered to fit them as that map shows them.
+        if (sc.world && !Y.rank && sc.bend && !sc.plane) { var kx = sc.bend(1e9)[0], real = c; c = Object.create(real); c.P = real.P.map(function (p) { return [p[0] * kx, p[1]]; }); c.m = [real.m[0] * kx, real.m[1]]; }
         var ys = c.P.map(function (p) { return p[1]; }), h = Math.max.apply(null, ys) - Math.min.apply(null, ys);
         return labels(x, sc, look, c, Y.rank && !whole ? sc.g.tail(display(sc.g, c, Y.m), dl) : null, k, 512 / h, lite);
       };
@@ -1172,7 +1182,7 @@
       }
       if (!sc.world || !sc.cells) edges(sc.near, sc.root.m, 1, look.line);
       for (r = top; r >= 0; r--) { if (wide[r] * v.s > 300 * M && r < top) break; if (!r && !sc.world) break; ctx.globalAlpha = on[r]; edges(got[r], sc.root.m, 1, look.line); }
-      ctx.globalAlpha = sc.world ? 1 - (on[1] || 0) : 1; if (ctx.globalAlpha > 0.01) edges([sc.root], sc.root.m, 1, look.frame, 1.7); ctx.globalAlpha = 1;
+      ctx.globalAlpha = sc.o.tour ? 0 : sc.world ? 1 - (on[1] || 0) : 1; if (ctx.globalAlpha > 0.01) edges([sc.root], sc.root.m, 1, look.frame, 1.7); ctx.globalAlpha = 1;
       if (sc.o.north !== false && !sc.world) { ctx.fillStyle = look.frame; ctx.beginPath(); sc.fx.north.forEach(function (P) { trace(cut(P.map(function (p) { return pix(p, sc.root.m, 1); }))); }); ctx.fill('nonzero'); }
       // Labels, by how far each move between steps has got: 0 to 1, and on past 1 for one just finished.
       var T = stage.text, show = {}, put = function (m, a) { if (a > 0.01) { var k = m.level + '|' + m.code; show[k] = Math.max(show[k] || 0, a); } };

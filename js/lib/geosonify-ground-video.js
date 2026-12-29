@@ -1,5 +1,5 @@
 /*
-  geosonify-ground-video.js  v0.5  — the ground grid as a video, for editing
+  geosonify-ground-video.js  v0.7  — the ground grid as a video, for editing
   (28 Dec 2026). Used by tools/ground-grid.html only; the app doesn't load it.
 
   WHAT IT DOES. Films a scene from geosonify-ground-grid.js from straight above,
@@ -33,7 +33,7 @@
 */
 (function (global) {
   'use strict';
-  var VERSION = 'v0.5', GG = global.GeosonifyGroundGrid;
+  var VERSION = 'v0.7', GG = global.GeosonifyGroundGrid;
   // Editors' rates as fractions: 29.97 is 30000/1001.
   var RATES = { '24': [24000, 1000], '25': [25000, 1000], '29.97': [30000, 1001], '30': [30000, 1000], '50': [50000, 1000], '59.94': [60000, 1001], '60': [60000, 1000] };
 
@@ -112,9 +112,13 @@
     moves.sort(function (p, q) { return p.a - q.a; });
     function glide(p, q) {
       var K = [], pin = sc.frame.to([sc.o.lat, sc.o.lon]).map(function (v) { return v * sc.factor; });
-      for (var i = p; i <= q; i++) K.push([i === p ? M[i].to : i === q ? M[i].from : (M[i].from + M[i].to) / 2, Math.log(views[i].s)]);
+      for (var i = p; i <= q; i++) {                         // [when, how close, which step]
+        var z = Math.log(views[i].s), turn = o.rest && i > p && i < q && (views[i].s - views[i - 1].s) * (views[i + 1].s - views[i].s) <= 0;
+        if (turn) K.push([M[i].from, z, i], [M[i].to, z, i]);  // on a tour, stop where it turns back
+        else K.push([i === p ? M[i].to : i === q ? M[i].from : (M[i].from + M[i].to) / 2, z, i]);
+      }
       var wide = K.reduce(function (a, k, i) { return k[1] < K[a][1] ? i : a; }, 0), run = curve(K, true);
-      var top = views[p + wide], next = Math.min.apply(null, K.map(function (k) { return k[1]; }).filter(function (v) { return v > K[wide][1] + 1e-6; }));
+      var top = views[K[wide][2]], next = Math.min.apply(null, K.map(function (k) { return k[1]; }).filter(function (v) { return v > K[wide][1] + 1e-6; }));
       return { a: M[p].from, b: M[q].to, K: K, first: p, at: function (t) {
         var l = run(t);
         // the widest view may sit off the pin: leave its middle as the zoom's own geometry would
@@ -142,7 +146,7 @@
        from one to the other, so detail comes as the view closes in, and otherwise by time. */
     var made = [];                                           // each move between steps: when it starts and ends
     for (var u = 0; u < n - 1; u++) made.push({ i: u, j: u + 1, a: M[u].to, b: M[u + 1].from });
-    glides.forEach(function (g) { g.K.slice(1).forEach(function (k, i) { var m = made[g.first + i]; m.a = g.K[i][0]; m.b = k[0]; }); });
+    glides.forEach(function (g) { g.K.slice(1).forEach(function (k, i) { if (k[2] === g.K[i][2]) return; var m = made[g.K[i][2]]; m.a = g.K[i][0]; m.b = k[0]; }); });
     function stage(t) {
       var s = now(t); s.text = o.text || TEXT;
       s.past = made.filter(function (m) { return m.b <= t && m.b > m.a && !(m.i === s.i && m.j === s.j); }).reverse().map(function (m) {
@@ -152,9 +156,10 @@
     }
     function now(t) {
       for (var q = 0; q < glides.length; q++) if (t >= glides[q].a && t <= glides[q].b) {
-        var K = glides[q].K, k = 0, z = glides[q].first + K.length - 1; if (t > K[K.length - 1][0]) return { i: z, j: z, e: 0, views: views };
+        var K = glides[q].K, k = 0, z = K[K.length - 1][2]; if (t > K[K.length - 1][0]) return { i: z, j: z, e: 0, views: views };
         while (k < K.length - 2 && t >= K[k + 1][0]) k++;
-        var a = K[k], b = K[k + 1]; return { i: glides[q].first + k, j: glides[q].first + k + 1, views: views, e: Math.abs(b[1] - a[1]) > 0.05 ? (Math.log(at(t).s) - a[1]) / (b[1] - a[1]) : (t - a[0]) / (b[0] - a[0]) };
+        var a = K[k], b = K[k + 1]; if (a[2] === b[2]) return { i: a[2], j: a[2], e: 0, views: views };
+        return { i: a[2], j: b[2], views: views, e: Math.abs(b[1] - a[1]) > 0.05 ? (Math.log(at(t).s) - a[1]) / (b[1] - a[1]) : (t - a[0]) / (b[0] - a[0]) };
       }
       for (var i = 0; i < n; i++) {
         if (t <= M[i].to) return { i: i, j: i, e: 0, views: views };
@@ -273,7 +278,7 @@
 
   /* Draws time t. back: a colour, or '' for transparent. x: { scale: as scale() takes it, or null, fade:
      levels fade in rather than sweep, map: { coast: GeosonifyGroundCoast, line, land: colours,
-     land '' for coastlines alone, streets: GeosonifyGroundStreets, under: the map's colours
+     title: a name to show once close in, code: 'name' to show the pin's code beneath it, 'bottom' along the bottom, land '' for coastlines alone, streets: GeosonifyGroundStreets, under: the map's colours
      to have it behind the cells, else '' and it is drawn over them in line } }. */
   function shot(ctx, sc, inks, look, cam, t, W, H, a, back, x) {
     x = x || {};
@@ -285,7 +290,7 @@
     if (under) {
       x.map.streets.ground(ctx, sc, seen, under);
       // where the map runs out, the cells turn solid
-      if (look.opacity > 0) look = Object.assign({}, look, { opacity: 1 - (1 - look.opacity) * x.map.streets.strength(seen.wide) });
+      if (look.opacity > 0) look = Object.assign({}, look, { opacity: 1 - (1 - look.opacity) * x.map.streets.strength(seen.wide, sc, under) });
     }
     // With a map behind, only the grid fades for a step of nothing.
     var S = st && sc.marks, whole = !under || !st || !S[st.i].none && !S[st.j].none;
@@ -307,15 +312,82 @@
     var seen = GG.sight(sc, cam.at(t), W, H, a), under = x.map && x.map.streets && x.map.under;
     if (x.map && x.map.streets) x.map.streets.credit(ctx, seen, look, under ? 1 : there);
     var show = under ? 1 : x.fade ? 1 : there;
-    if (x.scale && there > 0.01) {
+    if ((x.scale || x.title || x.code) && there > 0.01) {
       var q = cam.stage(t);
       if (!x.fade) {                                         // sweeping keeps to the clock, not the zoom
         var S0 = sc.marks, i0 = 0; while (i0 < S0.length - 1 && t >= S0[i0 + 1].from) i0++;
         var j0 = (i0 + 1) % S0.length, end = i0 < S0.length - 1 ? S0[j0].from : sc.total; q = t <= S0[i0].to ? { i: i0, j: i0, e: 0 } : { i: i0, j: j0, e: (t - S0[i0].to) / (end - S0[i0].to) };
       }
       var a0 = sc.marks[q.i], b0 = sc.marks[q.j], m0 = a0.none ? b0 : b0.none || q.e < 0.5 ? a0 : b0;
-      scale(ctx, sc, seen, look, show, x.scale, m0.level, x.map && x.map.streets && x.map.streets.strength(seen.wide) > 0 ? Math.min(W, H) * 0.045 : 0);
+      var lift = x.map && x.map.streets && x.map.streets.strength(seen.wide, sc, under) > 0 ? Math.min(W, H) * (x.map.lift || 0.045) : 0, own = Math.max(0, Math.min(1, Math.log(cam.at(t).s / cam.views[0].s) / Math.log(4)));
+      if (x.scale) scale(ctx, sc, seen, look, show, x.scale, m0.level, lift);
+      var code = x.code ? codeAt(sc, m0) : '', edge = x.scale && x.scale.edge, a1 = x.title || x.code && sc.o.tour ? own : there;
+      if (x.title || code && x.code === 'name') title(ctx, W, H, look, x.title || '', x.code === 'name' ? code : '', a1, edge === 'top' ? 0.13 : 0.04, false);
+      if (code && x.code === 'bottom') title(ctx, W, H, look, '', code, a1, lift / Math.min(W, H) + (edge === 'bottom' ? 0.12 : 0.03), true);
     }
+  }
+
+  // The code of the cell under the pin at a step, as it is shown: words apart, other codes as written.
+  function codeAt(sc, m) {
+    var g = sc.g, S = sc.spoken || (sc.spoken = {}), k = m.level + '|' + m.code; if (S[k] != null) return S[k];
+    var c = GG.display(g, under(sc, m.level), m.code); if (c.ix && !c.ix.length) return (S[k] = '');
+    return (S[k] = (g.words && g.gap ? g.words(c).join(' ') : g.code(c)) || '');
+  }
+  /* A place's name with its code beneath, or either by itself, in the middle at the top or
+     the bottom. from: how far in from that edge, as a share of the frame's shorter side. */
+  function title(ctx, W, H, look, name, code, a, from, low) {
+    if (a < 0.01) return;
+    var M = Math.min(W, H), face = 'px -apple-system, "SF Pro Display", Inter, "Segoe UI", Roboto, "Noto Sans", sans-serif', most = W * 0.8, rows = [];
+    ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = a; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    function add(words, f, bold) {                           // smaller if long, then over more lines
+      function wide(t) { ctx.font = bold + ' ' + f + face; return ctx.measureText(t).width; }
+      for (var n = 1; n < 5; n++) {
+        for (var z = f; f > z * 0.62; f *= 0.94) {
+          var T = words.split(' '), L = [], row = '', want = wide(words) / n; if (want > most) continue;
+          T.forEach(function (w, i) { var next = row ? row + ' ' + w : w; if (row && (L.length < n - 1 && wide(next) > want * 1.04 || wide(next) > most)) { L.push(row); row = w; } else row = next; }); L.push(row);
+          if (L.length <= n && L.every(function (l) { return wide(l) <= most; })) { L.forEach(function (l) { rows.push([l, f, bold, wide(l)]); }); return; }
+        }
+        f = z;
+      }
+      f *= 0.62; f *= Math.min(1, most / wide(words)); rows.push([words, f, bold, wide(words)]);
+    }
+    if (name) add(name, M * 0.05, 700); if (code) add(code, M * (name ? 0.038 : 0.042), 600);
+    var g = M * 0.024, h = rows.reduce(function (s, r) { return s + r[1] * 1.28; }, 0) + g * 1.1, w = Math.max.apply(null, rows.map(function (r) { return r[3]; })) + 2 * g, y = low ? H - M * from - h : M * from;
+    ctx.fillStyle = lum(look.text) > 0.35 ? '#101418' : '#ffffff'; ctx.beginPath(); ctx.roundRect(W / 2 - w / 2, y, w, h, g * 0.6); ctx.fill(); ctx.fillStyle = look.text; y += g * 0.55;
+    rows.forEach(function (r) { ctx.font = r[2] + ' ' + r[1] + face; ctx.fillText(r[0], W / 2, y + r[1] * 0.67); y += r[1] * 1.28; }); ctx.restore();
+  }
+
+  // ── Tours ────────────────────────────────────────────────────────────
+  /* One timeline run at several places, each time from the whole world and back out to it, on
+     one world map that stays put. places: [{ name, lat, lon }]; b: what build() takes; o: as
+     for camera(), with out: seconds for each way back, and centre: the map's middle longitude,
+     or null to put its edges in the widest gap between the places. Returns { length, at(t) },
+     at() giving { sc, cam, inks, t: the time there, end, name, n }. Scenes are made as they are
+     reached, and only two are kept. */
+  function tour(places, b, o, look, quick) {
+    var g = GG.GRIDS[b.grid], cant = function () { return new Error('A tour needs a grid that covers the whole world from its first level. ' + g.name + ' doesn\u2019t.'); }; if (!g.anchor) throw cant();
+    var down = b.steps.filter(function (s) { return !s.none; }).map(function (s) { return Object.assign({}, s, { cam: !s.cam || s.cam === 'stay' ? 'near' : s.cam }); });
+    if (down[0].level !== g.min) down.unshift({ level: g.min, secs: 1.5, code: down[0].code || 0, cam: 'near' });
+    var deep = down[down.length - 1], code = deep.code || 0, D = Math.max(0.002, b.split == null ? 2 : b.split);
+    var ups = down.map(function (s) { return s.level; }).filter(function (l, i, a) { return l < deep.level && l > g.min && a.indexOf(l) === i; }).sort(function (x, y) { return y - x; });
+    var each = Math.max(0.01, (o.out - D * (ups.length + 1)) / Math.max(1, ups.length));
+    var steps = down.concat(ups.map(function (l) { return { level: l, secs: each, code: code, cam: 'near' }; }), [{ level: g.min, secs: 0.02, code: down[0].code || 0, cam: 'near' }]);
+    if (!ups.length) steps[steps.length - 1].secs = Math.max(0.02, o.out - D);   // straight back out
+    var mid = o.centre; if (mid == null) {
+      var L = places.map(function (p) { return p.lon; }).sort(function (x, y) { return x - y; }), best = -1;
+      L.forEach(function (l, i) { var gap = (i + 1 < L.length ? L[i + 1] : L[0] + 360) - l; if (gap > best) { best = gap; mid = l + gap / 2 + 180; } }); mid = ((mid + 180) % 360 + 360) % 360 - 180;
+    }
+    var how = Object.assign({}, o, { fade: true, when: 'glide', stop: true, rest: true }), kept = new Map(), len = 0;
+    function part(i) {
+      var had = kept.get(i); if (had) { kept.delete(i); kept.set(i, had); return had; }
+      var p = places[i], sc = scene(Object.assign({}, b, { lat: p.lat, lon: p.lon, steps: steps, scope: 'all', neighbours: true, tour: true, centre: mid }), how);
+      if (!sc.world) throw cant();
+      ready(sc, look, how); had = { sc: sc, cam: camera(sc, steps, how), inks: GG.inks(sc, look, quick), name: p.name, n: i }; kept.set(i, had); if (kept.size > 2) kept.delete(kept.keys().next().value); return had;
+    }
+    len = part(0).sc.marks[steps.length - 1].to;
+    return { length: len * places.length + down[0].secs, len: len, centre: mid, steps: steps, at: function (t) {
+      var i = Math.max(0, Math.min(places.length - 1, Math.floor(t / len))); return Object.assign({ t: Math.max(0, Math.min(len, t - i * len)), end: len }, part(i));
+    } };
   }
 
   // ── Motion blur ──────────────────────────────────────────────────────
@@ -459,31 +531,34 @@
   }
 
   /* o: { form: 'mp4' | 'png', W, H, fps: a key of RATES, a, back, look, steps, when, secs,
-          stop: end on the last step, blur: as for moments(), name, progress(done, of), cancelled() } → { blob, frames, seconds } */
+          stop: end on the last step, blur: as for moments(), tour: from tour(), in place of sc and steps, name, progress(done, of), cancelled() } → { blob, frames, seconds } */
   async function make(sc, o) {
-    var rate = RATES[o.fps], fps = rate[0] / rate[1], look = o.look, inks = GG.inks(sc, look);
-    var length = o.stop ? sc.marks[sc.marks.length - 1].to : sc.total, N = Math.max(1, Math.round(length * fps));
+    var rate = RATES[o.fps], fps = rate[0] / rate[1], look = o.look, reel = o.tour;
+    if (!reel) {
+      ready(sc, look, o); var inks = GG.inks(sc, look), cam = camera(sc, o.steps, o), all = o.stop ? sc.marks[sc.marks.length - 1].to : sc.total;
+      reel = { length: all, at: function (t) { return { sc: sc, cam: cam, inks: inks, t: t, end: all }; } };
+    }
+    var length = reel.length, N = Math.max(1, Math.round(length * fps));
     var cv = document.createElement('canvas'); cv.width = o.W; cv.height = o.H;
     var ctx = cv.getContext('2d', { alpha: o.form === 'png' });
-    ready(sc, look, o);
-    var cam = camera(sc, o.steps, o), blob, breath = performance.now();
+    var blob, breath = performance.now();
     async function rest(i) {
       if (o.cancelled && o.cancelled()) { var e = new Error('Stopped.'); e.stopped = true; throw e; }
       if (performance.now() - breath > 60) { if (o.progress) o.progress(i, N); await new Promise(function (r) { setTimeout(r, 0); }); breath = performance.now(); }
     }
     // The street map for this frame, asking ahead for what the next few seconds need.
-    function tiles(t) {
+    function tiles(P, t) {
       var st = o.map && o.map.streets; if (!st) return;
-      var at = function (q) { return GG.sight(sc, cam.at(Math.min(q, length)), o.W, o.H, o.a); };
-      return st.wait(sc, at(t), [0.4, 0.8, 1.2, 1.6, 2.4].map(function (d) { return at(t + d); }), !!o.map.under, o.cancelled);
+      var at = function (q) { return GG.sight(P.sc, P.cam.at(Math.min(q, P.end)), o.W, o.H, o.a); };
+      return st.wait(P.sc, at(t), [0.4, 0.8, 1.2, 1.6, 2.4].map(function (d) { return at(t + d); }), o.map.under, o.cancelled);
     }
-    var film = null, bare = Object.assign({}, o, { bare: true });
+    var film = null;
     async function frame(i, back) {
-      var t = i / fps, T = moments(cam, t, o.W, o.H, o.blur, 1 / fps, length, !o.stop);
-      if (T.length < 2) { await tiles(t); shot(ctx, sc, inks, look, cam, t, o.W, o.H, o.a, back, o); return; }
-      film = film || new Film(o.W, o.H, !back); var there = 0;
-      for (var k = 0; k < T.length; k++) { await rest(i); await tiles(T[k]); there += shot(ctx, sc, inks, look, cam, T[k], o.W, o.H, o.a, back, bare) / T.length; film.add(ctx); }
-      film.put(ctx); over(ctx, sc, look, cam, t, o.W, o.H, o.a, o, there);
+      var P = reel.at(i / fps), t = P.t, X = Object.assign({}, o, { title: P.name }), T = moments(P.cam, t, o.W, o.H, o.blur, 1 / fps, P.end, !o.stop && !o.tour);
+      if (T.length < 2) { await tiles(P, t); shot(ctx, P.sc, P.inks, look, P.cam, t, o.W, o.H, o.a, back, X); return; }
+      film = film || new Film(o.W, o.H, !back); var there = 0, bare = Object.assign({}, X, { bare: true });
+      for (var k = 0; k < T.length; k++) { await rest(i); await tiles(P, T[k]); there += shot(ctx, P.sc, P.inks, look, P.cam, T[k], o.W, o.H, o.a, back, bare) / T.length; film.add(ctx); }
+      film.put(ctx); over(ctx, P.sc, look, P.cam, t, o.W, o.H, o.a, X, there);
     }
     if (o.form === 'png') {
       var zip = new Zip(), wide = String(N).length < 4 ? 4 : String(N).length;
@@ -525,5 +600,5 @@
     return { blob: blob, frames: N, seconds: N / fps };
   }
 
-  global.GeosonifyGroundVideo = { VERSION: VERSION, RATES: RATES, camera: camera, scene: scene, ready: ready, size: size, shot: shot, blurred: blurred, moments: moments, Film: Film, make: make, curve: curve, apartness: apartness, under: under };
+  global.GeosonifyGroundVideo = { VERSION: VERSION, RATES: RATES, camera: camera, scene: scene, ready: ready, size: size, shot: shot, blurred: blurred, tour: tour, moments: moments, Film: Film, make: make, curve: curve, apartness: apartness, under: under };
 })(typeof window !== 'undefined' ? window : globalThis);

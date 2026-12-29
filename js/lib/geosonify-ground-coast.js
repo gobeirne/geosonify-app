@@ -99,7 +99,7 @@
   function trace(ctx, sc, V, fill) {
     var C = lay(sc), m = V.m, det = m[0] * m[3] - m[1] * m[2], w = V.W / 2 / V.s, h = V.H / 2 / V.s;
     var rx = (Math.abs(m[3]) * w + Math.abs(m[1]) * h) / Math.abs(det) * 1.02, ry = (Math.abs(m[2]) * w + Math.abs(m[0]) * h) / Math.abs(det) * 1.02;
-    for (var q = -1; q < 2; q++) {
+    for (var q = -2; q < 3; q++) {                           // the pin can lie a turn and more from the map's far edge
       var ox = C.turn[0] * q - V.x, oy = C.turn[1] * q - V.y, out = function (B) { return B[2] + ox < -rx || B[0] + ox > rx || B[3] + oy < -ry || B[1] + oy > ry; };
       C.list.forEach(function (P) {
         if (out(P.box) || (P.box[2] - P.box[0] + P.box[3] - P.box[1]) * V.s < 1.2) return;
