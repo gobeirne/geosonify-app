@@ -103,6 +103,8 @@ output{font-variant-numeric:tabular-nums;color:var(--ink)}
   <label class="f">Line thickness <output id="weightO"></output><input type="range" id="weight" min="0.4" max="4" step="0.1"></label>
   <label class="c"><input type="checkbox" id="big"> Big label: what this level adds</label>
   <label class="c"><input type="checkbox" id="small"> Whole code, where it fits</label>
+  <div id="chromabox" hidden><label class="f" style="margin-top:10px">ChromaCoords<select id="chroma"><option value="">Off</option><option value="square">Square, one in each cell</option><option value="fill">Stretched to fill each cell</option></select></label>
+  <p class="note" id="chromasay"></p><div class="row"><button id="chromago">+ Add that level</button></div></div>
   <label class="c"><input type="checkbox" id="toMe"> Labels face me, not north</label>
   <label class="c"><input type="checkbox" id="neighbours"> Outline the neighbouring cells</label>
   <label class="c"><input type="checkbox" id="north"> North arrow</label>
@@ -190,7 +192,8 @@ output{font-variant-numeric:tabular-nums;color:var(--ink)}
 <script src="js/lib/geosonify-precision.js?v=20261224"></script>
 <script src="js/lib/bip39-official-wordlists.js?v=20260929c"></script>
 <script src="js/lib/geosonify-hpwords.js?v=20261212"></script>
-<script src="js/lib/geosonify-ground-grid.js?v=20261229r"></script>
+<script src="js/lib/geosonify-rgb111-lib_v2_5.js?v=20260627c"></script>
+<script src="js/lib/geosonify-ground-grid.js?v=20261229s"></script>
 <script src="js/lib/geosonify-ground-coast.js?v=20261229m"></script>
 <script src="js/lib/geosonify-starpin-vtiles.js?v=20261229"></script>
 <script src="js/lib/geosonify-ground-streets.js?v=20261229m"></script>
@@ -209,7 +212,7 @@ const PALETTES = {
 };
 const CAMS = { stay: 'Stay put', all: 'Start cell and neighbours', start: 'Fill with the start cell', cell: 'Fill with this level’s cell', near: 'This cell and those around it', zoom: 'Zoom by a number' };
 const START = Object.assign({ grid: 'a', lat: -43.531, lon: 172.6371, steps: [{ level: 9, secs: 3 }, { level: 10, secs: 5 }, { level: 11, secs: 5 }], split: 2.2, scope: 'all',
-  offE: 0, offN: 0, turn: 0, facing: 0, weight: 1, big: true, small: true, toMe: false, neighbours: true, north: true, h3Trim: false, size: 0, keepPass: false, pass: '', preset: Object.keys(PALETTES)[0],
+  offE: 0, offN: 0, turn: 0, facing: 0, weight: 1, big: true, small: true, toMe: false, neighbours: true, north: true, h3Trim: false, chroma: '', size: 0, keepPass: false, pass: '', preset: Object.keys(PALETTES)[0],
   vForm: 'mp4', vBack: '#00ff00', vOwn: '#00b140', vCells: 'solid', vSize: '1920x1080', vFps: '30', camWhen: 'with', camSecs: 2, vStop: false, vScale: '', vEdge: 'left', vBlur: 0, vBlurOn: 'fast', vBlurN: '64', vAir: 'open', vAirFrom: '1000', vAirUrl: '', vAirBy: '', vCode: '', vOrder: 'mid', vDotOn: false, vDot: '#ff3b30', tour: false, places: '', tourOut: 3, tourMid: 'auto', fill: 'curve', vStyle: 'sweep', vMap: '', vCoast: '#ffb3a0', vShade: 'dark', vSee: 45, vCome: 60, vGo: 60, vGone: 30 }, PALETTES[Object.keys(PALETTES)[0]]);
 // Steps that show a level, and the first of them: the rest show nothing ({ none: 1, secs }).
 const real = () => S.steps.filter(s => !s.none), first = () => real()[0], lastReal = () => real().slice(-1)[0];
@@ -224,7 +227,7 @@ function clean(o) {                                          // a setup from a l
   const inR = (k, a, b) => out[k] = Math.min(b, Math.max(a, out[k]));
   inR('opacity', 0, 1); inR('weight', .4, 4); inR('split', 0, 8); inR('lat', -89.9, 89.9); inR('lon', -180, 180); inR('size', 0, 3);
   out.pass = out.keepPass ? out.pass.slice(0, 200) : '';
-  for (const [k, ok] of [['vForm', ['mp4', 'png']], ['vCells', ['solid', 'set']], ['camWhen', ['with', 'after', 'before', 'glide', 'stops']], ['vOrder', ['mid', 'after', 'before']], ['vStyle', ['sweep', 'fade']], ['vMap', ['', 'line', 'land', 'streets', 'under', 'air']], ['vAir', ['open', 'esri', 'own']], ['vAirFrom', ['0', '10000', '3000', '1000', '300', '100', '30', '10', '3']], ['vCode', ['', 'name', 'bottom']], ['vShade', ['light', 'dark']], ['vScale', ['', 'bar', 'level', 'cell']], ['vBlurOn', ['fast', 'all']], ['tourMid', ['auto', '0', '180']], ['vBlurN', ['16', '32', '64', '128']], ['vEdge', ['left', 'right', 'top', 'bottom']], ['fill', ['curve', 'line']], ['vFps', Object.keys(GeosonifyGroundVideo.RATES)], ['vBack', ['#00ff00', '#0000ff', '#ff00ff', 'own']], ['vSize', [...$('vSize').options].map(o => o.value)]]) if (!ok.includes(out[k])) out[k] = START[k];
+  for (const [k, ok] of [['vForm', ['mp4', 'png']], ['vCells', ['solid', 'set']], ['camWhen', ['with', 'after', 'before', 'glide', 'stops']], ['vOrder', ['mid', 'after', 'before']], ['vStyle', ['sweep', 'fade']], ['chroma', ['', 'square', 'fill']], ['vMap', ['', 'line', 'land', 'streets', 'under', 'air']], ['vAir', ['open', 'esri', 'own']], ['vAirFrom', ['0', '10000', '3000', '1000', '300', '100', '30', '10', '3']], ['vCode', ['', 'name', 'bottom']], ['vShade', ['light', 'dark']], ['vScale', ['', 'bar', 'level', 'cell']], ['vBlurOn', ['fast', 'all']], ['tourMid', ['auto', '0', '180']], ['vBlurN', ['16', '32', '64', '128']], ['vEdge', ['left', 'right', 'top', 'bottom']], ['fill', ['curve', 'line']], ['vFps', Object.keys(GeosonifyGroundVideo.RATES)], ['vBack', ['#00ff00', '#0000ff', '#ff00ff', 'own']], ['vSize', [...$('vSize').options].map(o => o.value)]]) if (!ok.includes(out[k])) out[k] = START[k];
   if (o.vBar === true && !('vScale' in o)) out.vScale = 'bar';   // setups from when it was a tick box
   if (!hex(out.vOwn)) out.vOwn = START.vOwn; if (!hex(out.vCoast)) out.vCoast = START.vCoast; if (!hex(out.vDot)) out.vDot = START.vDot; inR('camSecs', .5, 20); inR('vSee', 0, 100); inR('vBlur', 0, 200); inR('tourOut', .1, 60); out.places = out.places.slice(0, 8000); out.vAirBy = out.vAirBy.slice(0, 300); if (!/^https:\/\/\S+$/.test(out.vAirUrl)) out.vAirUrl = ''; inR('vCome', 10, 100); inR('vGo', 0, 150); inR('vGone', 5, 100);
   if (!GG.GRIDS[out.grid]) out.grid = 'a';
@@ -235,7 +238,7 @@ function clean(o) {                                          // a setup from a l
 }
 const len = m => m < 1e-3 ? GeosonifyGroundVideo.size(m) : m >= 1000 ? (m >= 1e4 ? Math.round(m / 1000).toLocaleString('en') : (m / 1000).toFixed(1)) + ' km' : m >= 1 ? m.toFixed(m >= 10 ? 0 : 1) + ' m' : m >= .01 ? (m * 100).toFixed(m >= .1 ? 0 : 1) + ' cm' : (m * 1000).toFixed(1) + ' mm';
 const say = (m, bad) => { $('msg').textContent = m; $('msg').classList.toggle('warn', !!bad); };
-const look = () => ({ fills: S.fills, opacity: S.opacity, text: S.text, line: S.line, frame: S.frame, halo: S.haloOn ? S.halo : '', weight: S.weight, big: S.big, small: S.small,
+const look = () => ({ fills: S.fills, opacity: S.opacity, text: S.text, line: S.line, frame: S.frame, halo: S.haloOn ? S.halo : '', weight: S.weight, big: S.big, small: S.small, chroma: S.chroma,
   turn: S.toMe ? (S.facing - S.turn) * D2R : 0 });
 
 // ── Building ──
@@ -430,8 +433,17 @@ function steps() {
     x.textContent = '✕'; x.setAttribute('aria-label', 'Remove'); x.disabled = only; x.onclick = () => { S.steps.splice(i, 1); steps(); soon(); }; a.className = 'l'; d.append(a, b, x);
     const ks = GG.GRIDS[S.grid].modes; if (ks.length > 1 && !s.none && S.steps.some(z => z.code)) { const k = document.createElement('select'); k.className = 'k'; opts(k, ks.map(m => [m, KINDS[m]]), s.code || 0); k.setAttribute('aria-label', 'Codes at step ' + (i + 1)); k.onchange = () => { s.code = +k.value; kinds(); soon(); }; d.append(k); }
     return d; }));
-  kinds(); cams(); boxes();
+  kinds(); cams(); boxes(); swatches();
 }
+// ChromaCoords: which grids have them, and whether the timeline gets to the level they belong to.
+const swatched = () => { const C = GG.GRIDS[S.grid].chroma; return !!C && !!S.chroma && real().some(s => s.level === C.L); };
+function swatches() {
+  const g = GG.GRIDS[S.grid], C = g.chroma; $('chromabox').hidden = !C; if (!C) return; let z = ''; try { const R = g.at(S.lat, S.lon, C.L).ring.map(GG.frameAt(S.lat, S.lon).to), w = i => Math.hypot(R[i + 1][0] - R[i][0], R[i + 1][1] - R[i][1]); z = `${len(w(0))} by ${len(w(1))} here`; } catch (e) {} const on = real().some(s => s.level === C.L);
+  $('chromasay').textContent = `These cells are what a ${C.kind === 'healpix' ? 'HEALPix ' : ''}ChromaCoord encodes: ${g.levelName(C.L)}${z ? ', ' + z : ''}. At that level each cell shows its own, in place of a label.` + (S.chroma && !on ? ' The timeline doesn’t have that level yet.' : '');
+  $('chromago').hidden = !S.chroma || on;
+}
+$('chromago').onclick = () => { const L = GG.GRIDS[S.grid].chroma.L, k = S.steps.findIndex(s => !s.none && s.level > L), i = k < 0 ? S.steps.lastIndexOf(lastReal()) + 1 : k, n = lastReal(); S.steps.splice(i, 0, { level: L, secs: n.secs, code: n.code || 0, ...(n.cam ? { cam: n.cam } : dive()), ...(n.zoom ? { zoom: n.zoom } : {}) }); steps(); video(); soon(); };
+$('chroma').addEventListener('change', () => { swatches(); video(); });
 // New times into the boxes, leaving the one being used in place.
 function refill() { times(); document.querySelectorAll('#steps input').forEach(b => { const s = S.steps[b.dataset.i]; b.value = s.auto ? '' : s.secs; b.placeholder = s.auto ? s.secs : ''; b.setAttribute('aria-label', 'Seconds' + (s.auto ? `, worked out as ${s.secs}` : '')); }); }
 $('fill').onchange = () => { S.fill = $('fill').value; refill(); soon(); };
@@ -463,13 +475,13 @@ $('grid').onchange = async () => { const g = GG.GRIDS[$('grid').value];
   fillLevels(); video(); soon(); };
 function gridNote() { const g = GG.GRIDS[S.grid]; $('trimbox').hidden = S.grid !== 'h3'; $('gridnote').textContent = { utm: 1, nztm: 1, mga: 1 }[S.grid] ? 'These codes are rounded coordinates, so finer cells straddle the edges of coarser ones.' : S.grid === 'h3' ? 'H3’s hexagons only roughly fill their parent, so the edges won’t match.' : S.grid === 'hphex' ? 'A hex character covers two orders, so single steps are labelled 0–3.' : g.group === 'BIP39 words' || g.group === 'HEALPix words' ? 'Each word splits a cell into about 2,000, so in AR only one cell can split. The video goes on down as far as you like.' : ''; }
 const bind = (id, k, kind) => { const e = $(id); e.addEventListener(kind === 'range' || e.type === 'color' ? 'input' : 'change', () => { S[k] = e.type === 'checkbox' ? e.checked : kind === 'range' || kind === 'num' ? +e.value : e.value; outs(); contrast(); (k === 'line' || k === 'frame') ? (dropMade(), store(), drawMap()) : soon(); }); };
-bind('turn', 'turn', 'range'); bind('facing', 'facing', 'range'); bind('split', 'split', 'range'); bind('opacity', 'opacity', 'range'); bind('weight', 'weight', 'range'); bind('scope', 'scope'); bind('size', 'size', 'num');
+bind('turn', 'turn', 'range'); bind('facing', 'facing', 'range'); bind('split', 'split', 'range'); bind('opacity', 'opacity', 'range'); bind('weight', 'weight', 'range'); bind('scope', 'scope'); bind('chroma', 'chroma'); bind('size', 'size', 'num');
 ['text', 'line', 'frame', 'halo', 'haloOn', 'big', 'small', 'toMe', 'neighbours', 'north', 'h3Trim'].forEach(k => bind(k, k));
 document.querySelectorAll('[data-fill]').forEach(e => e.oninput = () => { S.fills[+e.dataset.fill] = e.value; contrast(); soon(); });
 $('preset').onchange = () => { const p = PALETTES[$('preset').value]; if (!p) return; Object.assign(S, structuredClone(p), { preset: $('preset').value }); show(); soon(); };
 const COMP = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
 function outs() { $('turnO').textContent = S.turn + '°'; $('facingO').textContent = S.facing + '° ' + COMP[Math.round(S.facing / 45) % 8]; $('splitO').textContent = S.split ? S.split.toFixed(1) + ' s' : 'none added'; $('opacityO').textContent = Math.round(S.opacity * 100) + '%'; $('weightO').textContent = S.weight.toFixed(1) + '×'; }
-function show() { for (const k of ['turn', 'facing', 'split', 'opacity', 'weight', 'scope', 'size', 'text', 'line', 'frame', 'halo', 'preset', 'grid']) $(k).value = S[k]; for (const k of ['haloOn', 'big', 'small', 'toMe', 'neighbours', 'north', 'h3Trim', 'keepPass']) $(k).checked = S[k]; $('pass').value = pass; document.querySelectorAll('[data-fill]').forEach(e => e.value = S.fills[+e.dataset.fill]); outs(); contrast(); gridNote(); for (const k of ['vForm', 'vBack', 'vOwn', 'vCells', 'vSize', 'vFps', 'camWhen', 'camSecs', 'vStyle', 'vMap', 'vCoast', 'vShade', 'vSee', 'vCome', 'vGo', 'vGone', 'vScale', 'vEdge', 'vBlur', 'vBlurOn', 'vBlurN', 'vAir', 'vAirFrom', 'vAirUrl', 'vAirBy', 'vCode', 'vOrder', 'vDot', 'places', 'tourOut', 'tourMid']) $(k).value = S[k]; $('tour').checked = S.tour; $('vStop').checked = S.vStop; $('camAll').value = 'own'; cams(true); video(); }
+function show() { for (const k of ['turn', 'facing', 'split', 'opacity', 'weight', 'scope', 'size', 'text', 'line', 'frame', 'halo', 'preset', 'grid', 'chroma']) $(k).value = S[k]; for (const k of ['haloOn', 'big', 'small', 'toMe', 'neighbours', 'north', 'h3Trim', 'keepPass']) $(k).checked = S[k]; $('pass').value = pass; document.querySelectorAll('[data-fill]').forEach(e => e.value = S.fills[+e.dataset.fill]); outs(); contrast(); gridNote(); for (const k of ['vForm', 'vBack', 'vOwn', 'vCells', 'vSize', 'vFps', 'camWhen', 'camSecs', 'vStyle', 'vMap', 'vCoast', 'vShade', 'vSee', 'vCome', 'vGo', 'vGone', 'vScale', 'vEdge', 'vBlur', 'vBlurOn', 'vBlurN', 'vAir', 'vAirFrom', 'vAirUrl', 'vAirBy', 'vCode', 'vOrder', 'vDot', 'places', 'tourOut', 'tourMid']) $(k).value = S[k]; $('tour').checked = S.tour; $('vStop').checked = S.vStop; $('camAll').value = 'own'; cams(true); video(); }
 $('surface').onchange = () => { if ($('surface').value === 'photo') return $('photo').click(); surface = $('surface').value; photo = null; ground(); };
 $('photo').onchange = async () => { const f = $('photo').files[0]; if (!f) return; const url = URL.createObjectURL(f), im = new Image(); im.src = url; try { await im.decode(); } catch (e) { return $('contrast').textContent = 'That picture couldn’t be read.'; }
   const c = document.createElement('canvas'); c.width = c.height = 1; const x = c.getContext('2d'); x.drawImage(im, im.width * .25, im.height * .4, im.width * .5, im.height * .55, 0, 0, 1, 1); surface = '#' + [...x.getImageData(0, 0, 1, 1).data].slice(0, 3).map(v => v.toString(16).padStart(2, '0')).join(''); photo = { url }; ground(); };
@@ -550,7 +562,7 @@ const streets = () => S.vMap === 'streets' || under(), GS = GeosonifyGroundStree
 const blur = most => S.vBlur ? { open: S.vBlur / 100, all: S.vBlurOn === 'all', most } : null;
 const extras = () => ({ scale: S.vScale ? { form: S.vScale, edge: S.vEdge } : null, fade: S.vStyle === 'fade', text: { come: S.vCome / 100, go: S.vGo / 100, gone: S.vGone / 100 }, code: S.vCode, order: S.vOrder, dot: S.vDotOn ? S.vDot : '', map: S.vMap === 'air' ? { streets: GA, lift: .1, under: { ...GS[S.vShade.toUpperCase()], source: S.vAir, from: +S.vAirFrom * 1000, url: S.vAirUrl, by: S.vAirBy } } : streets() ? { streets: GS, line: S.vCoast, under: under() ? GS[S.vShade.toUpperCase()] : '' } : S.vMap && GeosonifyGroundCoast.ready() ? { coast: GeosonifyGroundCoast, line: S.vCoast, land: S.vMap === 'land' ? landOf(S.vCoast) : '' } : null });
 function video() {                                           // which boxes show, and what to warn about
-  const png = S.vForm === 'png', used = (S.opacity > 0 ? S.fills : []).concat(S.text, S.line, S.frame, S.haloOn ? S.halo : [], S.vMap && !under() ? S.vCoast : [], S.vDotOn ? S.vDot : [], S.vMap === 'land' ? landOf(S.vCoast) : []), names = { '#00ff00': 'Green', '#0000ff': 'Blue', '#ff00ff': 'Magenta' };
+  const png = S.vForm === 'png', used = (S.opacity > 0 ? S.fills : []).concat(swatched() ? ['#0000ff', '#00ff00', '#00ffff', '#ff0000', '#ff00ff', '#ffff00', '#000000'] : [], S.text, S.line, S.frame, S.haloOn ? S.halo : [], S.vMap && !under() ? S.vCoast : [], S.vDotOn ? S.vDot : [], S.vMap === 'land' ? landOf(S.vCoast) : []), names = { '#00ff00': 'Green', '#0000ff': 'Blue', '#ff00ff': 'Magenta' };
   $('coastbox').hidden = !S.vMap || under(); $('shadebox').hidden = $('seebox').hidden = !under(); $('mapsay').hidden = !S.vMap; $('fadebox').hidden = S.vStyle !== 'fade' && !S.tour;
   $('airbox').hidden = S.vMap !== 'air'; $('airown').hidden = S.vAir !== 'own';
   if (S.vMap === 'air') $('mapsay').textContent = 'The street map shows wider than that, and again where the pictures run out of detail. ' + { open: 'National surveys for New Zealand, France, New York City and the rest of the United States, and Sentinel-2 (10 m a pixel) everywhere else, so elsewhere the pictures stop at about a kilometre across.', esri: 'Sharp in most of the world. Esri’s published terms allow still maps with credit but don’t mention video, so ask them before you publish.', own: 'Its server has to let web pages use its pictures (CORS), and you need the right to publish them.' }[S.vAir] + ' Credits are drawn into the video. Labels get an edge so they read over the pictures.';
@@ -567,7 +579,7 @@ function video() {                                           // which boxes show
   $('vSeeO').textContent = S.vSee + '%'; for (const k of ['vCome', 'vGo', 'vGone']) $(k + 'O').textContent = S[k] + '%';
   if (S.vMap && !streets()) coastIn().catch(() => {}); $('backbox').hidden = png; $('ownbox').hidden = png || S.vBack !== 'own'; $('cellbox').hidden = !png || !S.opacity || under(); $('secbox').hidden = ['with', 'glide', 'stops'].includes(S.camWhen);
   const near = GV.apartness(vback() || '#00ff00', used), best = Object.keys(names).sort((a, b) => GV.apartness(b, used) - GV.apartness(a, used))[0], bad = !png && !under() && near < .3;
-  $('vnote').textContent = png ? 'Lossless, with hundreds of files. Import the folder as an image sequence at the same frames a second.' :
+  $('vnote').textContent = !png && !under() && swatched() ? 'ChromaCoords use every key colour, so keying would cut holes in them. Use PNG frames, or a street map or aerial pictures behind.' : png ? 'Lossless, with hundreds of files. Import the folder as an image sequence at the same frames a second.' :
     (bad ? 'One of your colours is close to this background, so the key may eat into it.' + (best !== S.vBack ? ` ${names[best]} would be safer.` : ' Change that colour, or use PNG frames.') :
       S.opacity > 0 ? 'Cells are solid here. For a see-through grid, key out the background, then lower the clip’s opacity.' : 'With no cells behind them, thin lines and labels can look rough when keyed. PNG frames suit this palette better.');
   $('vnote').hidden = under() && !png; $('vnote').classList.toggle('warn', bad); vnext = 0;

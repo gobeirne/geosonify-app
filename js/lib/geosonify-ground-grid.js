@@ -102,6 +102,44 @@
     }
     return { order: order };
   }
+  /* ── ChromaCoords ──
+     A ChromaCoord is 12 hex digits as colours, so each belongs to one level of one grid:
+     HexByte's sixth, and HEALPix's order 22 (g.chroma). With look.chroma set, the cells of that
+     level are painted with their own codes, drawn by the app's RGB111Lib: 'square' puts each,
+     black border and all, as large as fits squarely in its cell; 'fill' stretches it to the
+     cell's edges. The canvases are kept, up to a limit, least recently used first to go. */
+  var swatches = new Map(), held = 0;
+  function swatch(hex, kind, px, room) {
+    var n = 32; while (n < px && n < 2048) n *= 2;
+    var key = kind + hex + n, cv = swatches.get(key); if (cv) { swatches.delete(key); swatches.set(key, cv); return cv; }
+    cv = global.RGB111Lib.generateCanvas(hex, { size: n, borderWidth: 0.5, notchSize: 0.5, variant: kind }); swatches.set(key, cv); held += n * n;
+    var most = Math.max(2.4e7, 5 * (room || 0)), it = swatches.entries();
+    while (held > most || swatches.size > 4000) { var old = it.next().value; if (old[1] === cv) break; swatches.delete(old[0]); held -= old[1].width * old[1].height; old[1].width = old[1].height = 0; }
+    return cv;
+  }
+  function tiled(sc, look, L) { return !!(look.chroma && sc.g.chroma && sc.g.chroma.L === L && global.RGB111Lib); }
+  /* Where one goes in its cell, as a canvas transform from its unit square (x right, y down)
+     to metres east and south of the cell's middle. */
+  function berth(sc, c, how) {
+    var P = c.P.map(function (p) { return [p[0] - c.m[0], c.m[1] - p[1]]; });
+    if (how === 'fill' && P.length === 4) {                  // its top left at the cell's north-west corner, or a diamond's north
+      var k = P.reduce(function (a, p, i) { return p[1] + 0.3 * p[0] < P[a][1] + 0.3 * P[a][0] ? i : a; }, 0), O = P[k], A = P[(k + 1) % 4], B = P[(k + 3) % 4];
+      if ((A[0] - O[0]) * (B[1] - O[1]) - (A[1] - O[1]) * (B[0] - O[0]) < 0) { var s = A; A = B; B = s; }
+      return [A[0] - O[0], A[1] - O[1], B[0] - O[0], B[1] - O[1], O[0], O[1]];
+    }
+    function half(th) {                                      // the largest square turned by th, half its side
+      var x = Math.cos(th), y = Math.sin(th), best = 1e99; P.forEach(function (p, i) {
+        var q = P[(i + 1) % P.length], n = [q[1] - p[1], p[0] - q[0]], l = Math.hypot(n[0], n[1]); if (l > 0) best = Math.min(best, Math.abs(n[0] * p[0] + n[1] * p[1]) / l / ((Math.abs(n[0] * x + n[1] * y) + Math.abs(n[1] * x - n[0] * y)) / l)); }); return best;
+    }
+    // One turn for them all, so neighbours match: upright in a rectangle, about an eighth in a diamond.
+    if (sc.slant == null) { sc.slant = 0; for (var d = 1, top = half(0) * 1.002; d < 70; d++) { var h = half(d * D2R); if (h > top) { top = h * 1.002; sc.slant = d * D2R; } } }
+    var r = half(sc.slant), x = 2 * r * Math.cos(sc.slant), y = 2 * r * Math.sin(sc.slant);
+    return [x, y, -y, x, (y - x) / 2, -(x + y) / 2];
+  }
+  function stamp(ctx, sc, c, mode, look, px, room) {           // onto a canvas set to metres east and south of the cell's middle
+    var T = berth(sc, c, look.chroma), K = sc.g.chroma, cv = swatch(K.hex(display(sc.g, c, mode)), K.kind, Math.max(Math.hypot(T[0], T[1]), Math.hypot(T[2], T[3])) * px, room);
+    ctx.save(); ctx.transform(T[0], T[1], T[2], T[3], T[4], T[5]); ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high'; ctx.drawImage(cv, 0, 0, 1, 1); ctx.restore();
+  }
   function row(n) { return [{ length: n }]; }                // shuffle() reads only the size
   function options(mode) { var o = { shuffleFn: function (g, p, c) { return shuffle([g.flat()], p, c || ''); } }; if (mode & 1) o.pass = PASS; if (mode & 2) o.obf = true; return o; }
   function display(g, c, mode) {
@@ -253,6 +291,7 @@
     g.levelName = function (L) { return 'level ' + L; };
     g.code = function (c) { return idx(c).map(function (i) { return flat[i]; }).join(sep); };
     g.words = function (c) { return idx(c).map(function (i) { return show(flat[i]); }); };
+    if (id === 'h') g.chroma = { L: 6, hex: function (c) { return g.code(c); }, kind: 'standard' };
     g.modes = [0, 1, 2, 3]; g.heavy = flat.length > 256;
     g.disp = function (c, mode) {
       var p = idx(c), chain = [], key = mode & 1 ? PASS : '';
@@ -310,7 +349,7 @@
       return { k: f + ':' + d.join(''), L: L, f: f, d: d, s: L ? d[L - 1] : f >> 2, ring: ring, c: c, ns: ns };
     }
     function hexed(c, dl) { return (id === 'hphex' && c.L % 2 === 0 && dl % 2 === 0) ? dl / 2 : (id === 'hp64' && c.L % 3 === 0 && dl % 3 === 0) ? dl / 3 : 0; }
-    add(id, { name: name, group: 'HEALPix', min: 0, max: 26, deep: global.Decimal && global.GeoPrecision ? 138 : 26, four: true, modes: [0, 1, 2, 3],
+    add(id, { name: name, group: 'HEALPix', chroma: { L: 22, hex: function (c) { return H._ser.serHex(c.f, c.d); }, kind: 'healpix' }, min: 0, max: 26, deep: global.Decimal && global.GeoPrecision ? 138 : 26, four: true, modes: [0, 1, 2, 3],
       anchor: function (lat, lon) { return onSphere(lat, lon, this.deep, { name: function (c, xs, ys, of) {
           var both = null, get = function () { return both || (both = [xs(), ys()]); };
           lazy(c, 'f', function () { var q = get(); return of(q[0].over, q[1].over); });
@@ -827,15 +866,15 @@
     var out = {};
     sc.layers.forEach(function (Y) {
       var L = Y.L, rank = Y.rank, mode = Y.m, cs = sc.sets[L], dl = rank ? L - sc.levels[rank - 1] : 0, tiles = {}, list = [];
-      var whole = rank && mode & 2 && !sc.g.heavy && look.big, full = !whole && look.small && (cs.length <= 256 || !rank);
+      var whole = rank && mode & 2 && !sc.g.heavy && look.big, full = !whole && look.small && (cs.length <= 256 || !rank), tile = tiled(sc, look, L);
       cs.forEach(function (c) {
         var A = Math.sqrt(area(c.P)), sig = c.P.map(function (p) { return Math.round((p[0] - c.m[0]) / A * 60) + ',' + Math.round((p[1] - c.m[1]) / A * 60); }).join(' ');
-        var big = rank && !whole ? sc.g.tail(display(sc.g, c, mode), dl) : null, key = [rank && !whole ? big : c.k, full ? c.k : '', c.fill, sig].join('|');
+        var big = rank && !whole ? sc.g.tail(display(sc.g, c, mode), dl) : null, key = [rank && !whole ? big : c.k, full || tile ? c.k : '', c.fill, sig].join('|');
         if (!tiles[key]) { tiles[key] = { c: c, big: big, n: list.length }; list.push(tiles[key]); }
         (c.tiles = c.tiles || {})[mode] = tiles[key];
       });
       var n = list.length, cols = Math.ceil(Math.sqrt(n)), rows = Math.ceil(n / cols);
-      var px = Math.max(40, Math.round(Math.min(n === 1 ? 1536 : full || whole ? 512 : 192, 4096 / cols) * (quality || 1)));
+      var px = Math.max(40, Math.round(Math.min(n === 1 ? 1536 : full || whole || tile ? 512 : 192, 4096 / cols) * (quality || 1)));
       var cv = document.createElement('canvas'); cv.width = cols * px; cv.height = rows * px;
       var x = cv.getContext('2d'), tmp = document.createElement('canvas'); tmp.width = tmp.height = px;
       var y = tmp.getContext('2d'); x.font = FONT;
@@ -843,15 +882,15 @@
         var c = t.c, P = c.P, m = c.m, X = P.map(function (p) { return p[0]; }), Y = P.map(function (p) { return p[1]; });
         var x0 = Math.min.apply(null, X), x1 = Math.max.apply(null, X), y0 = Math.min.apply(null, Y), y1 = Math.max.apply(null, Y), w = x1 - x0, h = y1 - y0;
         t.u = t.n % cols * px; t.v = Math.floor(t.n / cols) * px; t.px = px;
-        if (look.opacity > 0) {
+        if (look.opacity > 0 || tile) {
           // a little over the edge, so the cut-out never shows a fringe
-          y.clearRect(0, 0, px, px); y.fillStyle = look.fills[c.fill % 4]; y.beginPath();
+          y.clearRect(0, 0, px, px); y.fillStyle = tile ? '#000000' : look.fills[c.fill % 4]; y.beginPath();
           P.forEach(function (p) { y.lineTo((m[0] + (p[0] - m[0]) * (1 + 6 / px) - x0) / w * px, (y1 - m[1] - (p[1] - m[1]) * (1 + 6 / px)) / h * px); }); y.fill();
-          x.globalAlpha = look.opacity; x.drawImage(tmp, t.u, t.v); x.globalAlpha = 1;
+          x.globalAlpha = tile ? 1 : look.opacity; x.drawImage(tmp, t.u, t.v); x.globalAlpha = 1;
         }
         x.save(); x.beginPath(); x.rect(t.u, t.v, px, px); x.clip();
         x.translate(t.u, t.v); x.scale(px / w, px / h); x.translate(m[0] - x0, y1 - m[1]);
-        labels(x, sc, look, c, t.big, { L: L, rank: rank, mode: mode, whole: whole, full: full }, px / h).forEach(function (b) { letter(x, b, look); });
+        if (tile) stamp(x, sc, c, mode, look, px / Math.min(w, h), 0); else labels(x, sc, look, c, t.big, { L: L, rank: rank, mode: mode, whole: whole, full: full }, px / h).forEach(function (b) { letter(x, b, look); });
         x.restore();
         t.box = [x0 - m[0], y0 - m[1], x1 - m[0], y1 - m[1]];
       });
@@ -1103,12 +1142,17 @@
       });
       if (any) { ctx.strokeStyle = colour; ctx.lineWidth = thick(cells[0], z, more); ctx.lineJoin = 'miter'; ctx.stroke(); }
     }
-    function plate(c, o, z, alpha) {
+    function plate(c, o, z, alpha, fill) {
       var Q = c.P.map(function (p) { return pix(p, o, z); }); if (big(Q)) Q = cut(Q);
-      ctx.globalAlpha = alpha; ctx.fillStyle = look.fills[c.fill % 4]; ctx.beginPath(); trace(Q); ctx.fill();
+      ctx.globalAlpha = alpha; ctx.fillStyle = fill || look.fills[c.fill % 4]; ctx.beginPath(); trace(Q); ctx.fill();
       // solid cells lap over half a pixel, so nothing shows between them
       if (alpha === 1) { ctx.strokeStyle = ctx.fillStyle; ctx.lineWidth = 1; ctx.lineJoin = 'miter'; ctx.stroke(); }
       ctx.globalAlpha = 1; return Q;
+    }
+    // A cell as its ChromaCoord. Too wide for the canvas's reach, it is left black.
+    function paint(c, md, o, z, alpha) {
+      if (alpha < 0.004) return; var q = pix(c.m, o, z), k = v.s * z; plate(c, o, z, alpha, '#000000'); if (far(c) * k > 2e4) return;
+      ctx.save(); ctx.globalAlpha = alpha; ctx.transform(m0 * k, m2 * k, -m1 * k, -m3 * k, q[0], q[1]); stamp(ctx, sc, c, md, look, k, W * H); ctx.restore();
     }
     // Labels fade in between 2 and 4 pixels high, so none pops; fading, one outgrowing the frame goes.
     function words(c, md, q, z, alpha) {
@@ -1139,6 +1183,7 @@
           var o = u.o2 && lowest >= u.L ? u.o2 : u.o;
           u.cells.forEach(function (c) {
             var q = pix(c.m, o, z); if (off(q, far(c) * v.s * z + 2)) return;
+            if (tiled(sc, look, L)) return paint(c, +md, o, z, 1);
             if (look.opacity > 0) { var Q = plate(c, o, z, look.opacity); if (sea && map.land) cover.push(Q); }
             if (over) shown.push([c, +md, q, z]); else words(c, +md, q, z, 1);
           });
@@ -1181,7 +1226,10 @@
         if (r > top) return []; if (sc.cells) return sc.cells(L, box, 7e4) || [];
         return sc.sets[L].filter(function (c) { return !off(pix(c.m, c.m, 1), far(c) * v.s + 2); });
       });
-      for (var r = first; r <= top; r++) if (look.opacity > 0) { got[r].forEach(function (c) { var al = look.opacity < 1 && r < top && (!split || split.has(c)) ? look.opacity * (1 - on[r + 1]) : look.opacity; if (al > 0) plate(c, c.m, 1, al * (r > first ? on[r] : 1)); }); }
+      for (var r = first; r <= top; r++) if (tiled(sc, look, Ls[r])) {
+        var l = Ls[r], now = from.level === l ? from.code : to.level === l ? to.code : S.filter(function (m) { return m.level === l; })[0].code, next = from.level === l && to.level === l ? to.code : now;
+        got[r].forEach(function (c) { var al = (look.opacity < 1 && r < top && (!split || split.has(c)) ? 1 - on[r + 1] : 1) * (r > first ? on[r] : 1); paint(c, now, c.m, 1, al); if (next !== now) paint(c, next, c.m, 1, al * e); });
+      } else if (look.opacity > 0) { got[r].forEach(function (c) { var al = look.opacity < 1 && r < top && (!split || split.has(c)) ? look.opacity * (1 - on[r + 1]) : look.opacity; if (al > 0) plate(c, c.m, 1, al * (r > first ? on[r] : 1)); }); }
       if (over) {
         if (sea && map.land && look.opacity > 0) { ctx.save(); if (sc.world && sc.cells) globe(ctx, sc, V); else { var Q = sc.root.P.map(function (p) { return pix(p, sc.root.m, 1); }); if (big(Q)) Q = cut(Q); ctx.beginPath(); trace(Q); ctx.clip(); } land(0.3, map.line); ctx.restore(); }
         coast();
@@ -1202,7 +1250,7 @@
       }
       // Finer first, so a bigger label stays on top until it has gone.
       for (r = top; r >= 0; r--) {
-        var L = Ls[r], held = split && r < top;
+        var L = Ls[r], held = split && r < top; if (tiled(sc, look, L)) continue;
         Object.keys(show).concat(held ? [''] : []).forEach(function (k) {
           var a = k.split('|'), whole = held && k === ''; if (!whole && +a[0] !== L) return;
           var code = whole ? S.filter(function (m) { return m.level === L; })[0].code : +a[1], f = whole ? on[r] : show[k] * lim[r]; if (f < 0.01) return;
