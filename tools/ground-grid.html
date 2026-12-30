@@ -103,7 +103,7 @@ output{font-variant-numeric:tabular-nums;color:var(--ink)}
   <label class="f">Line thickness <output id="weightO"></output><input type="range" id="weight" min="0.4" max="4" step="0.1"></label>
   <label class="c"><input type="checkbox" id="big"> Big label: what this level adds</label>
   <label class="c"><input type="checkbox" id="small"> Whole code, where it fits</label>
-  <div id="artbox" hidden><label class="f" style="margin-top:10px">Cells as codes<select id="art"></select></label>
+  <div id="artbox"><label class="f" style="margin-top:10px">Cells as codes<select id="art"></select></label>
   <div class="two" id="arthow"><label class="f" id="fitbox">Shape<select id="artFit"><option value="square">Square, one in each cell</option><option value="fill">Stretched to fill each cell</option></select></label>
   <label class="f" id="allbox">Where<select id="artAll"><option value="all">Every level</option><option value="last">The last level only</option></select></label></div>
   <p class="note" id="artsay"></p><div class="row"><button id="artgo">+ Add that level</button></div></div>
@@ -445,15 +445,16 @@ function steps() {
   kinds(); cams(); boxes(); arts();
 }
 // Cells as codes: which kinds this grid has, and the levels they show at.
-const GC = GeosonifyGroundCodes, ARTS = { chroma: 'ChromaCoords', qr: 'QR codes that open the place', dm: 'Data Matrix codes', chess: 'Chessboards', stave: 'Music on staves' };
+const GC = GeosonifyGroundCodes, ARTS = { chroma: 'ChromaCoords', qr: 'QR codes that open the place', dm: 'Data Matrix codes', chess: 'Chessboards', stave: 'Music on staves' },
+  NEEDS = { chroma: 'HexByte or HEALPix, not words', qr: 'another grid', dm: 'HexByte or HEALPix, not words', chess: 'HexByte or HEALPix, not words', stave: 'a Music grid near piano tuning' };
 const levelsFor = (kind, g) => { const o = []; for (let l = g.min; l <= (g.deep || g.max); l++) if (GC.fits(kind, g, l)) o.push(l); return o; };
 function artOf() {
   if (!S.art) return null; const g = GG.GRIDS[S.grid], L = [...new Set(real().map(s => s.level))], last = Math.max(...L);
   const levels = L.filter(l => (S.art === 'chroma' || S.artAll === 'all' || l === last) && GC.fits(S.art, g, l)); return levels.length ? { kind: S.art, fit: S.artFit, levels } : null;
 }
 function arts() {
-  const g = GG.GRIDS[S.grid], kinds = Object.keys(ARTS).filter(k => levelsFor(k, g).length), on = kinds.includes(S.art) ? S.art : ''; $('artbox').hidden = !kinds.length;
-  $('art').innerHTML = '<option value="">Off: use the labels</option>' + kinds.map(k => `<option value="${k}">${ARTS[k]}</option>`).join(''); $('art').value = on;
+  const g = GG.GRIDS[S.grid], kinds = Object.keys(ARTS).filter(k => levelsFor(k, g).length), on = kinds.includes(S.art) ? S.art : '';
+  $('art').innerHTML = '<option value="">Off: use the labels</option>' + Object.keys(ARTS).map(k => kinds.includes(k) ? `<option value="${k}">${ARTS[k]}</option>` : `<option value="${k}" disabled>${ARTS[k]} (needs ${NEEDS[k]})</option>`).join(''); $('art').value = on;
   $('arthow').hidden = !on; $('fitbox').hidden = on === 'stave'; $('allbox').hidden = on === 'chroma'; $('artgo').hidden = on !== 'chroma' || !!artOf(); $('artsay').hidden = !on; if (!on) return;
   const L = levelsFor(on, g), none = !artOf(), range = `${g.levelName(L[0])} to ${g.levelName(L[L.length - 1])}`, pass = real().some(s => s.code & 1); let z = '';
   if (on === 'chroma') try { const R = g.at(S.lat, S.lon, L[0]).ring.map(GG.frameAt(S.lat, S.lon).to), w = i => Math.hypot(R[i + 1][0] - R[i][0], R[i + 1][1] - R[i][1]); z = `, ${len(w(0))} by ${len(w(1))} here`; } catch (e) {}

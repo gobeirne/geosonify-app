@@ -3540,22 +3540,24 @@
     // permanently changes the user's mode. No marker ⇒ legacy behaviour (card
     // context + current obfuscation); a bare hex still reads as standard.
     const _obfStateSaved = obfuscated;
+    let marked = false;
     if ((gridKey === 'datamatrix' || gridKey === 'hpmatrix') && typeof rawText === 'string') {
       const sigInfo = readMatrixSignifier(rawText);
       if (sigInfo) {
         gridKey = sigInfo.gridKey;
         rawText = sigInfo.code;
         obfuscated = sigInfo.obf;
+        marked = true;
       }
     }
     try {
-      return _decodeBarcodeResultInner(rawText, gridKey);
+      return _decodeBarcodeResultInner(rawText, gridKey, marked);
     } finally {
       obfuscated = _obfStateSaved;
     }
   }
 
-  function _decodeBarcodeResultInner(rawText, gridKey) {
+  function _decodeBarcodeResultInner(rawText, gridKey, marked) {
     let hex = rawText;
 
     // For QR-URL, extract hex from URL
@@ -3639,7 +3641,9 @@
     // Decode at the code's own precision rather than forcing the card's
     // current iteration setting. The card setting governs what the user
     // GENERATES; a one-off scan shouldn't override it (and isn't changed here).
-    const minIter = gridDef.minIterations || 3;
+    // A Data Matrix with a mode letter is one of ours, however short: the ground
+    // grids' top levels are one or two bytes.
+    const minIter = marked ? 1 : (gridDef.minIterations || 3);
     const maxIter = gridDef.dynamicIterations
       ? getQRUrlIterations()
       : (gridDef.maxIterations || 12);

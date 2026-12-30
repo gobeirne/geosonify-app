@@ -176,6 +176,13 @@
    * @param {ImageData} imageData - From canvas.getContext('2d').getImageData()
    * @returns {{ text: string, valid: boolean } | null}
    */
+  // QR, Data Matrix or Aztec (zxing's numbers for them). A bar code is never one of
+  // ours, and is easily seen by mistake inside a Data Matrix.
+  function _is2D(result) {
+    var f = result.getBarcodeFormat ? result.getBarcodeFormat() : null;
+    return typeof f !== 'number' || f === 11 || f === 5 || f === 0;
+  }
+
   /**
    * Decode a barcode from a canvas using zxing-js/browser.
    * Handles QR codes, Data Matrix, and other formats.
@@ -188,7 +195,7 @@
       // BrowserMultiFormatReader handles QR + DataMatrix + more
       var reader = new ZXingBrowser.BrowserMultiFormatReader();
       var result = await reader.decodeFromCanvas(canvas);
-      if (result && result.getText()) {
+      if (result && result.getText() && _is2D(result)) {
         return { text: result.getText(), format: result.getBarcodeFormat ? result.getBarcodeFormat().toString() : 'unknown' };
       }
     } catch (e) {
@@ -207,13 +214,42 @@
     try {
       var reader = new ZXingBrowser.BrowserMultiFormatReader();
       var result = await reader.decodeFromImageElement(img);
-      if (result && result.getText()) {
+      if (result && result.getText() && _is2D(result)) {
         return { text: result.getText(), format: result.getBarcodeFormat ? result.getBarcodeFormat().toString() : 'unknown' };
       }
     } catch (e) {
       // Not found
     }
     return null;
+  }
+
+  /**
+   * Read a Data Matrix, and nothing else, from ImageData. The multi-format
+   * reader below tries every kind of barcode, and now and then takes the
+   * modules of a Data Matrix for a short all-digit bar code: a wrong place.
+   * zxing-js can't find a very few codes upright, about one in 1,000, and size
+   * makes no difference; most of those it finds turned by 30 degrees, so a photo
+   * is tried both ways (turns, in degrees). A camera is seldom held dead level.
+   */
+  async function _decodeMatrixFromImageData(imageData, turns) {
+    if (typeof ZXingBrowser === 'undefined' || !ZXingBrowser.BrowserDatamatrixCodeReader) return null;
+    try {
+      var canvas = document.createElement('canvas');
+      canvas.width = imageData.width; canvas.height = imageData.height;
+      canvas.getContext('2d').putImageData(imageData, 0, 0);
+      var reader = new ZXingBrowser.BrowserDatamatrixCodeReader();
+      for (var i = 0, all = turns || [0]; i < all.length; i++) {
+        var c = canvas;
+        if (all[i]) {
+          var d = Math.ceil(Math.hypot(canvas.width, canvas.height)), x;
+          c = document.createElement('canvas'); c.width = c.height = d; x = c.getContext('2d');
+          x.fillStyle = '#ffffff'; x.fillRect(0, 0, d, d); x.translate(d / 2, d / 2); x.rotate(all[i] * Math.PI / 180);
+          x.drawImage(canvas, -canvas.width / 2, -canvas.height / 2);
+        }
+        try { return { text: reader.decodeFromCanvas(c).getText(), format: 'DATA_MATRIX' }; } catch (e) { /* none found this way up */ }
+      }
+      return null;
+    } catch (e) { return null; }
   }
 
   /**
@@ -309,12 +345,31 @@
     }
   }
 
+  // ============== DATA MATRIX TEXT ==============
+
+  /**
+   * The text of a Data Matrix that says what it is: [letter][hex][@order]. The
+   * letter (G-Z, never a hex digit) names the codec and whether the code is
+   * obfuscated; card-renderer.js adds and reads it. "@order" is there when a
+   * HEALPix code's length alone would be read as a deeper order. Such a text
+   * must be drawn and handed back whole: the hex on its own reads as standard
+   * Geosonify, and an order run on to it as more digits is a different place.
+   * (Until Dec 2026 both were lost here. Codes from before are bare hex.)
+   * @param {string} text
+   * @returns {string|null} The text, tidied; null if it is not one of these
+   */
+  function markedMatrixText(text) {
+    var m = String(text || '').trim().toUpperCase().match(/^([G-Z]?)([0-9A-F]+)(@\d{1,3})?$/);
+    return m && (m[1] || m[3]) ? m[0] : null;
+  }
+
   // ============== DATA MATRIX GENERATION ==============
 
   /**
    * Generate a Data Matrix canvas using bwip-js (ISO 16022 compliant).
    * Encodes the hex string as ASCII text — commercial scanners read the hex directly.
    * bwip-js must be loaded first via ensureBwipLoaded().
+   * A text with a mode letter or an "@order" is drawn exactly as given.
    * Accepts variable-length hex (auto-selects DM symbol size):
    *   6 hex chars (3 bytes) → 10×10,  10 hex (5 bytes) → 12×12,
    *   16 hex (8 bytes) → 14×14,  24 hex (12 bytes) → 16×16
@@ -328,12 +383,16 @@
     opts = opts || {};
     var size = opts.size || 200;
     
-    hex = (hex || '').toUpperCase().replace(/[^0-9A-F]/g, '');
-    // Ensure even length (each byte = 2 hex chars)
-    if (hex.length % 2 !== 0) hex = hex + '0';
-    // Minimum 6 hex chars (3 bytes for 10×10), max 24 hex chars (12 bytes for 16×16)
-    if (hex.length < 6) hex = hex.padEnd(6, '0');
-    if (hex.length > 24) hex = hex.slice(0, 24);
+    var marked = markedMatrixText(hex);
+    if (marked) hex = marked;
+    else {
+      hex = (hex || '').toUpperCase().replace(/[^0-9A-F]/g, '');
+      // Ensure even length (each byte = 2 hex chars)
+      if (hex.length % 2 !== 0) hex = hex + '0';
+      // Minimum 6 hex chars (3 bytes for 10×10), max 24 hex chars (12 bytes for 16×16)
+      if (hex.length < 6) hex = hex.padEnd(6, '0');
+      if (hex.length > 24) hex = hex.slice(0, 24);
+    }
     
     if (typeof bwipjs === 'undefined') {
       console.warn('[BarcodeLib] bwip-js not loaded — call ensureBwipLoaded() first');
@@ -388,8 +447,10 @@
    */
   async function decodeDataMatrixStrict(imageData) {
     // zxing-js only — it has built-in RS ECC validation
-    var zxResult = await _decodeZxingFromImageData(imageData);
+    var zxResult = await _decodeMatrixFromImageData(imageData);
     if (zxResult && zxResult.text) {
+      var marked = markedMatrixText(zxResult.text);
+      if (marked) return { hex: marked, valid: true };
       var hex = zxResult.text.toUpperCase().replace(/[^0-9A-F]/g, '');
       // Accept any even-length hex from 6 to 24 chars (variable DM sizes)
       if (hex.length >= 6 && hex.length <= 24 && hex.length % 2 === 0) {
@@ -407,8 +468,10 @@
    */
   async function decodeDataMatrixFromImageData(imageData) {
     // Try zxing-js first — handles all standard DM symbols
-    var zxResult = await _decodeZxingFromImageData(imageData);
+    var zxResult = await _decodeMatrixFromImageData(imageData, [0, 30]) || await _decodeZxingFromImageData(imageData);
     if (zxResult && zxResult.text) {
+      var marked = markedMatrixText(zxResult.text);
+      if (marked) return { hex: marked, valid: true };
       var hex = zxResult.text.toUpperCase().replace(/[^0-9A-F]/g, '');
       if (hex.length >= 12) {
         return { hex: hex, valid: true };
