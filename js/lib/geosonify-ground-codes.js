@@ -19,7 +19,7 @@
              up from the last. Not for scales more than half a
              semitone from the piano's notes, which the app doesn't put on a stave either.
 
-  The caller passes look.art = { kind, fit: 'square' | 'fill', levels: [..] }: plain data, so
+  The caller passes look.art = { kind, fit: 'square' | 'fill', back: 'clear' | 'paper', levels: [..] }: plain data, so
   that it can be copied. ready(kind) fetches what a kind needs; until then its cells are blank.
 */
 (function (global) {
@@ -61,9 +61,12 @@
   }
 
   // ── Drawings, as shapes, so that they stay sharp at any size: { w, h, ops: [[path, fill, stroke, width]] } ──
-  function modules(n, m, quiet, dark) {                      // one path for the lot, each row's runs joined, so no seams show
+  /* One path for the lot, each row's runs joined, so no seams show. One white module goes round
+     it, and past that to the quiet zone's width is clear, for the cell to show through. */
+  function modules(n, m, quiet, dark) {
+    var white = new Path2D(); white.rect(quiet - 1, quiet - 1, n + 2, m + 2);
     var p = new Path2D(); for (var r = 0; r < m; r++) for (var c = 0; c < n; c++) { if (!dark(r, c)) continue; var e = c; while (e < n && dark(r, e)) e++; p.rect(c + quiet, r + quiet, e - c, 1); c = e; }
-    return { w: n + 2 * quiet, h: m + 2 * quiet, ops: [[p, '#000000', null, 0]] };
+    return { w: n + 2 * quiet, h: m + 2 * quiet, ops: [[white, '#ffffff', null, 0], [p, '#000000', null, 0]] };
   }
   function traced(svg, box) {                                // VexFlow's own shapes
     var ops = [], get = function (el, name) { for (; el && el.getAttribute; el = el.parentNode) { var v = el.getAttribute(name); if (v != null && v !== '') return v; } return null; };
@@ -93,11 +96,11 @@
     qr: { paper: '#ffffff', least: 20, fits: function (g, L) { return !!param(g, 0) && L >= Math.max(1, g.min) && L <= (hp(g) ? 60 : g.max); },
       load: function () { return global.BarcodeLib.ensureQRGenLoaded().then(function () { return typeof qrcode !== 'undefined'; }); },
       spec: function (g, shown, mode) { return { text: link(g, shown, mode) }; },
-      shapes: function (s) { if (typeof qrcode === 'undefined') return null; var q = qrcode(0, 'L'); q.addData(s.text, 'Byte'); q.make(); var n = q.getModuleCount(); return modules(n, n, 4, function (r, c) { return q.isDark(r, c); }); } },
+      shapes: function (s) { if (typeof qrcode === 'undefined') return null; var q = qrcode(0, 'L'); q.addData(s.text, 'Byte'); q.make(); var n = q.getModuleCount(); return modules(n, n, s.trim ? 1 : 4, function (r, c) { return q.isDark(r, c); }); } },
     dm: { paper: '#ffffff', least: 20, fits: function (g, L) { return g.id === 'h' ? L >= 1 && L <= 12 : hp(g) && L >= 1 && L <= 44; },
       load: function () { return global.BarcodeLib.ensureBwipLoaded(); },
       spec: function (g, shown, mode) { return { text: matrix(g, shown, mode) }; },
-      shapes: function (s) { if (typeof bwipjs === 'undefined') return null; var d = bwipjs.raw('datamatrix', s.text, {})[0]; return modules(d.pixx, d.pixy, 2, function (r, c) { return d.pixs[r * d.pixx + c]; }); } },
+      shapes: function (s) { if (typeof bwipjs === 'undefined') return null; var d = bwipjs.raw('datamatrix', s.text, {})[0]; return modules(d.pixx, d.pixy, s.trim ? 1 : 3, function (r, c) { return d.pixs[r * d.pixx + c]; }); } },
     stave: { paper: '#ffffff', least: 44, fits: function (g, L) { return scale(g) !== false && L >= 1 && L <= 14; },
       load: function () { return global.VexFlowLib.ensureVexFlow(); }, wide: true,
       spec: function (g, shown, mode, L, aspect) { aspect = Math.max(NARROW, Math.round(aspect * 50) / 50); return { text: g.code(shown), scale: scale(g), L: L, aspect: aspect, id: g.id + L + '|' + aspect }; },
@@ -108,12 +111,13 @@
   var drawn = new Map(), kept = new Map(), held = 0;
   function picture(kind, s, px, frame) {
     var K = KINDS[kind], n = 32; while (n < px && n < 2048) n *= 2;
-    var id = kind + '|' + (s.id || s.variant || '') + '|' + s.text, key = id + '|' + n, cv = kept.get(key); if (cv) { kept.delete(key); kept.set(key, cv); return cv; }
+    var id = kind + '|' + (s.id || s.variant || (s.trim ? 't' : '')) + '|' + s.text, key = id + '|' + n, cv = kept.get(key); if (cv) { kept.delete(key); kept.set(key, cv); return cv; }
     if (K.canvas) cv = K.canvas(s, n);
     else {
       var D = drawn.get(id); if (!D) { D = K.shapes(s); if (!D) return null; if (drawn.size > 3000) drawn.clear(); drawn.set(id, D); }
       cv = document.createElement('canvas'); cv.width = n; cv.height = Math.max(1, Math.round(n * D.h / D.w)); var x = cv.getContext('2d');
-      x.fillStyle = K.paper; x.fillRect(0, 0, cv.width, cv.height); x.scale(n / D.w, cv.height / D.h); x.translate(-(D.x || 0), -(D.y || 0));
+      if (K.wide) { x.fillStyle = K.paper; x.fillRect(0, 0, cv.width, cv.height); }
+      x.scale(n / D.w, cv.height / D.h); x.translate(-(D.x || 0), -(D.y || 0));
       D.ops.forEach(function (o) { if (o[1]) { x.fillStyle = o[1]; x.fill(o[0]); } if (o[2]) { x.strokeStyle = o[2]; x.lineWidth = o[3]; x.stroke(o[0]); } });
     }
     kept.set(key, cv); held += cv.width * cv.height;

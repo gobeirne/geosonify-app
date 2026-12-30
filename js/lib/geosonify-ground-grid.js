@@ -105,9 +105,11 @@
   /* ── Cells as codes ──
      look.art = { kind, fit, levels } paints the cells of those levels with their own codes, by
      geosonify-ground-codes.js: ChromaCoords, QR, Data Matrix or staves. 'square' puts each as
-     large as fits squarely in its cell; 'fill' stretches it to the cell's edges. */
+     large as fits squarely in its cell; 'fill' stretches it to the cell's edges. Round it is the
+     cell as usual, see-through or not, unless look.art.back is 'paper'; staves are always on paper. */
   function tiled(sc, look, L) { var C = global.GeosonifyGroundCodes; return !!(look.art && C && look.art.levels.indexOf(L) >= 0 && C.fits(look.art.kind, sc.g, L)); }
   function paperOf(look) { return global.GeosonifyGroundCodes.KINDS[look.art.kind].paper; }
+  function papered(sc, look, L) { return tiled(sc, look, L) && !!(look.art.back === 'paper' || global.GeosonifyGroundCodes.KINDS[look.art.kind].wide); }
   // Lines over such cells: greyed by k, 0 to 1, if they would otherwise be lost on the paper.
   function lineOn(look, tile, k) {
     if (!tile || k <= 0) return look.line; var v = function (h, i) { return parseInt(h.substr(i, 2), 16); }, light = function (h) { return (v(h, 1) * 0.3 + v(h, 3) * 0.59 + v(h, 5) * 0.11) / 255; }, p = paperOf(look);
@@ -140,8 +142,8 @@
   }
   function stamp(ctx, sc, c, mode, look, px, room, B) {           // onto a canvas set to metres east and south of the cell's middle
     var C = global.GeosonifyGroundCodes, K = C.KINDS[look.art.kind], T = berth(sc, c, K.wide ? 'fill' : look.art.fit, B), a = Math.hypot(T[0], T[1]), b = Math.hypot(T[2], T[3]), q = a / b;
-    var seen = K.least ? Math.min(1, Math.min(a, b) * px / K.least - 1) : 1; if (seen <= 0) return;   // too small to make out: the paper alone
-    var s = K.spec(sc.g, display(sc.g, c, mode), mode, c.L, q);
+    var seen = K.least ? Math.min(1, Math.min(a, b) * px / K.least - 1) : 1; if (seen <= 0) return;   // too small to make out: the cell alone
+    var s = K.spec(sc.g, display(sc.g, c, mode), mode, c.L, q); s.trim = !K.wide && look.art.fit === 'fill';
     if (s.aspect > q * 1.02) { var f = s.aspect / q; T = [T[0], T[1], T[2] / f, T[3] / f, T[4] + T[2] * (1 - 1 / f) / 2, T[5] + T[3] * (1 - 1 / f) / 2]; }   // a cell too narrow for a stave
     var cv = C.picture(look.art.kind, s, K.wide ? a * px : Math.max(a, b) * px, room); if (!cv) return;
     ctx.save(); ctx.globalAlpha *= seen; ctx.transform(T[0], T[1], T[2], T[3], T[4], T[5]); ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high'; ctx.drawImage(cv, 0, 0, 1, 1); ctx.restore();
@@ -873,7 +875,7 @@
     var out = {};
     sc.layers.forEach(function (Y) {
       var L = Y.L, rank = Y.rank, mode = Y.m, cs = sc.sets[L], dl = rank ? L - sc.levels[rank - 1] : 0, tiles = {}, list = [];
-      var whole = rank && mode & 2 && !sc.g.heavy && look.big, full = !whole && look.small && (cs.length <= 256 || !rank), tile = tiled(sc, look, L);
+      var whole = rank && mode & 2 && !sc.g.heavy && look.big, full = !whole && look.small && (cs.length <= 256 || !rank), tile = tiled(sc, look, L), paper = papered(sc, look, L);
       cs.forEach(function (c) {
         var A = Math.sqrt(area(c.P)), sig = c.P.map(function (p) { return Math.round((p[0] - c.m[0]) / A * 60) + ',' + Math.round((p[1] - c.m[1]) / A * 60); }).join(' ');
         var big = rank && !whole ? sc.g.tail(display(sc.g, c, mode), dl) : null, key = [rank && !whole ? big : c.k, full || tile ? c.k : '', c.fill, sig].join('|');
@@ -889,11 +891,11 @@
         var c = t.c, P = c.P, m = c.m, X = P.map(function (p) { return p[0]; }), Y = P.map(function (p) { return p[1]; });
         var x0 = Math.min.apply(null, X), x1 = Math.max.apply(null, X), y0 = Math.min.apply(null, Y), y1 = Math.max.apply(null, Y), w = x1 - x0, h = y1 - y0;
         t.u = t.n % cols * px; t.v = Math.floor(t.n / cols) * px; t.px = px;
-        if (look.opacity > 0 || tile) {
+        if (look.opacity > 0 || paper) {
           // a little over the edge, so the cut-out never shows a fringe
-          y.clearRect(0, 0, px, px); y.fillStyle = tile ? paperOf(look) : look.fills[c.fill % 4]; y.beginPath();
+          y.clearRect(0, 0, px, px); y.fillStyle = paper ? paperOf(look) : look.fills[c.fill % 4]; y.beginPath();
           P.forEach(function (p) { y.lineTo((m[0] + (p[0] - m[0]) * (1 + 6 / px) - x0) / w * px, (y1 - m[1] - (p[1] - m[1]) * (1 + 6 / px)) / h * px); }); y.fill();
-          x.globalAlpha = tile ? 1 : look.opacity; x.drawImage(tmp, t.u, t.v); x.globalAlpha = 1;
+          x.globalAlpha = paper ? 1 : look.opacity; x.drawImage(tmp, t.u, t.v); x.globalAlpha = 1;
         }
         x.save(); x.beginPath(); x.rect(t.u, t.v, px, px); x.clip();
         x.translate(t.u, t.v); x.scale(px / w, px / h); x.translate(m[0] - x0, y1 - m[1]);
@@ -1156,9 +1158,10 @@
       if (alpha === 1) { ctx.strokeStyle = ctx.fillStyle; ctx.lineWidth = 1; ctx.lineJoin = 'miter'; ctx.stroke(); }
       ctx.globalAlpha = 1; return Q;
     }
-    // A cell as its code. Too wide for the canvas's reach, it is left blank.
-    function paint(c, md, o, z, alpha) {
-      if (alpha < 0.004) return; var q = pix(c.m, o, z), k = v.s * z; plate(c, o, z, alpha, paperOf(look)); if (far(c) * k > 2e4) return;
+    // A cell as its code, on paper. Too wide for the canvas's reach, it is left blank.
+    function paint(c, md, o, z, alpha) { if (alpha < 0.004) return; plate(c, o, z, alpha, paperOf(look)); code(c, md, pix(c.m, o, z), z, alpha); }
+    function code(c, md, q, z, alpha) {                      // the code alone
+      var k = v.s * z; if (alpha < 0.004 || far(c) * k > 2e4) return;
       ctx.save(); ctx.globalAlpha = alpha; ctx.transform(ca * k, sa * k, -sa * k, ca * k, q[0], q[1]); stamp(ctx, sc, c, md, look, k, W * H, B); ctx.restore();
     }
     // Labels fade in between 2 and 4 pixels high, so none pops; fading, one outgrowing the frame goes.
@@ -1190,18 +1193,18 @@
           var o = u.o2 && lowest >= u.L ? u.o2 : u.o;
           u.cells.forEach(function (c) {
             var q = pix(c.m, o, z); if (off(q, far(c) * v.s * z + 2)) return;
-            if (tiled(sc, look, L)) return paint(c, +md, o, z, 1);
+            if (papered(sc, look, L)) return paint(c, +md, o, z, 1);
             if (look.opacity > 0) { var Q = plate(c, o, z, look.opacity); if (sea && map.land) cover.push(Q); }
-            if (over) shown.push([c, +md, q, z]); else words(c, +md, q, z, 1);
+            if (over) shown.push([c, +md, q, z]); else (tiled(sc, look, L) ? code : words)(c, +md, q, z, 1);
           });
         });
       });
       if (!shown.length) return;
       if (cover.length) { ctx.save(); ctx.beginPath(); cover.forEach(trace); ctx.clip(); land(0.3, map.line); ctx.restore(); }
-      coast(); shown.forEach(function (s) { words(s[0], s[1], s[2], s[3], 1); });
+      coast(); shown.forEach(function (s) { (tiled(sc, look, s[0].L) ? code : words)(s[0], s[1], s[2], s[3], 1); });
     });
     for (var r = sc.levels.length - 1; r > 0; r--) sc.units.forEach(function (u) {
-      if (u.rank !== r) return; var z = scaleAt(u.line, t); if (z >= 0.01) edges(u.cells, u.o, z, lineOn(look, tiled(sc, look, sc.levels[r]), 1));
+      if (u.rank !== r) return; var z = scaleAt(u.line, t); if (z >= 0.01) edges(u.cells, u.o, z, lineOn(look, papered(sc, look, sc.levels[r]), 1));
     });
     if (sv >= 0.01) {
       edges([sc.root], rm, sv, look.frame, 1.7);
@@ -1233,16 +1236,19 @@
         if (r > top) return []; if (sc.cells) return sc.cells(L, box, 7e4) || [];
         return sc.sets[L].filter(function (c) { return !off(pix(c.m, c.m, 1), far(c) * v.s + 2); });
       });
-      for (var r = first; r <= top; r++) if (tiled(sc, look, Ls[r])) {
+      // Cells of a level as codes: each fades with its level, and from one mode's code to the next.
+      var codes = function (r, draw, always) {
         var l = Ls[r], now = from.level === l ? from.code : to.level === l ? to.code : S.filter(function (m) { return m.level === l; })[0].code, next = from.level === l && to.level === l ? to.code : now;
-        got[r].forEach(function (c) { var al = (look.opacity < 1 && r < top && (!split || split.has(c)) ? 1 - on[r + 1] : 1) * (r > first ? on[r] : 1); paint(c, now, c.m, 1, al); if (next !== now) paint(c, next, c.m, 1, al * e); });
-      } else if (look.opacity > 0) { got[r].forEach(function (c) { var al = look.opacity < 1 && r < top && (!split || split.has(c)) ? look.opacity * (1 - on[r + 1]) : look.opacity; if (al > 0) plate(c, c.m, 1, al * (r > first ? on[r] : 1)); }); }
+        got[r].forEach(function (c) { var al = ((always || look.opacity < 1) && r < top && (!split || split.has(c)) ? 1 - on[r + 1] : 1) * (r > first ? on[r] : 1); draw(c, now, al); if (next !== now) draw(c, next, al * e); });
+      };
+      for (var r = first; r <= top; r++) if (papered(sc, look, Ls[r])) codes(r, function (c, md, a) { paint(c, md, c.m, 1, a); }); else if (look.opacity > 0) { got[r].forEach(function (c) { var al = look.opacity < 1 && r < top && (!split || split.has(c)) ? look.opacity * (1 - on[r + 1]) : look.opacity; if (al > 0) plate(c, c.m, 1, al * (r > first ? on[r] : 1)); }); }
       if (over) {
         if (sea && map.land && look.opacity > 0) { ctx.save(); if (sc.world && sc.cells) globe(ctx, sc, V); else { var Q = sc.root.P.map(function (p) { return pix(p, sc.root.m, 1); }); if (big(Q)) Q = cut(Q); ctx.beginPath(); trace(Q); ctx.clip(); } land(0.3, map.line); ctx.restore(); }
         coast();
       }
+      for (r = first; r <= top; r++) if (tiled(sc, look, Ls[r]) && !papered(sc, look, Ls[r])) codes(r, function (c, md, a) { code(c, md, pix(c.m, c.m, 1), 1, a); }, true);
       if (!sc.world || !sc.cells) edges(sc.near, sc.root.m, 1, look.line);
-      for (r = top; r >= 0; r--) { if (wide[r] * v.s > 300 * M && r < top) break; if (!r && !sc.world) break; ctx.globalAlpha = on[r]; edges(got[r], sc.root.m, 1, lineOn(look, tiled(sc, look, Ls[top]), on[top])); }
+      for (r = top; r >= 0; r--) { if (wide[r] * v.s > 300 * M && r < top) break; if (!r && !sc.world) break; ctx.globalAlpha = on[r]; edges(got[r], sc.root.m, 1, lineOn(look, papered(sc, look, Ls[top]), on[top])); }
       ctx.globalAlpha = sc.o.tour ? 0 : sc.world ? 1 - (on[1] || 0) : 1; if (ctx.globalAlpha > 0.01) edges([sc.root], sc.root.m, 1, look.frame, 1.7); ctx.globalAlpha = 1;
       if (sc.o.north !== false && !sc.world) { ctx.fillStyle = look.frame; ctx.beginPath(); sc.fx.north.forEach(function (P) { trace(cut(P.map(function (p) { return pix(p, sc.root.m, 1); }))); }); ctx.fill('nonzero'); }
       // Labels, by how far each move between steps has got: 0 to 1, and on past 1 for one just finished.

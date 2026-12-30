@@ -105,7 +105,8 @@ output{font-variant-numeric:tabular-nums;color:var(--ink)}
   <label class="c"><input type="checkbox" id="small"> Whole code, where it fits</label>
   <div id="artbox"><label class="f" style="margin-top:10px">Cells as codes<select id="art"></select></label>
   <div class="two" id="arthow"><label class="f" id="fitbox">Shape<select id="artFit"><option value="square">Square, one in each cell</option><option value="fill">Stretched to fill each cell</option></select></label>
-  <label class="f" id="allbox">Where<select id="artAll"><option value="all">Every level</option><option value="last">The last level only</option></select></label></div>
+  <label class="f" id="allbox">Where<select id="artAll"><option value="all">Every level</option><option value="last">The last level only</option></select></label>
+  <label class="f" id="roundbox">Around each code<select id="artBack"><option value="clear">The cell as usual</option><option value="paper">Plain white or black</option></select></label></div>
   <p class="note" id="artsay"></p><div class="row"><button id="artgo">+ Add that level</button></div></div>
   <label class="c"><input type="checkbox" id="toMe"> Labels face me, not north</label>
   <label class="c"><input type="checkbox" id="neighbours"> Outline the neighbouring cells</label>
@@ -199,8 +200,8 @@ output{font-variant-numeric:tabular-nums;color:var(--ink)}
 <script src="js/lib/geosonify-barcode-lib_v1_0.js?v=20260627"></script>
 <script src="js/lib/geosonify-vexflow-lib_v2_0.js?v=20261230"></script>
 <script src="js/lib/geosonify-chessboard-lib_v1_0.js?v=20260623"></script>
-<script src="js/lib/geosonify-ground-codes.js?v=20261230b"></script>
-<script src="js/lib/geosonify-ground-grid.js?v=20261230b"></script>
+<script src="js/lib/geosonify-ground-codes.js?v=20261230c"></script>
+<script src="js/lib/geosonify-ground-grid.js?v=20261230c"></script>
 <script src="js/lib/geosonify-ground-coast.js?v=20261229m"></script>
 <script src="js/lib/geosonify-starpin-vtiles.js?v=20261229"></script>
 <script src="js/lib/geosonify-ground-streets.js?v=20261229m"></script>
@@ -219,7 +220,7 @@ const PALETTES = {
 };
 const CAMS = { stay: 'Stay put', all: 'Start cell and neighbours', start: 'Fill with the start cell', cell: 'Fill with this level’s cell', near: 'This cell and those around it', zoom: 'Zoom by a number' };
 const START = Object.assign({ grid: 'a', lat: -43.531, lon: 172.6371, steps: [{ level: 9, secs: 3 }, { level: 10, secs: 5 }, { level: 11, secs: 5 }], split: 2.2, scope: 'all',
-  offE: 0, offN: 0, turn: 0, facing: 0, weight: 1, big: true, small: true, toMe: false, neighbours: true, north: true, h3Trim: false, art: '', artFit: 'square', artAll: 'all', size: 0, keepPass: false, pass: '', preset: Object.keys(PALETTES)[0],
+  offE: 0, offN: 0, turn: 0, facing: 0, weight: 1, big: true, small: true, toMe: false, neighbours: true, north: true, h3Trim: false, art: '', artFit: 'square', artAll: 'all', artBack: 'clear', size: 0, keepPass: false, pass: '', preset: Object.keys(PALETTES)[0],
   vForm: 'mp4', vBack: '#00ff00', vOwn: '#00b140', vCells: 'solid', vSize: '1920x1080', vFps: '30', camWhen: 'with', camSecs: 2, vStop: false, vScale: '', vEdge: 'left', vBlur: 0, vBlurOn: 'fast', vBlurN: '64', vAir: 'open', vAirFrom: '1000', vAirUrl: '', vAirBy: '', vCode: '', vOrder: 'mid', vDotOn: false, vDot: '#ff3b30', tour: false, places: '', tourOut: 3, tourMid: 'auto', fill: 'curve', vStyle: 'sweep', vMap: '', vCoast: '#ffb3a0', vShade: 'dark', vSee: 45, vCome: 60, vGo: 60, vGone: 30 }, PALETTES[Object.keys(PALETTES)[0]]);
 // Steps that show a level, and the first of them: the rest show nothing ({ none: 1, secs }).
 const real = () => S.steps.filter(s => !s.none), first = () => real()[0], lastReal = () => real().slice(-1)[0];
@@ -234,7 +235,7 @@ function clean(o) {                                          // a setup from a l
   const inR = (k, a, b) => out[k] = Math.min(b, Math.max(a, out[k]));
   inR('opacity', 0, 1); inR('weight', .4, 4); inR('split', 0, 8); inR('lat', -89.9, 89.9); inR('lon', -180, 180); inR('size', 0, 3);
   out.pass = out.keepPass ? out.pass.slice(0, 200) : '';
-  for (const [k, ok] of [['vForm', ['mp4', 'png']], ['vCells', ['solid', 'set']], ['camWhen', ['with', 'after', 'before', 'glide', 'stops']], ['vOrder', ['mid', 'after', 'before']], ['vStyle', ['sweep', 'fade']], ['art', ['', 'chroma', 'qr', 'dm', 'chess', 'stave']], ['artFit', ['square', 'fill']], ['artAll', ['last', 'all']], ['vMap', ['', 'line', 'land', 'streets', 'under', 'air']], ['vAir', ['open', 'esri', 'own']], ['vAirFrom', ['0', '10000', '3000', '1000', '300', '100', '30', '10', '3']], ['vCode', ['', 'name', 'bottom']], ['vShade', ['light', 'dark']], ['vScale', ['', 'bar', 'level', 'cell']], ['vBlurOn', ['fast', 'all']], ['tourMid', ['auto', '0', '180']], ['vBlurN', ['16', '32', '64', '128']], ['vEdge', ['left', 'right', 'top', 'bottom']], ['fill', ['curve', 'line']], ['vFps', Object.keys(GeosonifyGroundVideo.RATES)], ['vBack', ['#00ff00', '#0000ff', '#ff00ff', 'own']], ['vSize', [...$('vSize').options].map(o => o.value)]]) if (!ok.includes(out[k])) out[k] = START[k];
+  for (const [k, ok] of [['vForm', ['mp4', 'png']], ['vCells', ['solid', 'set']], ['camWhen', ['with', 'after', 'before', 'glide', 'stops']], ['vOrder', ['mid', 'after', 'before']], ['vStyle', ['sweep', 'fade']], ['art', ['', 'chroma', 'qr', 'dm', 'chess', 'stave']], ['artFit', ['square', 'fill']], ['artAll', ['last', 'all']], ['artBack', ['clear', 'paper']], ['vMap', ['', 'line', 'land', 'streets', 'under', 'air']], ['vAir', ['open', 'esri', 'own']], ['vAirFrom', ['0', '10000', '3000', '1000', '300', '100', '30', '10', '3']], ['vCode', ['', 'name', 'bottom']], ['vShade', ['light', 'dark']], ['vScale', ['', 'bar', 'level', 'cell']], ['vBlurOn', ['fast', 'all']], ['tourMid', ['auto', '0', '180']], ['vBlurN', ['16', '32', '64', '128']], ['vEdge', ['left', 'right', 'top', 'bottom']], ['fill', ['curve', 'line']], ['vFps', Object.keys(GeosonifyGroundVideo.RATES)], ['vBack', ['#00ff00', '#0000ff', '#ff00ff', 'own']], ['vSize', [...$('vSize').options].map(o => o.value)]]) if (!ok.includes(out[k])) out[k] = START[k];
   if (o.chroma && !('art' in o)) { out.art = 'chroma'; out.artFit = o.chroma === 'fill' ? 'fill' : 'square'; }   // setups from before there were other kinds
   if (o.vBar === true && !('vScale' in o)) out.vScale = 'bar';   // setups from when it was a tick box
   if (!hex(out.vOwn)) out.vOwn = START.vOwn; if (!hex(out.vCoast)) out.vCoast = START.vCoast; if (!hex(out.vDot)) out.vDot = START.vDot; inR('camSecs', .5, 20); inR('vSee', 0, 100); inR('vBlur', 0, 200); inR('tourOut', .1, 60); out.places = out.places.slice(0, 8000); out.vAirBy = out.vAirBy.slice(0, 300); if (!/^https:\/\/\S+$/.test(out.vAirUrl)) out.vAirUrl = ''; inR('vCome', 10, 100); inR('vGo', 0, 150); inR('vGone', 5, 100);
@@ -450,12 +451,12 @@ const GC = GeosonifyGroundCodes, ARTS = { chroma: 'ChromaCoords', qr: 'QR codes 
 const levelsFor = (kind, g) => { const o = []; for (let l = g.min; l <= (g.deep || g.max); l++) if (GC.fits(kind, g, l)) o.push(l); return o; };
 function artOf() {
   if (!S.art) return null; const g = GG.GRIDS[S.grid], L = [...new Set(real().map(s => s.level))], last = Math.max(...L);
-  const levels = L.filter(l => (S.art === 'chroma' || S.artAll === 'all' || l === last) && GC.fits(S.art, g, l)); return levels.length ? { kind: S.art, fit: S.artFit, levels } : null;
+  const levels = L.filter(l => (S.art === 'chroma' || S.artAll === 'all' || l === last) && GC.fits(S.art, g, l)); return levels.length ? { kind: S.art, fit: S.artFit, back: S.artBack, levels } : null;
 }
 function arts() {
   const g = GG.GRIDS[S.grid], kinds = Object.keys(ARTS).filter(k => levelsFor(k, g).length), on = kinds.includes(S.art) ? S.art : '';
   $('art').innerHTML = '<option value="">Off: use the labels</option>' + Object.keys(ARTS).map(k => kinds.includes(k) ? `<option value="${k}">${ARTS[k]}</option>` : `<option value="${k}" disabled>${ARTS[k]} (needs ${NEEDS[k]})</option>`).join(''); $('art').value = on;
-  $('arthow').hidden = !on; $('fitbox').hidden = on === 'stave'; $('allbox').hidden = on === 'chroma'; $('artgo').hidden = on !== 'chroma' || !!artOf(); $('artsay').hidden = !on; if (!on) return;
+  $('arthow').hidden = !on; $('fitbox').hidden = $('roundbox').hidden = on === 'stave'; $('allbox').hidden = on === 'chroma'; $('artgo').hidden = on !== 'chroma' || !!artOf(); $('artsay').hidden = !on; if (!on) return;
   const L = levelsFor(on, g), none = !artOf(), range = `${g.levelName(L[0])} to ${g.levelName(L[L.length - 1])}`, pass = real().some(s => s.code & 1); let z = '';
   if (on === 'chroma') try { const R = g.at(S.lat, S.lon, L[0]).ring.map(GG.frameAt(S.lat, S.lon).to), w = i => Math.hypot(R[i + 1][0] - R[i][0], R[i + 1][1] - R[i][1]); z = `, ${len(w(0))} by ${len(w(1))} here`; } catch (e) {}
   $('artsay').textContent = { chroma: `A ${g.chroma && g.chroma.kind === 'healpix' ? 'HEALPix ' : ''}ChromaCoord encodes one level: ${g.levelName(L[0])}${z}. There, each cell shows its own.` + (none ? ' The timeline doesn’t have that level yet.' : ''),
@@ -465,7 +466,7 @@ function arts() {
     stave: 'Each cell is a chord: every level adds one to three notes, an octave above the last.' + (none ? ` They work from ${range}.` : '') }[on];
 }
 $('artgo').onclick = () => { const L = GG.GRIDS[S.grid].chroma.L, k = S.steps.findIndex(s => !s.none && s.level > L), i = k < 0 ? S.steps.lastIndexOf(lastReal()) + 1 : k, n = lastReal(); S.steps.splice(i, 0, { level: L, secs: n.secs, code: n.code || 0, ...(n.cam ? { cam: n.cam } : dive()), ...(n.zoom ? { zoom: n.zoom } : {}) }); steps(); video(); soon(); };
-for (const k of ['art', 'artFit', 'artAll']) $(k).addEventListener('change', () => { S[k] = $(k).value; arts(); video(); soon(); });
+for (const k of ['art', 'artFit', 'artAll', 'artBack']) $(k).addEventListener('change', () => { S[k] = $(k).value; arts(); video(); soon(); });
 // New times into the boxes, leaving the one being used in place.
 function refill() { times(); document.querySelectorAll('#steps input').forEach(b => { const s = S.steps[b.dataset.i]; b.value = s.auto ? '' : s.secs; b.placeholder = s.auto ? s.secs : ''; b.setAttribute('aria-label', 'Seconds' + (s.auto ? `, worked out as ${s.secs}` : '')); }); }
 $('fill').onchange = () => { S.fill = $('fill').value; refill(); soon(); };
@@ -503,7 +504,7 @@ document.querySelectorAll('[data-fill]').forEach(e => e.oninput = () => { S.fill
 $('preset').onchange = () => { const p = PALETTES[$('preset').value]; if (!p) return; Object.assign(S, structuredClone(p), { preset: $('preset').value }); show(); soon(); };
 const COMP = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
 function outs() { $('turnO').textContent = S.turn + '°'; $('facingO').textContent = S.facing + '° ' + COMP[Math.round(S.facing / 45) % 8]; $('splitO').textContent = S.split ? S.split.toFixed(1) + ' s' : 'none added'; $('opacityO').textContent = Math.round(S.opacity * 100) + '%'; $('weightO').textContent = S.weight.toFixed(1) + '×'; }
-function show() { for (const k of ['turn', 'facing', 'split', 'opacity', 'weight', 'scope', 'size', 'text', 'line', 'frame', 'halo', 'preset', 'grid', 'artFit', 'artAll']) $(k).value = S[k]; for (const k of ['haloOn', 'big', 'small', 'toMe', 'neighbours', 'north', 'h3Trim', 'keepPass']) $(k).checked = S[k]; $('pass').value = pass; document.querySelectorAll('[data-fill]').forEach(e => e.value = S.fills[+e.dataset.fill]); outs(); contrast(); gridNote(); for (const k of ['vForm', 'vBack', 'vOwn', 'vCells', 'vSize', 'vFps', 'camWhen', 'camSecs', 'vStyle', 'vMap', 'vCoast', 'vShade', 'vSee', 'vCome', 'vGo', 'vGone', 'vScale', 'vEdge', 'vBlur', 'vBlurOn', 'vBlurN', 'vAir', 'vAirFrom', 'vAirUrl', 'vAirBy', 'vCode', 'vOrder', 'vDot', 'places', 'tourOut', 'tourMid']) $(k).value = S[k]; $('tour').checked = S.tour; $('vStop').checked = S.vStop; $('camAll').value = 'own'; cams(true); video(); }
+function show() { for (const k of ['turn', 'facing', 'split', 'opacity', 'weight', 'scope', 'size', 'text', 'line', 'frame', 'halo', 'preset', 'grid', 'artFit', 'artAll', 'artBack']) $(k).value = S[k]; for (const k of ['haloOn', 'big', 'small', 'toMe', 'neighbours', 'north', 'h3Trim', 'keepPass']) $(k).checked = S[k]; $('pass').value = pass; document.querySelectorAll('[data-fill]').forEach(e => e.value = S.fills[+e.dataset.fill]); outs(); contrast(); gridNote(); for (const k of ['vForm', 'vBack', 'vOwn', 'vCells', 'vSize', 'vFps', 'camWhen', 'camSecs', 'vStyle', 'vMap', 'vCoast', 'vShade', 'vSee', 'vCome', 'vGo', 'vGone', 'vScale', 'vEdge', 'vBlur', 'vBlurOn', 'vBlurN', 'vAir', 'vAirFrom', 'vAirUrl', 'vAirBy', 'vCode', 'vOrder', 'vDot', 'places', 'tourOut', 'tourMid']) $(k).value = S[k]; $('tour').checked = S.tour; $('vStop').checked = S.vStop; $('camAll').value = 'own'; cams(true); video(); }
 $('surface').onchange = () => { if ($('surface').value === 'photo') return $('photo').click(); surface = $('surface').value; photo = null; ground(); };
 $('photo').onchange = async () => { const f = $('photo').files[0]; if (!f) return; const url = URL.createObjectURL(f), im = new Image(); im.src = url; try { await im.decode(); } catch (e) { return $('contrast').textContent = 'That picture couldn’t be read.'; }
   const c = document.createElement('canvas'); c.width = c.height = 1; const x = c.getContext('2d'); x.drawImage(im, im.width * .25, im.height * .4, im.width * .5, im.height * .55, 0, 0, 1, 1); surface = '#' + [...x.getImageData(0, 0, 1, 1).data].slice(0, 3).map(v => v.toString(16).padStart(2, '0')).join(''); photo = { url }; ground(); };
