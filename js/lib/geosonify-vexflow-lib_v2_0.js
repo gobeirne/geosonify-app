@@ -298,6 +298,7 @@
   global.VexFlowLib = {
     version: __VEXFLOW_LIB_VER__,
     hasVexFlow: hasVexFlow,
+    ensureVexFlow: ensureVexFlow,
     tokenizeMusicalCode: tokenizeMusicalCode,
     parseMusicalCode: parseMusicalCode,
     octaveRange: octaveRange,

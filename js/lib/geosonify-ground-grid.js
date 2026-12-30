@@ -102,26 +102,23 @@
     }
     return { order: order };
   }
-  /* ── ChromaCoords ──
-     A ChromaCoord is 12 hex digits as colours, so each belongs to one level of one grid:
-     HexByte's sixth, and HEALPix's order 22 (g.chroma). With look.chroma set, the cells of that
-     level are painted with their own codes, drawn by the app's RGB111Lib: 'square' puts each,
-     black border and all, as large as fits squarely in its cell; 'fill' stretches it to the
-     cell's edges. The canvases are kept, up to a limit, least recently used first to go. */
-  var swatches = new Map(), held = 0;
-  function swatch(hex, kind, px, room) {
-    var n = 32; while (n < px && n < 2048) n *= 2;
-    var key = kind + hex + n, cv = swatches.get(key); if (cv) { swatches.delete(key); swatches.set(key, cv); return cv; }
-    cv = global.RGB111Lib.generateCanvas(hex, { size: n, borderWidth: 0.5, notchSize: 0.5, variant: kind }); swatches.set(key, cv); held += n * n;
-    var most = Math.max(2.4e7, 5 * (room || 0)), it = swatches.entries();
-    while (held > most || swatches.size > 4000) { var old = it.next().value; if (old[1] === cv) break; swatches.delete(old[0]); held -= old[1].width * old[1].height; old[1].width = old[1].height = 0; }
-    return cv;
+  /* ── Cells as codes ──
+     look.art = { kind, fit, levels } paints the cells of those levels with their own codes, by
+     geosonify-ground-codes.js: ChromaCoords, QR, Data Matrix or staves. 'square' puts each as
+     large as fits squarely in its cell; 'fill' stretches it to the cell's edges. */
+  function tiled(sc, look, L) { var C = global.GeosonifyGroundCodes; return !!(look.art && C && look.art.levels.indexOf(L) >= 0 && C.fits(look.art.kind, sc.g, L)); }
+  function paperOf(look) { return global.GeosonifyGroundCodes.KINDS[look.art.kind].paper; }
+  // Lines over such cells: greyed by k, 0 to 1, if they would otherwise be lost on the paper.
+  function lineOn(look, tile, k) {
+    if (!tile || k <= 0) return look.line; var v = function (h, i) { return parseInt(h.substr(i, 2), 16); }, light = function (h) { return (v(h, 1) * 0.3 + v(h, 3) * 0.59 + v(h, 5) * 0.11) / 255; }, p = paperOf(look);
+    if (Math.abs(light(look.line) - light(p)) > 0.3) return look.line;
+    return '#' + [1, 3, 5].map(function (i) { return Math.round(v(look.line, i) + (150 - v(look.line, i)) * k).toString(16).padStart(2, '0'); }).join('');
   }
-  function tiled(sc, look, L) { return !!(look.chroma && sc.g.chroma && sc.g.chroma.L === L && global.RGB111Lib); }
   /* Where one goes in its cell, as a canvas transform from its unit square (x right, y down)
-     to metres east and south of the cell's middle. */
-  function berth(sc, c, how) {
-    var P = c.P.map(function (p) { return [p[0] - c.m[0], c.m[1] - p[1]]; });
+     to metres east and south of the cell's middle. B is the bend of a wide view's map, so that
+     a square is square as drawn there too. */
+  function berth(sc, c, how, B) {
+    B = B || [1, 0, 0, 1]; var P = c.P.map(function (p) { var e = p[0] - c.m[0], n = p[1] - c.m[1]; return [B[0] * e + B[1] * n, -(B[2] * e + B[3] * n)]; });
     if (how === 'fill' && P.length === 4) {                  // its top left at the cell's north-west corner, or a diamond's north
       var k = P.reduce(function (a, p, i) { return p[1] + 0.3 * p[0] < P[a][1] + 0.3 * P[a][0] ? i : a; }, 0), O = P[k], A = P[(k + 1) % 4], B = P[(k + 3) % 4];
       if ((A[0] - O[0]) * (B[1] - O[1]) - (A[1] - O[1]) * (B[0] - O[0]) < 0) { var s = A; A = B; B = s; }
@@ -132,13 +129,22 @@
         var q = P[(i + 1) % P.length], n = [q[1] - p[1], p[0] - q[0]], l = Math.hypot(n[0], n[1]); if (l > 0) best = Math.min(best, Math.abs(n[0] * p[0] + n[1] * p[1]) / l / ((Math.abs(n[0] * x + n[1] * y) + Math.abs(n[1] * x - n[0] * y)) / l)); }); return best;
     }
     // One turn for them all, so neighbours match: upright in a rectangle, about an eighth in a diamond.
-    if (sc.slant == null) { sc.slant = 0; for (var d = 1, top = half(0) * 1.002; d < 70; d++) { var h = half(d * D2R); if (h > top) { top = h * 1.002; sc.slant = d * D2R; } } }
-    var r = half(sc.slant), x = 2 * r * Math.cos(sc.slant), y = 2 * r * Math.sin(sc.slant);
+    var key = B.map(function (b) { return b.toFixed(4); }).join(), t = sc.slants || (sc.slants = {});
+    if (t[key] == null) {
+      var a = 0; for (var d = 1, top = half(0) * 1.002; d < 70; d++) { var h = half(d * D2R); if (h > top) { top = h * 1.002; a = d; } }
+      if (a) for (var w = 1; w > 0.004; w /= 2) a = half((a - w) * D2R) > half(a * D2R) ? a - w : half((a + w) * D2R) > half(a * D2R) ? a + w : a;
+      t[key] = a * D2R;
+    }
+    var th = t[key], r = half(th), x = 2 * r * Math.cos(th), y = 2 * r * Math.sin(th);
     return [x, y, -y, x, (y - x) / 2, -(x + y) / 2];
   }
-  function stamp(ctx, sc, c, mode, look, px, room) {           // onto a canvas set to metres east and south of the cell's middle
-    var T = berth(sc, c, look.chroma), K = sc.g.chroma, cv = swatch(K.hex(display(sc.g, c, mode)), K.kind, Math.max(Math.hypot(T[0], T[1]), Math.hypot(T[2], T[3])) * px, room);
-    ctx.save(); ctx.transform(T[0], T[1], T[2], T[3], T[4], T[5]); ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high'; ctx.drawImage(cv, 0, 0, 1, 1); ctx.restore();
+  function stamp(ctx, sc, c, mode, look, px, room, B) {           // onto a canvas set to metres east and south of the cell's middle
+    var C = global.GeosonifyGroundCodes, K = C.KINDS[look.art.kind], T = berth(sc, c, K.wide ? 'fill' : look.art.fit, B), a = Math.hypot(T[0], T[1]), b = Math.hypot(T[2], T[3]), q = a / b;
+    var seen = K.least ? Math.min(1, Math.min(a, b) * px / K.least - 1) : 1; if (seen <= 0) return;   // too small to make out: the paper alone
+    var s = K.spec(sc.g, display(sc.g, c, mode), mode, c.L, q);
+    if (s.aspect > q * 1.02) { var f = s.aspect / q; T = [T[0], T[1], T[2] / f, T[3] / f, T[4] + T[2] * (1 - 1 / f) / 2, T[5] + T[3] * (1 - 1 / f) / 2]; }   // a cell too narrow for a stave
+    var cv = C.picture(look.art.kind, s, K.wide ? a * px : Math.max(a, b) * px, room); if (!cv) return;
+    ctx.save(); ctx.globalAlpha *= seen; ctx.transform(T[0], T[1], T[2], T[3], T[4], T[5]); ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high'; ctx.drawImage(cv, 0, 0, 1, 1); ctx.restore();
   }
   function row(n) { return [{ length: n }]; }                // shuffle() reads only the size
   function options(mode) { var o = { shuffleFn: function (g, p, c) { return shuffle([g.flat()], p, c || ''); } }; if (mode & 1) o.pass = PASS; if (mode & 2) o.obf = true; return o; }
@@ -370,6 +376,7 @@
         return out;
       },
       // From the digits, not a re-encoded centre, so depth costs nothing.
+      hexed: function (c) { return H._ser.serHex(c.f, c.d).replace(/@\d+$/, '') + (c.d.length % 2 ? '@' + c.d.length : ''); },
       code: function (c) {
         var ser = H._ser, s = id === 'hpquad' ? ser.serQuad(c.f, c.d) : id === 'hp64' ? ser.ser64(c.f, c.d) : ser.serHex(c.f, c.d);
         s = s.replace(/@\d+$/, '');
@@ -884,7 +891,7 @@
         t.u = t.n % cols * px; t.v = Math.floor(t.n / cols) * px; t.px = px;
         if (look.opacity > 0 || tile) {
           // a little over the edge, so the cut-out never shows a fringe
-          y.clearRect(0, 0, px, px); y.fillStyle = tile ? '#000000' : look.fills[c.fill % 4]; y.beginPath();
+          y.clearRect(0, 0, px, px); y.fillStyle = tile ? paperOf(look) : look.fills[c.fill % 4]; y.beginPath();
           P.forEach(function (p) { y.lineTo((m[0] + (p[0] - m[0]) * (1 + 6 / px) - x0) / w * px, (y1 - m[1] - (p[1] - m[1]) * (1 + 6 / px)) / h * px); }); y.fill();
           x.globalAlpha = tile ? 1 : look.opacity; x.drawImage(tmp, t.u, t.v); x.globalAlpha = 1;
         }
@@ -1149,10 +1156,10 @@
       if (alpha === 1) { ctx.strokeStyle = ctx.fillStyle; ctx.lineWidth = 1; ctx.lineJoin = 'miter'; ctx.stroke(); }
       ctx.globalAlpha = 1; return Q;
     }
-    // A cell as its ChromaCoord. Too wide for the canvas's reach, it is left black.
+    // A cell as its code. Too wide for the canvas's reach, it is left blank.
     function paint(c, md, o, z, alpha) {
-      if (alpha < 0.004) return; var q = pix(c.m, o, z), k = v.s * z; plate(c, o, z, alpha, '#000000'); if (far(c) * k > 2e4) return;
-      ctx.save(); ctx.globalAlpha = alpha; ctx.transform(m0 * k, m2 * k, -m1 * k, -m3 * k, q[0], q[1]); stamp(ctx, sc, c, md, look, k, W * H); ctx.restore();
+      if (alpha < 0.004) return; var q = pix(c.m, o, z), k = v.s * z; plate(c, o, z, alpha, paperOf(look)); if (far(c) * k > 2e4) return;
+      ctx.save(); ctx.globalAlpha = alpha; ctx.transform(ca * k, sa * k, -sa * k, ca * k, q[0], q[1]); stamp(ctx, sc, c, md, look, k, W * H, B); ctx.restore();
     }
     // Labels fade in between 2 and 4 pixels high, so none pops; fading, one outgrowing the frame goes.
     function words(c, md, q, z, alpha) {
@@ -1194,7 +1201,7 @@
       coast(); shown.forEach(function (s) { words(s[0], s[1], s[2], s[3], 1); });
     });
     for (var r = sc.levels.length - 1; r > 0; r--) sc.units.forEach(function (u) {
-      if (u.rank !== r) return; var z = scaleAt(u.line, t); if (z >= 0.01) edges(u.cells, u.o, z, look.line);
+      if (u.rank !== r) return; var z = scaleAt(u.line, t); if (z >= 0.01) edges(u.cells, u.o, z, lineOn(look, tiled(sc, look, sc.levels[r]), 1));
     });
     if (sv >= 0.01) {
       edges([sc.root], rm, sv, look.frame, 1.7);
@@ -1235,7 +1242,7 @@
         coast();
       }
       if (!sc.world || !sc.cells) edges(sc.near, sc.root.m, 1, look.line);
-      for (r = top; r >= 0; r--) { if (wide[r] * v.s > 300 * M && r < top) break; if (!r && !sc.world) break; ctx.globalAlpha = on[r]; edges(got[r], sc.root.m, 1, look.line); }
+      for (r = top; r >= 0; r--) { if (wide[r] * v.s > 300 * M && r < top) break; if (!r && !sc.world) break; ctx.globalAlpha = on[r]; edges(got[r], sc.root.m, 1, lineOn(look, tiled(sc, look, Ls[top]), on[top])); }
       ctx.globalAlpha = sc.o.tour ? 0 : sc.world ? 1 - (on[1] || 0) : 1; if (ctx.globalAlpha > 0.01) edges([sc.root], sc.root.m, 1, look.frame, 1.7); ctx.globalAlpha = 1;
       if (sc.o.north !== false && !sc.world) { ctx.fillStyle = look.frame; ctx.beginPath(); sc.fx.north.forEach(function (P) { trace(cut(P.map(function (p) { return pix(p, sc.root.m, 1); }))); }); ctx.fill('nonzero'); }
       // Labels, by how far each move between steps has got: 0 to 1, and on past 1 for one just finished.
