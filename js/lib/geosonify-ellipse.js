@@ -41,6 +41,7 @@
     describe(e, sky)           "ellipse 1.2 km × 400 m, PA 35°"
     ringEarth(centre, e, n)    [[lat, lon], …] closed, on the ellipsoid
     ringSky(centre, e, n)      [[dec, ra], …] closed, on the sphere
+    layer(ring, options)       a Leaflet polygon that keeps the curve smooth
     containsEarth(centre, e, p) / norm(centre, e, p)   p inside? / its scaled distance (≤ 1 inside)
     normSky(centre, e, p)      the same on the celestial sphere (degrees)
     smallestAround(pts)        the smallest ellipse holding planar points {x,y}: {cx, cy, a, b, paDeg}
@@ -115,7 +116,7 @@
 
   function ringEarth(c, e, n) {
     var G = global.geodesic && global.geodesic.Geodesic && global.geodesic.Geodesic.WGS84;
-    n = n || Math.max(96, Math.min(720, Math.round(e.a / 50)));
+    n = n || Math.max(192, Math.min(720, Math.round(e.a / 25)));
     var out = [];
     for (var i = 0; i < n; i++) {
       var t = 2 * Math.PI * i / n, rho = rhoAt(e, t), brg = e.pa + t * R2D;
@@ -124,6 +125,21 @@
     }
     out.push(out[0].slice());
     return out;
+  }
+  // Leaflet drops points that make under a pixel's difference and rounds the rest to
+  // whole pixels, which leaves a small curve visibly angular. This keeps them all, exact.
+  var Smooth = null;
+  function layer(ring, options) {
+    var L = global.L;
+    if (!Smooth) Smooth = L.Polygon.extend({
+      options: { smoothFactor: 0 },
+      _projectLatlngs: function (latlngs, result, bounds) {
+        var map = this._map, self = this, origin = map.getPixelOrigin();
+        if (!(latlngs[0] instanceof L.LatLng)) { latlngs.forEach(function (l) { self._projectLatlngs(l, result, bounds); }); return; }
+        result.push(latlngs.map(function (l) { var p = map.project(l).subtract(origin); bounds.extend(p); return p; }));
+      }
+    });
+    return new Smooth(ring, options);
   }
   function sphereOffset(c, rhoRad, thRad) {
     var lat0 = c[0] * D2R, lon0 = c[1] * D2R;
@@ -204,7 +220,7 @@
             [C / det, -(a * h - b * g) / det, (a * e - b * d) / det]];
   }
 
-  var API = { parse: parse, canonical: canonical, format: format, param: param, describe: describe, ringEarth: ringEarth, ringSky: ringSky,
+  var API = { parse: parse, canonical: canonical, format: format, param: param, describe: describe, ringEarth: ringEarth, ringSky: ringSky, layer: layer,
               norm: norm, normSky: normSky, containsEarth: containsEarth, smallestAround: smallestAround, VERSION: 'v1.0' };
   global.GeosonifyEllipse = API;
   if (typeof module !== 'undefined' && module.exports) module.exports = API;

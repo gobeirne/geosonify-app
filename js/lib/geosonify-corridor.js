@@ -169,6 +169,8 @@
       inner.forEach(function (l) { if (l instanceof L.Polyline && !(l instanceof L.Polygon) && l.setStyle) l.setStyle({ weight: w }); });
     }
     layers = outer.concat(inner);
+    // Round an ellipse, keep its curve as smooth as it does (geosonify-ellipse.js, layer).
+    if (shapeLayer && shapeLayer.options && shapeLayer.options.smoothFactor === 0) layers.forEach(function (l) { l.options.smoothFactor = 0; l._projectLatlngs = shapeLayer._projectLatlngs; });
     layers.forEach(function (l) { l.addTo(map); });
     widths();
     onZoom = widths;

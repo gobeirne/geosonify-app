@@ -1538,8 +1538,8 @@ window.GeosonifyGeoHack = (function () {
 <script src="js/lib/geosonify-worldfile.js?v=20261219"></script>
 <script src="js/lib/geosonify-picture.js?v=20261228"></script>
 <script src="js/lib/geosonify-kmz.js?v=20261224"></script>
-<script src="js/lib/geosonify-corridor.js?v=20261223b"></script>
-<script src="js/lib/geosonify-ellipse.js?v=20261223b"></script>
+<script src="js/lib/geosonify-corridor.js?v=20261231"></script>
+<script src="js/lib/geosonify-ellipse.js?v=20261231"></script>
 <!-- pic= on a sky link: a picture lined up on the sky (TAN corners, WCS headers, star matching; WP3.9 step 3). -->
 <script src="js/lib/geosonify-sky-picfit.js?v=20261220"></script>
 <!-- ?wander=: the Sun, Moon and planets as paths. Astronomy Engine loads only when one is asked for. -->
@@ -8990,7 +8990,7 @@ function encodeRaw(sol) {
       // The ellipse on the map.
       if (_ellipseLayer) { try { map.removeLayer(_ellipseLayer); } catch (x) {} _ellipseLayer = null; }
       if (!sky && e && pt && typeof GeosonifyEllipse !== 'undefined') {
-        try { _ellipseLayer = L.polygon(GeosonifyEllipse.ringEarth(pt, e), { color: _shapeColor(), weight: 2, fillOpacity: 0.15, interactive: false }).addTo(map); } catch (x) {}
+        try { _ellipseLayer = GeosonifyEllipse.layer(GeosonifyEllipse.ringEarth(pt, e), { color: _shapeColor(), weight: 2, fillOpacity: 0.15, interactive: false }).addTo(map); } catch (x) {}
       }
       if (_extrasFrameWanted && !sky && _ellipseLayer) {
         _extrasFrameWanted = false;
