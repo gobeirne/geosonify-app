@@ -1022,9 +1022,22 @@ var GeosonifyStarpinMap = (function () {
         var onDisc = (heldXY || []).some(function (q) {
           return Math.abs(q[0] - xy[0]) < 2 && Math.abs(q[1] - xy[1]) < 2; });
         if (!onDisc) {                         // a solid "have" disc already marks it
-          g.beginPath(); g.arc(xy[0], xy[1], r, 0, 6.2832);
+          // Never smaller than a tick can be read at. The in-progress markers
+          // (heldXY) are only drawn on corners of patches at 2 or 3 of 4, so
+          // once every patch round a corner was complete its tick vanished
+          // and a 3 px dot was all that was left: finishing an area made it
+          // look emptier (Jan 2027). Every bagged corner now keeps a tick.
+          var rt = Math.max(r, 6);
+          g.beginPath(); g.arc(xy[0], xy[1], rt, 0, 6.2832);
           g.fillStyle = pal.bagged; g.fill();
           g.lineWidth = 2; g.strokeStyle = pal.baggedRing; g.stroke();
+          g.beginPath();
+          g.moveTo(xy[0] - rt * 0.45, xy[1] + rt * 0.02);
+          g.lineTo(xy[0] - rt * 0.1, xy[1] + rt * 0.38);
+          g.lineTo(xy[0] + rt * 0.48, xy[1] - rt * 0.38);
+          g.strokeStyle = pal.baggedRing; g.lineWidth = Math.max(1.6, rt * 0.26);
+          g.lineCap = 'round'; g.lineJoin = 'round'; g.stroke();
+          r = rt;
         }
         if (selected && selected.kind === 'cornerstone' && selected.id === name) {
           var pr = r + 6 + Math.sin(phase * 6.2832) * 5;
