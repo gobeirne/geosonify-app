@@ -140,7 +140,7 @@
             id: 'how-log',
             q: 'How do I log a visit?',
             a: `<p>Tap <strong>Use my location</strong> so Starpin can determine where you are, then bag the target.</p>
-<p>If you are close enough (within about 93 metres of a starpin or cornerstone), Starpin records a visit. If not, you can save your closest approach instead. The record is made from the location fix on your device, so you do not need an internet connection at the moment you arrive.</p>
+<p>If you are close enough (within about 93 metres of a starpin or cornerstone), Starpin records a visit. If not, you can save your closest approach instead: a keepsake for a corner in bush, behind a fence or across a river, saying you got that close. It doesn’t collect anything or count towards a cell. The record is made from the location fix on your device, so you do not need an internet connection at the moment you arrive.</p>
 <p>Following a suggestion, Starpin tracks your location by itself and stops when you finish or press <strong>stop</strong>, so the compass and map keep up without draining your battery the rest of the time. Tracking also pauses whenever the app is out of sight. <strong>Track me</strong> turns it on for good, and the locate button on the map finds you once and centres the map.</p>`
           },
           {

@@ -649,7 +649,7 @@ var GeosonifyStarpinCard = (function () {
            gridSVG(c.lat, c.lon, Math.round(c.order || 12)) + '</div>' : '';
       body =
         '<div class="spc-brand">starpin<i>!</i></div>' +
-        '<div class="spc-kicker" style="margin-top:5px">Cornerstone</div>' +
+        '<div class="spc-kicker" style="margin-top:5px">' + (opts.nearMiss ? 'Cornerstone \u00B7 closest approach' : 'Cornerstone') + '</div>' +
         '<div class="spc-rule"></div>' +
         '<div class="spc-title"><div class="cat">HEALPix vertex</div>' +
         '<div class="id">' + esc(c.name) + '</div></div>' +
@@ -688,7 +688,7 @@ var GeosonifyStarpinCard = (function () {
       opts._sunFlips = null;
       body =
         '<div class="spc-brand">starpin<i>!</i></div>' +
-        '<div class="spc-kicker" style="margin-top:5px">Starpin Record</div>' +
+        '<div class="spc-kicker" style="margin-top:5px">' + (opts.nearMiss ? 'Starpin \u00B7 closest approach' : 'Starpin Record') + '</div>' +
         '<div class="spc-rule"></div>' +
         '<div class="spc-title"><div class="cat">' + esc(d.catalogue || 'Gaia DR3') + '</div>' +
         '<div class="id">' + esc((d.name || d.id || '').replace(/^Gaia DR\d+\s*/, '')) + '</div></div>' +
@@ -1000,7 +1000,9 @@ var GeosonifyStarpinCard = (function () {
     var ww = g.measureText('starpin').width, bw = g.measureText('!').width;
     g.fillStyle = BRASS; g.fillText('starpin', W / 2 - bw / 2, 58);
     g.fillStyle = MOSS;  g.fillText('!', W / 2 + ww / 2, 58);
-    text(isStar ? 'STARPIN RECORD' : 'CORNERSTONE',
+    // A closest approach is a keepsake of trying, not a find: it says so.
+    text(opts.nearMiss ? (isStar ? 'STARPIN \u00B7 CLOSEST APPROACH' : 'CORNERSTONE \u00B7 CLOSEST APPROACH')
+         : isStar ? 'STARPIN RECORD' : 'CORNERSTONE',
          W / 2, 84, '600 16px ' + MONO, BRASS, 'center');
 
     var rg = g.createLinearGradient(pad, 0, W - pad, 0);

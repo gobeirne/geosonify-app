@@ -883,7 +883,7 @@ body{padding:0;display:block;gap:0;background:#070A14;overscroll-behavior:none}
 <script src="js/lib/geosonify-starpin-place.js?v=20260929"></script>
 <script src="js/lib/geosonify-starpin-flip.js?v=20261118"></script>
 <script src="js/lib/geosonify-starpin-readout.js?v=20261002"></script>
-<script src="js/lib/geosonify-starpin-card.js?v=20261220b"></script>
+<script src="js/lib/geosonify-starpin-card.js?v=20270101"></script>
 
 <!-- ── Starpin group sharing (Step 4A: boot/loading only; no UI yet) ──────────
      Load order matters: vendored crypto and the shared target helper first,
@@ -895,7 +895,7 @@ body{padding:0;display:block;gap:0;background:#070A14;overscroll-behavior:none}
 <script src="js/lib/vendor/starpin-crypto-noble-h1.8.0-c1.3.0.js?v=20260919"></script>
 <script src="js/lib/geosonify-starpin-target.js?v=20261218"></script>
 <script src="js/lib/geosonify-starpin-reidentify.js?v=20261220"></script>
-<script src="js/lib/starpin-faq-data.js?v=20261220"></script>
+<script src="js/lib/starpin-faq-data.js?v=20270101"></script>
 <script src="js/lib/geosonify-starpin-group.js?v=20260919"></script>
 <script src="js/lib/geosonify-starpin-storage.js?v=20260919"></script>
 <script src="js/lib/geosonify-starpin-sharing.js?v=20260919"></script>
@@ -956,12 +956,34 @@ body{padding:0;display:block;gap:0;background:#070A14;overscroll-behavior:none}
   // the record. What a person reads is a sentence about where they are.
   var VERDICT_TEXT = {
     'well-supported': 'accepted',
-    'compatible': 'might count \u2014 get closer to be sure',
+    // "compatible" does NOT count (collect-v1 needs well-supported). It used
+    // to read "might count", which is how 89 m looked like a bag that failed.
+    'compatible': 'not yet \u2014 close, but this fix can\u2019t show you are inside',
     'not-supported': 'too far from where you are',
     'fix-too-coarse': 'your fix is too rough to tell',
     'accuracy-unknown': 'no accuracy reported'
   };
   function verdictText(v) { return VERDICT_TEXT[v] || v; }
+
+  /*
+    The ring you really have to reach. A bag needs distance + accuracy inside
+    the 92.8 m ring (visit-geometry-v1), so the distance that counts shrinks as
+    the fix gets rougher: about 88 m at a typical +/-5 m, 78 m at +/-15 m under
+    trees. Showing only "89 m" against a "93 m ring" made an outside position
+    look inside. This says what THIS fix needs, and how far there is to go.
+  */
+  function targetText(vr) {
+    if (!vr) return null;
+    var R = vr.radiusM, a = vr.accuracyM, d = vr.distanceM;
+    if (vr.verdict === 'well-supported') return 'inside the ring with this fix';
+    if (a == null) return 'waiting for an accuracy reading';
+    if (a >= R) return 'this fix (\u00B1' + Math.round(a) + ' m) is too rough to bag anything; wait for a better one';
+    var need = Math.floor(R - a);
+    var togo = Math.max(1, Math.ceil(d - need));
+    return 'get within ' + need + ' m with this fix (\u00B1' + (a < 10 ? a.toFixed(1) : Math.round(a)) + ' m)' +
+           (d - need < 200 ? ' \u00B7 ' + togo + ' m to go' : '') +
+           (a > 5 ? ' \u00B7 a better fix helps: stand still, or step into the open' : '');
+  }
 
   function skySep(m) {
     var arcsec = m / S.M_PER_ARCSEC;
@@ -1312,6 +1334,7 @@ body{padding:0;display:block;gap:0;background:#070A14;overscroll-behavior:none}
       }
       detailRow(dl, 'visit', verdictText(vr.verdict),
         vr.verdict === 'well-supported' ? 'ok' : vr.verdict === 'not-supported' ? 'bad' : null);
+      if (vr.verdict !== 'well-supported') detailRow(dl, 'to bag', targetText(vr));
       b.appendChild(dl);
       var vd = visitedOn(findKey(sp.name));
       if (vd) b.appendChild(visitedLine(vd));
@@ -1356,6 +1379,7 @@ body{padding:0;display:block;gap:0;background:#070A14;overscroll-behavior:none}
       cellRowsFor(dl2, lastCs);
       detailRow(dl2, 'visit', verdictText(vc2.verdict),
         vc2.verdict === 'well-supported' ? 'ok' : vc2.verdict === 'not-supported' ? 'bad' : null);
+      if (vc2.verdict !== 'well-supported') detailRow(dl2, 'to bag', targetText(vc2));
       b.appendChild(dl2);
       var vc = visitedOn(lastCs.name);
       if (vc) b.appendChild(visitedLine(vc));
@@ -1377,7 +1401,8 @@ body{padding:0;display:block;gap:0;background:#070A14;overscroll-behavior:none}
       b.appendChild(cb);
       if (!csHave && !csOn) b.appendChild(el('p', 'hint',
         'To bag it, get inside its ring with a good fix: your distance plus the ' +
-        'GPS uncertainty has to be under ' + Math.round(vc2.radiusM) + ' m.'));
+        'GPS uncertainty has to be under ' + Math.round(vc2.radiusM) + ' m. \u201cTo bag\u201d above ' +
+        'says what that means with the fix you have now.'));
       // The thin needle's corner. Standing on it puts it first, so its bag
       // button is the one in reach.
       var thinBox = thinBlock();
@@ -1389,8 +1414,11 @@ body{padding:0;display:block;gap:0;background:#070A14;overscroll-behavior:none}
   }
 
   // The thin needle's target in the cornerstone tab: where it is, which cell
-  // it advances, and a bag button only when the fix is on it. No closest-
-  // approach button -- a commonplace corner is not worth a near-miss record.
+  // it advances, a bag button when the fix is on it, and otherwise a closest
+  // approach when you are near (nearMissButton). Commonplace corners used to
+  // get no near-miss record, back when starpins were the point; now corners
+  // are what people chase, and one in bush or behind a fence deserves an
+  // honest "I got this close". It still collects nothing.
   function thinBlock() {
     if (!thinCs || !fix || cellGoal || nextGoal) return null;
     var v = thinCs;
@@ -1407,6 +1435,7 @@ body{padding:0;display:block;gap:0;background:#070A14;overscroll-behavior:none}
     cellRowsFor(dl, v);
     detailRow(dl, 'visit', verdictText(vr.verdict),
       vr.verdict === 'well-supported' ? 'ok' : vr.verdict === 'not-supported' ? 'bad' : null);
+    if (vr.verdict !== 'well-supported') detailRow(dl, 'to bag', targetText(vr));
     box.appendChild(dl);
     if (vr.verdict === 'well-supported') {
       var bb = el('button', null, v.tierOrder > 12 ? 'Bag this corner' : 'Bag this cornerstone');
@@ -1417,9 +1446,38 @@ body{padding:0;display:block;gap:0;background:#070A14;overscroll-behavior:none}
       });
       box.appendChild(bb);
     } else {
-      box.appendChild(el('p', 'hint', 'Stand on it to bag it.'));
+      var nm = nearMissButton(v, vr);
+      if (nm) box.appendChild(nm);
+      box.appendChild(el('p', 'hint', 'Stand on it to bag it.' +
+        (nm ? ' If you can\u2019t get there, saving your closest approach keeps a record that you tried; it doesn\u2019t count towards the cell.' : '')));
     }
     return box;
+  }
+
+  /*
+    "I tried": a closest approach for a cornerstone you cannot reach (bush, a
+    fence, a river, no track). A keepsake, never a find: it is a
+    closest-approach record, S.collects() says no, and no cell counts it.
+    Offered only within NEAR_MISS_RINGS rings of the corner (about 280 m), so it marks
+    real effort rather than a wave from across town, and only when it beats
+    your best so far for that corner. null when there is nothing to offer.
+  */
+  var NEAR_MISS_RINGS = 3;
+  function nearMissButton(v, vr) {
+    if (!v || !vr || !fix || vr.verdict === 'well-supported') return null;
+    if (collected[csName(v.name)]) return null;
+    if (!(vr.distanceM <= NEAR_MISS_RINGS * vr.radiusM)) return null;
+    var best = bestApproachTo(v.name);
+    var improves = best == null || vr.distanceM < best - 0.5;
+    var b = el('button', null, improves
+      ? 'Save this as my closest approach so far \u00B7 ' + Math.round(vr.distanceM) + ' m away'
+      : 'You have been closer \u00B7 ' + best.toFixed(1) + ' m');
+    b.type = 'button';
+    if (!improves) { b.disabled = true; b.style.opacity = '.5'; }
+    else b.addEventListener('click', function () {
+      bagCorner(v, S.assessVisit(fix, { lat: v.lat, lon: v.lon }));
+    });
+    return b;
   }
 
   // \u2500\u2500 cells (cells-v1) in the Go tab \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500
@@ -3481,8 +3539,13 @@ body{padding:0;display:block;gap:0;background:#070A14;overscroll-behavior:none}
           already0 ? 'You have this one.'
           : (v0 && fix && vv0)
             ? 'Reading only \u2014 you are ' + Math.round(vv0.distanceM) +
-              ' m from this vertex. Stand on it to bag it.'
+              ' m from this vertex. To bag it: ' + targetText(vv0) + '.'
             : 'Reading only. Dropping a pin claims nothing \u2014 walk there to log it.'));
+        var nm0 = (v0 && fix && vv0 && !already0) ? nearMissButton(v0, vv0) : null;
+        if (nm0) {
+          nm0.addEventListener('click', function () { showInfo(sel); });
+          box.appendChild(nm0);
+        }
       }
 
     } else if (sel.kind === 'cornerstone') {
@@ -5694,7 +5757,8 @@ body{padding:0;display:block;gap:0;background:#070A14;overscroll-behavior:none}
       var ord = m2 ? m2[1].length : 12;
       var probe = null;
       if (pt2) { try { probe = S.nearestCornerstone(pt2.lat, pt2.lon, ord); } catch (e) {} }
-      return { kind: 'cornerstone', mini: true, visit: visit, cornerstone: {
+      return { kind: 'cornerstone', mini: true, visit: visit,
+        nearMiss: r.kind === 'closest-approach', cornerstone: {
         name: r.target.cornerstone, lat: pt2 && pt2.lat, lon: pt2 && pt2.lon,
         order: ord,
         intrinsicOrder: probe ? probe.intrinsicOrder : ord,
@@ -5712,9 +5776,11 @@ body{padding:0;display:block;gap:0;background:#070A14;overscroll-behavior:none}
       .forEach(function (x) {
         var k = x.target.starpin; if (!k || seen[k]) return; seen[k] = ++n;
       });
-    return { kind: 'starpin', visit: visit,
+    var nearMiss = r.kind === 'closest-approach';
+    return { kind: 'starpin', visit: visit, nearMiss: nearMiss,
       culminationMs: culminationMsFor(r.target.starpin),
-      findNumber: seen[r.target.starpin] || null,
+      // A closest approach is not a find, so it has no find number.
+      findNumber: nearMiss ? null : (seen[r.target.starpin] || null),
       // A find moved from DR3 says what it was found as.
       foundAs: (function () {
         var rv = r.provenance && r.provenance.revision;
